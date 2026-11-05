@@ -1,15 +1,15 @@
 # PROJECT KNOWLEDGE BASE
 
 **Generated:** 2026-11-05
-**Actualizado:** 2026-11-05 — fases 1–3 del plan de render (`react-markdown`, columna de lectura, auto-scroll, throttle de streaming).
+**Actualizado:** 2026-11-05 — plan de render completo (fases 0–7), marcas de tiempo, pensamiento, herramientas en línea y selector de proyecto con diálogo nativo.
 
-Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (plan por fases del chat y decisiones tomadas) y este archivo (arquitectura y trampas).
+Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-nuevas-funciones.md` (lo siguiente, aún sin implementar) y este archivo (arquitectura y trampas).
 
 ## OVERVIEW
 Project: **PI // HARNESS** (`pi-harness`)
 Native Linux/Ubuntu desktop app that provides a custom graphical harness for the **Pi coding agent**. It wraps the real Pi core package `@earendil-works/pi-coding-agent@1.5.0` (Node SDK) behind a Tauri v2 (Rust) desktop shell with a dark, industrial GNOME/Ubuntu-optimized UI.
 
-Stack: **Tauri v2** (Rust, edition 2021, tokio) · **React 18** · **TypeScript (strict)** · **Tailwind CSS 3** · **Vite 5** · **react-markdown 10 + remark-gfm 4** (render del chat) · **highlight.js 11** (bloques de código) · **thinking** plegable · **Node 22+ sidecar** (esbuild bundle) · Pi core `@earendil-works/pi-coding-agent@1.5.0`
+Stack: **Tauri v2** (Rust, edition 2021, tokio) · **React 18** · **TypeScript (strict)** · **Tailwind CSS 3** · **Vite 5** · **react-markdown 10 + remark-gfm 4** (render del chat) · **highlight.js 11** (bloques de código) · **thinking** plegable · **gtk 0.18** (diálogos nativos) · **Node 22+ sidecar** (esbuild bundle) · Pi core `@earendil-works/pi-coding-agent@1.5.0`
 
 ## STRUCTURE
 ```
@@ -22,6 +22,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 ├── README.md                   # visión general para humanos
 ├── docs/
 │   ├── plan-chat-render.md     # plan del chat por fases + estado y decisiones
+│   ├── plan-nuevas-funciones.md # propuesta (sin implementar): exportar, buscar, editar, tema claro
 │   └── fixtures/
 │       └── chat-casos.md       # conversación de prueba para verificar el render
 ├── pi-bridge/
@@ -32,12 +33,12 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   ├── main.tsx                # React bootstrap
 │   ├── App.tsx                 # estado global + efectos + layout (sidebar/chat/tools/composer)
 │   ├── types.ts                # PiEvent, ReadyPayload, SessionInfo, ToolState, ModelInfo, ThinkingPayload…
-│   ├── utils.ts                # timeAgo, toolSummary, copyToClipboard, READ_COLUMN
+│   ├── utils.ts                # timeAgo, hhmm/fullDate, toolSummary, copyToClipboard, READ_COLUMN
 │   ├── index.css               # Tailwind + estilos base (dark-only)
 │   ├── lib/
 │   │   └── pi.ts               # wrappers de invoke() Tauri + suscripción a eventos
 │   ├── components/
-│   │   ├── Sidebar.tsx         # workspace, sesiones (JSONL), pie con modelo + thinking, fichas
+│   │   ├── Sidebar.tsx         # proyectos (dropdown + AÑADIR), sesiones (JSONL), modelo/thinking, fichas
 │   │   ├── Chat.tsx            # lista de mensajes, auto-scroll anclado, botón «nuevos mensajes»
 │   │   ├── Markdown.tsx        # react-markdown + remark-gfm con el estilo de la app
 │   │   ├── CodeBlock.tsx       # bloque de código: cabecera, copiar, resaltado hljs
@@ -48,20 +49,20 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   └── backend/
 │       └── piBridge.ts         # SOURCE del sidecar Node (protocolo JSON/stdio)
 └── src-tauri/
-    ├── Cargo.toml              # tauri 2, tokio (io-util,process,rt,sync,time)
+    ├── Cargo.toml              # tauri 2, tokio (io-util,process,rt,sync,time), gtk 0.18
     ├── tauri.conf.json         # devUrl :1421, ventana 1280×820, bundle deb+appimage, theme Dark
     ├── build.rs
     ├── icons/icon.png
     └── src/
         ├── main.rs             # bin entry → pi_harness_lib::run()
-        └── lib.rs              # Bridge: spawnea sidecar, JSON/stdio, eventos; comandos pi_* y pi_open_url
+        └── lib.rs              # Bridge + comandos pi_*: sidecar, eventos, pi_open_url y pi_pick_folder
 ```
 
 ## COMMANDS
 | Action | Command |
 |--------|---------|
 | Install (JS) | `npm install` |
-| Install (Rust deps) | sistema: GTK 3, `webkit2gtk-4.1`, cargo 1.99, rustc 1.99, node 24 (el sidecar se compila con `--target=node22`: Node 22+) |
+| Install (Rust deps) | sistema: GTK 3, `webkit2gtk-4.1`, cargo 1.99, rustc 1.99, node 24 (el sidecar se compila con `--target=node22`: Node 22+). `gtk` 0.18 entra como dependencia directa, en la misma versión que usa Tauri |
 | Build sidecar | `npm run build-sidecar` (esbuild → `pi-bridge/piBridge.mjs`) |
 | Run (dev) | `npm run tauri-dev` (build-sidecar + `tauri dev`) |
 | Typecheck | `npx tsc --noEmit` |
@@ -86,7 +87,8 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Source (sidecar/core Pi)**: `src/backend/piBridge.ts`
 * **Config Tauri**: `src-tauri/tauri.conf.json`
 * **Estilos**: `src/index.css` (base Tailwind) y las clases del mapa de `Markdown.tsx`
-* **Plan y estado del chat**: `docs/plan-chat-render.md` (fases 1–3 hechas, 4–7 pendientes)
+* **Plan y estado del chat**: `docs/plan-chat-render.md` (fases 0–7 hechas)
+* **Siguiente propuesta (sin implementar)**: `docs/plan-nuevas-funciones.md` (exportar, búsqueda, edición/reenvío, tema claro)
 * **Fixture de verificación visual**: `docs/fixtures/chat-casos.md`
 * **Docs del core Pi**: `node_modules/@earendil-works/pi-coding-agent/docs/` (sdk.md, sessions)
 
@@ -95,21 +97,25 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Protocolo JSON/stdio**:
   * stdin (comandos): `init{workspace,mode}`, `new_session{workspace}`, `open_session{path,cwd}`, `prompt{text,behavior?:"steer"|"followUp"}`, `abort`, `list_sessions{workspace}`, `list_models`, `list_projects`, `set_model{provider,id}`, `get_thinking`, `set_thinking{level}`, `shutdown`.
   * stdout (eventos): `ready{sessionId,sessionFile,model,thinkingLevel,tools,transcript[]}` (entradas de texto `{role,text,thinking?,at?}` o de herramienta `{kind:"tool",toolId,name,args,isError,result,resultTruncated,at}`), `warn{message}`, `status{state:"busy"|"idle"}`, `agent_settled{aborted}`, `message_start{role}`, `text_delta`, `thinking_delta`, `message_end{role,text,thinking,at}`, `tool_start`/`tool_update`/`tool_end{id,name,isError,durationMs,result,resultTruncated}`, `sessions{sessions[]}`, `projects{home,projects[]}`, `models{current,models[]}`, `model_changed{provider,id,thinkingLevel}`, `thinking_state{level,available[]}`, `error{message}`. Rust emite además `bridge_exited` al morir el sidecar.
+* **Comandos que no pasan por el sidecar**: `pi_open_url` y `pi_pick_folder` los resuelve Rust directamente (no tocan el protocolo). El resto son envoltorios del protocolo JSON del sidecar.
 * **`ready` determinista**: `pi_init`, `pi_new_session` y `pi_open_session` **bloquean hasta recibir `ready`** del sidecar (oneshot channel en Rust) y devuelven el payload como respuesta del invoke. El bus de eventos (`pi://event`) se usa solo para streaming en vivo. No reintroducir dependencias de race entre `listen()` y `invoke()`.
 * **Modelo y thinking siguen el mismo patrón**: `pi_list_models`, `pi_set_model`, `pi_get_thinking` y `pi_set_thinking` devuelven la respuesta en el propio invoke. `Bridge` guarda un `oneshot` por operación (`pending_models`, `pending_model_change`, `pending_thinking`) y el lector lo resuelve con el evento correspondiente (`take_pending`). Un `error` del sidecar se entrega al comando pendiente más antiguo. No lances dos comandos del mismo tipo a la vez: el segundo sobrescribe el canal del primero.
 * **Ciclo de vida del reader**: cada `pi_init` spawnea una tarea lectora del stdout del sidecar y guarda su `JoinHandle` en `Bridge.reader`. Antes de re-iniciar el sidecar se aborta la lectora anterior (`reader.abort()`); si no, su stdout en EOF robaría el `pending_ready` nuevo y emitiría un `bridge_exited` espurio (race real al cambiar de workspace).
 * **Resolución del sidecar en runtime**: Rust busca `pi-bridge/piBridge.mjs` relativo al cwd (`src-tauri/pi-bridge/…` o `src-tauri/../pi-bridge/…` = raíz del proyecto). Overrides: `PI_BRIDGE_PATH` (ruta exacta) y `PI_NODE_BIN` (binario node).
 * **Puerto**: dev usa **1421** con `strictPort`. **NO tocar el puerto 1420** — lo usa otro proyecto (`prueba-Pi-Desktop-Qwen3.6-CPU-MOE`).
-* **API real del core Pi** (no inventar APIs): `createAgentSession()`, `SessionManager.create/open/continueRecent/list`, `session.prompt()`, `session.subscribe()`, `session.dispose()`, `session.getActiveToolNames()`. Eventos internos del core: `agent_start`, `agent_settled`, `message_start/update/end`, `tool_execution_start/update/end`.
+* **API real del core Pi** (no inventar APIs): `createAgentSession()`, `SessionManager.create/open/continueRecent/list/forkFrom`, `session.prompt()`, `session.subscribe()`, `session.dispose()`, `session.getActiveToolNames()`. Eventos internos del core: `agent_start`, `agent_settled`, `message_start/update/end`, `tool_execution_start/update/end`.
+* **Árbol de sesión**: `session.sessionManager` (expuesto en `AgentSession`) da `getBranch()`, `getEntries()`, `getEntry(id)`, `getLeafId()`, `branch(branchFromId)`, `createBranchedSession(leafId)`, `appendContextEdit(targetId, replacement)`. La sesión es un árbol `id`/`parentId`: ramificar **no borra** la rama anterior del JSONL. Tras ramificar hay que llamar a `session.refreshContext()` para que el contexto del modelo siga a la hoja nueva (es la base de la fase N3 del plan de nuevas funciones).
 * **Shutdown graceful del sidecar**: `shutdown` o cierre de stdin ponen `shuttingDown`; el proceso solo sale cuando `inFlight === 0` (contador de comandos en vuelo). Al cerrar la ventana, Rust mata el hijo y el sidecar detecta el cierre de stdin.
 * **Render del chat**: los mensajes se pintan con `components/Markdown.tsx` (`react-markdown@10` + `remark-gfm@4`, sin `rehype-raw`: el HTML del modelo se muestra como texto). El componente está memorizado; el mapa `components` concentra las clases Tailwind (h1–h4 mono, chips de código en línea, tablas en `overflow-x-auto` con `min-w-[6rem]` por celda, checkbox de tareas de solo lectura). Si un elemento nuevo aparece sin estilo, añadirlo a ese mapa (los colores de tokens de código son la excepción: viven en `index.css` como `.hljs-*`).
 * **Bloques de código**: `components/CodeBlock.tsx` pinta cabecera (lenguaje o «texto») + botón copiar y el `<pre>` con scroll. `Markdown.tsx` le pasa lenguaje y texto leyendo el nodo hast hijo (`language-xxx`); no se parsea el Markdown a mano. Resaltado con `highlight.js/lib/core` y **11 lenguajes registrados explícitamente** (`LANGS`): añadir uno = import + entrada en `LANGS`/`ALIASES`. El `dangerouslySetInnerHTML` solo recibe HTML de hljs generado desde texto escapado, nunca HTML del modelo.
-* **Razonamiento (`thinking`)**: el sidecar extrae los bloques `{type:"thinking"}` con `thinkingOf()` (separados de `textOf`, que sólo lee bloques `text`) y los manda en `transcriptOf` y en `message_end`; en vivo llegan como `thinking_delta` y `App.tsx` los acumula con `pushDelta("thinking", …)` en el mismo volcado de 100 ms. `Chat.tsx` pinta `components/Thinking.tsx` (plegado por defecto, se abre sólo mientras el modelo piensa sin texto, y respeta el toggle del usuario). Los turnos que sólo tienen razonamiento + `toolCall` aparecen como mensaje con bloque y cuerpo vacío hasta que llegue la fase 7.
+* **Razonamiento (`thinking`)**: el sidecar extrae los bloques `{type:"thinking"}` con `thinkingOf()` (separados de `textOf`, que sólo lee bloques `text`) y los manda en `transcriptOf` y en `message_end`; en vivo llegan como `thinking_delta` y `App.tsx` los acumula con `pushDelta("thinking", …)` en el mismo volcado de 100 ms. `Chat.tsx` pinta `components/Thinking.tsx` (plegado por defecto, se abre sólo mientras el modelo piensa sin texto, y respeta el toggle del usuario). Los turnos que sólo tienen razonamiento + `toolCall` aparecen como mensaje con el bloque de razonamiento y, debajo, las tarjetas de herramientas (fase 7).
 * **Portapapeles**: `copyToClipboard()` en `src/utils.ts` (`navigator.clipboard` + fallback `textarea`/`execCommand`). En WebKitGTK exige **gesto de usuario**: un `.click()` programático no copia, así que el copiado solo se verifica con un clic real.
 * **Streaming y coste de parseo**: cada token dispara re-render y re-parse completo del Markdown del mensaje (~8 ms con 3,4 KB, ~18 ms con 8,5 KB medidos). Por eso `App.tsx` **acumula los `text_delta` y los vuelca al estado cada `STREAM_FLUSH_MS` (100 ms)**, con volcado inmediato en `message_end`, `agent_settled` y al cambiar de sesión (`applyReady`). Cualquier flujo nuevo de tokens (p. ej. `thinking_delta`) debe usar el mismo `pushDelta`/`flushStream`; no volver a hacer `setMessages` por token.
 * **Enlaces externos**: los clics en el chat se interceptan (`preventDefault`) y se abren con el comando Rust `pi_open_url` (`xdg-open`, solo `http`/`https`/`mailto`). La webview no debe navegar nunca: se perdería la app.
 * **Herramientas en el hilo (fase 7)**: `UiMessage` es una unión `UiTextMessage | UiToolMessage` (`kind: "text" | "tool"`). `tool_start` inserta la tarjeta en `messages` en orden de llegada y `tool_end` la actualiza por `toolId`. **El mensaje del asistente en streaming se localiza por id (`streamMsgId`), no por posición**: con tarjetas intercaladas, el último elemento del array ya no es el mensaje en curso. El sidecar reconstruye el historial en `transcriptOf` con dos pasadas (resultados por `toolCallId`, luego `toolCall` en orden) y recorta resultados a **6000 caracteres** (`truncateResult`) marcando `resultTruncated`. `ToolStatus.tsx` queda solo como indicador de ejecución en curso (D-4); el historial está en el hilo.
 * **Marcas de tiempo**: `message.timestamp` es **epoch ms** (el `timestamp` de la entrada JSONL es ISO y no se usa). El sidecar lo pasa como `at` en el transcript y en `message_end`; `App.tsx` sella con `Date.now()` los mensajes que nacen en vivo y `Chat.tsx` pinta `HH:mm` (`utils.hhmm`) a la derecha de la cabecera, con `title` completo. Si falta `at`, no se muestra nada.
+* **Diálogos nativos (GTK)**: los file choosers son comandos Rust con `gtk::FileChooserDialog` ejecutado en el hilo de GTK (`app.run_on_main_thread`) y respuesta por `oneshot` con timeout; el resultado vuelve en el propio `invoke`. `gtk = "0.18"` **debe ser la misma versión que la de Tauri** (si no, se cuela un segundo `gtk-sys` y el enlace falla); con `cargo` unificando versiones no recompila gtk. Se usa `with_buttons(...)` (la firma `new` es de 3 argumentos) y `use gtk::prelude::*` dentro de la closure para los métodos de `GtkWindowExt`/`FileChooserExt`. `pi_pick_folder` (elegir carpeta → `changeWorkspace`) es el ejemplo; un `pi_save_text` seguiría el mismo patrón.
+* **Selector de proyecto**: el desplegable lista los workspaces con sesiones guardadas (`pi_list_projects`) más el actual aunque no tenga ninguna. `AÑADIR` abre el diálogo nativo de carpetas y simplemente hace `changeWorkspace(dir)`: al inicializar la sesión en ese cwd se crea su carpeta en `~/.pi/agent/sessions/` y el proyecto aparece en la lista. No hay registro de proyectos propio.
 * **Sesiones de Pi**: se leen de `~/.pi/agent/sessions/<encoded-cwd>/*.jsonl` (historial real del agente; el sidebar no inventa datos).
 * **Debug en vivo**: lanzar con `nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 &`; el log trae líneas `[bridge] <- …` (cada línea del protocolo) y `[pi-bridge] …` (stderr del sidecar). `tauri dev` hace watch de `src-tauri/` y recompila/relanza al editar Rust.
 * **Build de producción** ejecutado: `npm run tauri-build` genera `src-tauri/target/release/bundle/deb/Pi Harness_0.1.0_amd64.deb` y `bundle/appimage/Pi Harness_0.1.0_amd64.AppImage` (incluye el fix de la race del reader). El flujo dev está verificado end-to-end (ready con modelo `deepseek-v4.1-flash`, lista de sesiones, streaming).
@@ -128,5 +134,5 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
   * Si hace falta ver el layout a pantalla completa, subir temporalmente `width`/`height` en `src-tauri/tauri.conf.json` (p. ej. 2540×1340): `tauri dev` recompila y relanza solo; revertir al terminar.
 * **Fixture de render del chat**: `docs/fixtures/chat-casos.md` cubre los casos que hay que verificar en cada fase del plan `docs/plan-chat-render.md` (párrafos, listas, tabla GFM, código con/sin lenguaje, texto sin espacios, HTML del modelo, error). Para verla sin ensuciar una sesión real, renderizar `Chat` con dos mensajes (usuario y asistente) en un `main.tsx` temporal y revertirlo después.
 * **Bancos de pruebas temporales**: para verificar auto-scroll o streaming sin gastar llamadas al modelo, se monta un `src/Dev*.tsx` que renderiza `Chat` con datos falsos (y opcionalmente inyecta deltas por `pushDelta` desde `App.tsx`), se lanza un `main.tsx` temporal y se revierte. **Ojo**: si el usuario cambia de sesión mientras tanto, `applyReady` reemplaza `messages` y descarta el buffer, así que la captura puede caer sobre otro transcript. Borrar siempre el `Dev*.tsx` y restaurar `main.tsx` al terminar.
-* **Plan de render del chat**: **todas las fases (0–7) hechas**. Lo que venga después (edición de mensajes, exportar, búsqueda, temas claros) está fuera de alcance en `docs/plan-chat-render.md`; el detalle de cada fase, sus medidas y las decisiones D-1…D-5 están ahí.
+* **Plan de render del chat**: **todas las fases (0–7) hechas**. El detalle de cada fase, sus medidas y las decisiones D-1…D-5 están en `docs/plan-chat-render.md`. Las cuatro funciones que quedaron fuera (exportar, búsqueda, editar/reenviar, tema claro) tienen su propio plan **sin implementar**: `docs/plan-nuevas-funciones.md` (fases N1–N4, decisiones D-6…D-12). No empezarlas sin leerlo: N3 exige refactorizar `transcriptOf` sobre la rama activa del `SessionManager`.
 * **Control de versiones**: repo git local (sin remoto), `main`. Identidad de commit local: `pelete <pelete@localhost>` (ajustar con `git config user.email`).
