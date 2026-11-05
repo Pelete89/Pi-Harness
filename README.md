@@ -1,0 +1,126 @@
+# PI // HARNESS
+
+Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) que proporciona un
+harness gráfico minimalista para el **Pi coding agent**. Integra directamente el core
+nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
+(Rust + WebKitGTK), con UI dark industrial optimizada para GNOME.
+
+## Características
+
+- **Sidebar de sesiones**: lista el historial real de Pi (`~/.pi/agent/sessions/<workspace>/*.jsonl`),
+  con selector de workspace (directorio) y creación de sesiones nuevas.
+- **Chat con streaming**: texto en vivo del agente (`text_delta`), con render ligero de bloques ` ``` `.
+- **Panel de herramientas**: estado en vivo de cada ejecución de herramienta
+  (`read`, `bash`, `edit`, `write`, `web_search`, `web_fetch`, …).
+- **Control del agente**:
+  - `ENVIAR` → `session.prompt()`
+  - `STEER` (con el agente ocupado) → `session.steer()` — interrumpe el turno actual y redirige
+  - `ABORTAR` → `session.abort()`
+- **Estado del runtime**: modelo activo, nivel de thinking, ID de sesión, busy/idle.
+
+## Arquitectura
+
+```
+┌────────────────────────────── Tauri v2 (Rust) ──────────────────────────────┐
+│  React 18 + TypeScript + Tailwind (webview WebKitGTK)                       │
+│                                                                              │
+│  ┌────────────┐  invoke()   ┌─────────────────────────────┐                 │
+│  │ src/App.tsx ├────────────►│ src-tauri/src/lib.rs        │                 │
+│  │ src/lib/pi │◄────────────┤  Bridge: Arc<Mutex<Bridge>> │                 │
+│  └────────────┘  pi://event └──────────────┬──────────────┘                 │
+└─────────────────────────────────────────────┼────────────────────────────────┘
+                                              │ JSON-lines sobre stdio
+                                              ▼
+                              ┌───────────────────────────────┐
+                              │ node pi-bridge/piBridge.mjs   │
+                              │ (sidecar, bundeado con        │
+                              │  esbuild desde src/backend)   │
+                              │                               │
+                              │ @earendil-works/             │
+                              │ pi-coding-agent@1.5.0        │
+                              └───────────────────────────────┘
+```
+
+- Los comandos de Tauri son **Rust**; el core de Pi es un SDK de **Node**. Por eso Rust
+  spawnea un **sidecar Node** como proceso hijo.
+- **stdout del sidecar = solo JSON-lines del protocolo**; diagnósticos van a **stderr**.
+- Los comandos que (re)crean sesión (`pi_init`, `pi_new_session`, `pi_open_session`)
+  **bloquean hasta el evento `ready`** del sidecar y devuelven su payload (diseño
+  determinista, sin races de eventos). El bus de eventos se usa solo para streaming.
+
+### Protocolo JSON/stdio
+
+| Dirección | Comandos / eventos |
+|-----------|--------------------|
+| stdin → sidecar | `init{workspace,mode}` · `new_session{workspace}` · `open_session{path,cwd}` · `prompt{text,behavior?:"steer"\|"followUp"}` · `abort` · `list_sessions{workspace}` · `shutdown` |
+| sidecar → stdout | `ready{sessionId,sessionFile,model,thinkingLevel,tools,transcript}` · `status{state:"busy"\|"idle"}` · `text_delta` · `thinking_delta` · `message_end` · `tool_start`/`tool_update`/`tool_end` · `sessions{sessions[]}` · `error{message}` |
+| Rust → frontend | `bridge_exited` (además de reemitir cada línea de stdout como `pi://event`) |
+
+## Requisitos
+
+- **Node** ≥ 22
+- **Rust/cargo** (1.95+ verificado)
+- **GTK 3** + **webkit2gtk-4.1** (deps de Tauri v2 en Linux):
+  ```bash
+  sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev build-essential
+  ```
+
+## Desarrollo
+
+```bash
+npm install                 # deps JS (incluye @earendil-works/pi-coding-agent)
+npm run tauri-dev           # build del sidecar + tauri dev (Vite en :1421)
+```
+
+Otros comandos:
+
+| Acción | Comando |
+|--------|---------|
+| Compilar solo el sidecar | `npm run build-sidecar` |
+| Build frontend (tsc + vite) | `npm run build` |
+| Check Rust | `cd src-tauri && cargo check` |
+| Regenerar icono | `npm run gen-icon` |
+
+> **Puerto**: el dev usa **1421** con `strictPort` (el 1420 está reservado por otro proyecto).
+
+## Producción
+
+```bash
+npm run tauri-build         # sidecar + tauri build → src-tauri/target/release/
+```
+
+Artefactos de bundle: **deb** y **appimage** (configurados en `src-tauri/tauri.conf.json`).
+
+El binario busca el sidecar en `pi-bridge/piBridge.mjs` relativo al directorio de
+ejecución (o `../pi-bridge/piBridge.mjs`). Overrides por variables de entorno:
+
+- `PI_BRIDGE_PATH` — ruta exacta al `piBridge.mjs`
+- `PI_NODE_BIN` — binario de Node a usar (por defecto `node` del PATH)
+
+## Estructura
+
+```
+src/
+  App.tsx               # estado global + layout (sidebar / chat / tools / composer)
+  lib/pi.ts             # wrappers de invoke() Tauri + suscripción a eventos
+  components/           # Sidebar, Chat, ToolStatus
+  backend/piBridge.ts   # SOURCE del sidecar (excluido de tsconfig; bundeado con esbuild)
+  types.ts, utils.ts, index.css, main.tsx
+pi-bridge/piBridge.mjs  # GENERADO (esbuild) — no editar a mano
+src-tauri/
+  src/lib.rs            # Bridge: spawnea sidecar, protocolo, eventos
+  tauri.conf.json       # devUrl :1421, bundle deb+appimage, tema Dark
+```
+
+## Notas
+
+- **API real del core Pi** (usada, sin APIs inventadas): `createAgentSession()`,
+  `SessionManager.create/open/continueRecent/list`, `session.prompt()`,
+  `session.subscribe()`, `session.dispose()`, `session.getActiveToolNames()`.
+- **Sesiones**: se leen del almacenamiento real de Pi (`~/.pi/agent/sessions/…`);
+  el sidebar no fabrica datos.
+- **Shutdown graceful**: `shutdown` o cierre de stdin solo apaga el sidecar cuando no
+  hay comandos en vuelo (`inFlight === 0`).
+- **Debug**: `nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 &` — el log trae
+  líneas `[bridge] <- …` (protocolo) y `[pi-bridge] …` (stderr del sidecar).
+- Documentación para agentes de IA: [`AGENTS.md`](./AGENTS.md).

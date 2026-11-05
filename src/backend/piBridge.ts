@@ -1,0 +1,279 @@
+/**
+ * piBridge.ts — Puente Pi ↔ Tauri (sidecar Node)
+ *
+ * Importa el core nativo del agente (`@earendil-works/pi-coding-agent`),
+ * gestiona el ciclo de vida de `AgentSession` y habla un protocolo
+ * JSON-lines por stdio con el backend Rust de Tauri:
+ *
+ *   stdin  (comandos)  : {"cmd":"init"|"prompt"|"abort"|"list_sessions"|...}
+ *   stdout (eventos)   : {"type":"ready"|"text_delta"|"tool_start"|"tool_end"|...}
+ *
+ * stdout está reservado EXCLUSIVAMENTE al protocolo (JSON por línea).
+ * Todo lo diagnóstico va a stderr.
+ */
+import {
+  createAgentSession,
+  SessionManager,
+  type AgentSession,
+  type AgentSessionEvent,
+} from "@earendil-works/pi-coding-agent";
+import { createInterface } from "node:readline";
+import { resolve } from "node:path";
+import { homedir } from "node:os";
+
+type SessionMode =
+  | { kind: "new" }
+  | { kind: "continue" }
+  | { kind: "open"; path: string };
+
+let session: AgentSession | null = null;
+let unsubscribe: (() => void) | null = null;
+let busy = false;
+let inFlight = 0;
+let shuttingDown = false;
+
+function maybeExit(): void {
+  if (shuttingDown && inFlight === 0) process.exit(0);
+}
+
+const out = (evt: Record<string, unknown>): void => {
+  process.stdout.write(JSON.stringify(evt) + "\n");
+};
+
+const log = (...args: unknown[]): void => {
+  const text = args
+    .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
+    .join(" ");
+  process.stderr.write(`[pi-bridge] ${text}\n`);
+};
+
+function expandHome(p: string): string {
+  if (p === "~") return homedir();
+  if (p.startsWith("~/")) return resolve(homedir(), p.slice(2));
+  return resolve(p);
+}
+
+/** Extrae texto plano de un contenido de mensaje del SDK. */
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((c) =>
+        c && typeof c === "object" && (c as { type?: string }).type === "text"
+          ? String((c as { text?: unknown }).text ?? "")
+          : "",
+      )
+      .join("");
+  }
+  return "";
+}
+
+/** Transcripción simple (usuario/asistente) del estado actual de la sesión. */
+function transcriptOf(s: AgentSession): { role: string; text: string }[] {
+  const msgs: { role: string; text: string }[] = [];
+  for (const m of s.state.messages) {
+    const anyM = m as { role?: string; content?: unknown };
+    if (anyM.role === "user") msgs.push({ role: "user", text: textOf(anyM.content) });
+    else if (anyM.role === "assistant") msgs.push({ role: "assistant", text: textOf(anyM.content) });
+  }
+  return msgs.filter((m) => m.text.trim().length > 0);
+}
+
+/**
+ * Suscripción a los eventos internos del core de Pi y su re-mapeo al
+ * protocolo del puente:
+ *
+ *   message_update (text_delta)     -> text_delta
+ *   message_update (thinking_delta) -> thinking_delta
+ *   tool_execution_start            -> tool_start
+ *   tool_execution_end              -> tool_end
+ *   agent_start / agent_settled     -> status busy/idle
+ */
+function bindEvents(s: AgentSession): void {
+  if (unsubscribe) unsubscribe();
+  unsubscribe = s.subscribe((event: AgentSessionEvent) => {
+    const e = event as unknown as Record<string, any>;
+    switch (e.type) {
+      case "agent_start":
+        busy = true;
+        out({ type: "status", state: "busy" });
+        break;
+      case "agent_settled":
+        busy = false;
+        out({ type: "status", state: "idle" });
+        out({ type: "agent_settled", aborted: !!e.aborted });
+        break;
+      case "message_start":
+        out({ type: "message_start", role: e.message?.role });
+        break;
+      case "message_update": {
+        const a = e.assistantMessageEvent;
+        if (a?.type === "text_delta") out({ type: "text_delta", delta: a.delta });
+        else if (a?.type === "thinking_delta") out({ type: "thinking_delta", delta: a.delta });
+        break;
+      }
+      case "message_end":
+        out({
+          type: "message_end",
+          role: e.message?.role,
+          text: textOf((e.message as { content?: unknown })?.content),
+        });
+        break;
+      case "tool_execution_start":
+        out({ type: "tool_start", id: e.toolCallId, name: e.toolName, args: e.args });
+        break;
+      case "tool_execution_update":
+        out({ type: "tool_update", id: e.toolCallId, name: e.toolName, partialResult: e.partialResult });
+        break;
+      case "tool_execution_end":
+        out({
+          type: "tool_end",
+          id: e.toolCallId,
+          name: e.toolName,
+          isError: !!e.isError,
+          durationMs: e.durationMs,
+          result: e.result,
+        });
+        break;
+      default:
+        break;
+    }
+  });
+}
+
+function disposeSession(): void {
+  if (unsubscribe) {
+    unsubscribe();
+    unsubscribe = null;
+  }
+  if (session) {
+    try {
+      session.dispose();
+    } catch {
+      /* noop */
+    }
+    session = null;
+  }
+  busy = false;
+}
+
+async function makeSession(workspace: string, mode: SessionMode): Promise<void> {
+  const ws = expandHome(workspace);
+  const sessionManager =
+    mode.kind === "open"
+      ? SessionManager.open(mode.path)
+      : mode.kind === "continue"
+        ? SessionManager.continueRecent(ws)
+        : SessionManager.create(ws);
+
+  const { session: s, modelFallbackMessage } = await createAgentSession({
+    cwd: ws,
+    sessionManager,
+  });
+  if (modelFallbackMessage) out({ type: "warn", message: modelFallbackMessage });
+  session = s;
+  bindEvents(s);
+  out({
+    type: "ready",
+    sessionId: s.sessionId,
+    sessionFile: s.sessionFile ?? null,
+    model: s.model ? s.model.id : null,
+    thinkingLevel: s.thinkingLevel,
+    tools: s.getActiveToolNames(),
+    transcript: transcriptOf(s),
+  });
+}
+
+async function handlePrompt(text: string, behavior?: "steer" | "followUp"): Promise<void> {
+  if (!session) {
+    out({ type: "error", message: "No active session. Call init first." });
+    return;
+  }
+  // Si ya hay una ejecución en curso, el SDK exige declarar la intención.
+  const options = busy ? { streamingBehavior: (behavior ?? "followUp") as "steer" | "followUp" } : undefined;
+  try {
+    await session.prompt(text, options);
+  } catch (err) {
+    out({ type: "error", message: String((err as Error)?.message ?? err) });
+  }
+}
+
+const rl = createInterface({ input: process.stdin });
+
+rl.on("line", (line: string) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let cmd: Record<string, any>;
+  try {
+    cmd = JSON.parse(trimmed);
+  } catch {
+    log("línea no-JSON ignorada");
+    return;
+  }
+
+  inFlight++;
+  (async () => {
+    try {
+      switch (cmd.cmd) {
+        case "init":
+        case "new_session": {
+          disposeSession();
+          await makeSession(String(cmd.workspace ?? "~"), { kind: "new" });
+          break;
+        }
+        case "open_session": {
+          disposeSession();
+          await makeSession(String(cmd.cwd || cmd.workspace || "~"), {
+            kind: "open",
+            path: String(cmd.path),
+          });
+          break;
+        }
+        case "prompt":
+          await handlePrompt(String(cmd.text ?? ""), cmd.behavior);
+          break;
+        case "abort":
+          if (session) await session.abort();
+          break;
+        case "list_sessions": {
+          const sessions = await SessionManager.list(expandHome(String(cmd.workspace ?? "~")));
+          out({
+            type: "sessions",
+            sessions: sessions.map((s) => ({
+              path: s.path,
+              id: s.id,
+              cwd: s.cwd,
+              name: s.name,
+              created: s.created instanceof Date ? s.created.toISOString() : String(s.created),
+              modified: s.modified instanceof Date ? s.modified.toISOString() : String(s.modified),
+              messageCount: s.messageCount,
+              firstMessage: s.firstMessage,
+            })),
+          });
+          break;
+        }
+        case "shutdown":
+          shuttingDown = true;
+          disposeSession();
+          maybeExit();
+          break;
+        default:
+          out({ type: "error", message: `comando desconocido: ${String(cmd.cmd)}` });
+      }
+    } catch (err) {
+      out({ type: "error", message: String((err as Error)?.message ?? err) });
+    } finally {
+      inFlight--;
+      maybeExit();
+    }
+  })();
+});
+
+rl.on("close", () => {
+  log("stdin cerrado, apagando (graceful)");
+  shuttingDown = true;
+  disposeSession();
+  maybeExit();
+});
+
+log("pi-bridge listo (esperando comandos en stdin)");

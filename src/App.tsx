@@ -1,0 +1,278 @@
+import { useEffect, useState } from "react";
+import { Send, Square } from "lucide-react";
+import Chat from "./components/Chat";
+import Sidebar from "./components/Sidebar";
+import ToolStatusPanel from "./components/ToolStatus";
+import { onPiEvent, pi } from "./lib/pi";
+import type {
+  BridgeStatus,
+  ReadyPayload,
+  SessionInfo,
+  ToolState,
+  UiMessage,
+} from "./types";
+
+function uid(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2);
+}
+
+export default function App() {
+  const [workspace, setWorkspace] = useState<string>(
+    () => localStorage.getItem("pi.workspace") || "~",
+  );
+  const [status, setStatus] = useState<BridgeStatus>("starting");
+  const [model, setModel] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [activePath, setActivePath] = useState<string | null>(null);
+  const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [tools, setTools] = useState<ToolState[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [input, setInput] = useState("");
+
+  /** Aplica el payload `ready` del sidecar al estado de la UI. */
+  const applyReady = (r: ReadyPayload) => {
+    setSessionId(String(r.sessionId ?? ""));
+    setActivePath(r.sessionFile ?? null);
+    setModel(r.model ?? null);
+    const transcript = r.transcript ?? [];
+    setMessages(
+      transcript.map((m) => ({
+        id: uid(),
+        role: m.role as "user" | "assistant",
+        text: m.text,
+      })),
+    );
+    setTools([]);
+    setBusy(false);
+    setStatus("idle");
+    setError(null);
+  };
+
+  // ---- Suscripción a los eventos del bridge (emitidos por Rust) ----
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    onPiEvent((e) => {
+      if (disposed) return;
+      switch (e.type) {
+        case "ready":
+          applyReady(e as unknown as ReadyPayload);
+          break;
+        case "status":
+          if (e.state === "busy") {
+            setBusy(true);
+            setStatus("busy");
+          } else {
+            setBusy(false);
+            setStatus("idle");
+          }
+          break;
+        case "text_delta":
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            const delta = String(e.delta ?? "");
+            if (last && last.role === "assistant" && last.streaming) {
+              return [
+                ...prev.slice(0, -1),
+                { ...last, text: last.text + delta },
+              ];
+            }
+            return [...prev, { id: uid(), role: "assistant", text: delta, streaming: true }];
+          });
+          break;
+        case "message_end":
+          if (e.role === "assistant") {
+            setMessages((prev) => {
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last && last.role === "assistant") {
+                next[next.length - 1] = {
+                  ...last,
+                  text: String(e.text ?? "") || last.text,
+                  streaming: false,
+                };
+              }
+              return next;
+            });
+          }
+          break;
+        case "tool_start":
+          setTools((prev) => [
+            ...prev,
+            {
+              id: String(e.id ?? ""),
+              name: String(e.name ?? ""),
+              args: e.args,
+              status: "running",
+              startedAt: Date.now(),
+            },
+          ]);
+          break;
+        case "tool_end":
+          setTools((prev) =>
+            prev.map((t) =>
+              t.id === String(e.id ?? "")
+                ? {
+                    ...t,
+                    status: e.isError ? "error" : "done",
+                    durationMs: (e.durationMs as number | undefined) ?? undefined,
+                  }
+                : t,
+            ),
+          );
+          break;
+        case "sessions":
+          setSessions((e.sessions as SessionInfo[] | undefined) ?? []);
+          break;
+        case "agent_settled":
+          setBusy(false);
+          setStatus("idle");
+          void pi.listSessions(workspace).catch(() => undefined);
+          break;
+        case "error":
+          setError(String(e.message ?? "error desconocido"));
+          setBusy(false);
+          setStatus("error");
+          break;
+        case "bridge_exited":
+          setStatus("starting");
+          setError("El proceso del bridge ha terminado.");
+          break;
+        default:
+          break;
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [workspace]);
+
+  // ---- Inicialización del runtime (sidecar) al montar / cambiar workspace ----
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setStatus("starting");
+      try {
+        // Bloquea hasta que el sidecar emite `ready` (diseño determinista).
+        const ready = await pi.init(workspace);
+        if (cancelled) return;
+        applyReady(ready);
+        void pi.listSessions(workspace).catch(() => undefined);
+      } catch (err) {
+        if (!cancelled) {
+          setError(String((err as Error)?.message ?? err));
+          setStatus("error");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace]);
+
+  const changeWorkspace = (ws: string) => {
+    const v = ws.trim() || "~";
+    setWorkspace(v);
+    localStorage.setItem("pi.workspace", v);
+  };
+
+  const send = async (asSteer = false) => {
+    const text = input.trim();
+    if (!text || status === "starting" || status === "error") return;
+    setInput("");
+    setMessages((prev) => [...prev, { id: uid(), role: "user", text }]);
+    setError(null);
+    try {
+      await pi.prompt(text, asSteer || busy ? "steer" : undefined);
+    } catch (err) {
+      setError(String((err as Error)?.message ?? err));
+    }
+  };
+
+  const newSession = () => {
+    pi.newSession(workspace)
+      .then(applyReady)
+      .catch((err) => setError(String((err as Error)?.message ?? err)));
+  };
+
+  const openSession = (s: SessionInfo) => {
+    pi.openSession(s.path, s.cwd || workspace)
+      .then(applyReady)
+      .catch((err) => setError(String((err as Error)?.message ?? err)));
+  };
+
+  return (
+    <div className="flex h-full bg-zinc-950 text-zinc-200">
+      <Sidebar
+        workspace={workspace}
+        onWorkspaceChange={changeWorkspace}
+        sessions={sessions}
+        activePath={activePath}
+        onSelect={openSession}
+        onNew={newSession}
+        model={model}
+        status={status}
+        sessionId={sessionId}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Chat messages={messages} busy={busy} status={status} />
+        <ToolStatusPanel tools={tools} />
+
+        {/* ---- Entrada de prompts ---- */}
+        <div className="border-t border-zinc-800 bg-zinc-950 p-3">
+          <div className="flex items-end gap-2">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+              rows={2}
+              placeholder={
+                busy
+                  ? "Escribe para STEER (interrompe la ejecución actual)…"
+                  : "Escribe un prompt para Pi…"
+              }
+              className="max-h-40 min-h-[42px] flex-1 resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60"
+            />
+            <div className="flex flex-col gap-1">
+              <button
+                onClick={() => void send()}
+                disabled={!input.trim() || status === "starting"}
+                className="flex items-center gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-4 py-2 font-mono text-sm font-medium tracking-wider text-amber-400 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Send size={14} />
+                {busy ? "STEER" : "ENVIAR"}
+              </button>
+              {busy && (
+                <button
+                  onClick={() => void pi.abort().catch(() => undefined)}
+                  className="flex items-center gap-1.5 rounded border border-red-500/40 bg-red-500/10 px-4 py-1.5 font-mono text-xs font-medium tracking-wider text-red-400 transition hover:bg-red-500/20"
+                >
+                  <Square size={12} />
+                  ABORTAR
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-zinc-600">
+            <span>ENTER enviar · SHIFT+ENTER salto de línea</span>
+            {error && <span className="truncate pl-3 text-red-500">ERR: {error}</span>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

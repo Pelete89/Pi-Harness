@@ -1,0 +1,30 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { PiEvent, ReadyPayload } from "../types";
+
+export const PI_EVENT = "pi://event";
+
+/**
+ * Comandos de Tauri (implementados en Rust, src-tauri/src/lib.rs).
+ *
+ * `init` / `newSession` / `openSession` devuelven el payload `ready`
+ * del sidecar (bloqueo determinista hasta que el runtime está listo).
+ * El resto opera sobre la sesión activa.
+ */
+export const pi = {
+  init: (workspace: string) => invoke<ReadyPayload>("pi_init", { workspace }),
+  prompt: (text: string, behavior?: "steer" | "followUp") =>
+    invoke("pi_send_prompt", { text, behavior }),
+  abort: () => invoke("pi_abort"),
+  listSessions: (workspace: string) => invoke("pi_list_sessions", { workspace }),
+  openSession: (path: string, cwd: string) =>
+    invoke<ReadyPayload>("pi_open_session", { path, cwd }),
+  newSession: (workspace: string) =>
+    invoke<ReadyPayload>("pi_new_session", { workspace }),
+  shutdown: () => invoke("pi_shutdown"),
+};
+
+/** Suscripción a los eventos retransmitidos por el backend Rust. */
+export function onPiEvent(cb: (e: PiEvent) => void): Promise<UnlistenFn> {
+  return listen<PiEvent>(PI_EVENT, (event) => cb(event.payload));
+}
