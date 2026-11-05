@@ -83,16 +83,21 @@ function thinkingOf(content: unknown): string {
 }
 
 /** Transcripción simple (usuario/asistente) del estado actual de la sesión. */
-function transcriptOf(s: AgentSession): { role: string; text: string; thinking?: string }[] {
-  const msgs: { role: string; text: string; thinking?: string }[] = [];
+function transcriptOf(
+  s: AgentSession,
+): { role: string; text: string; thinking?: string; at?: number }[] {
+  const msgs: { role: string; text: string; thinking?: string; at?: number }[] = [];
   for (const m of s.state.messages) {
-    const anyM = m as { role?: string; content?: unknown };
-    if (anyM.role === "user") msgs.push({ role: "user", text: textOf(anyM.content) });
+    const anyM = m as { role?: string; content?: unknown; timestamp?: unknown };
+    // `timestamp` del mensaje = epoch ms (distinto del ISO de la entrada JSONL).
+    const at = typeof anyM.timestamp === "number" ? anyM.timestamp : undefined;
+    if (anyM.role === "user") msgs.push({ role: "user", text: textOf(anyM.content), at });
     else if (anyM.role === "assistant")
       msgs.push({
         role: "assistant",
         text: textOf(anyM.content),
         thinking: thinkingOf(anyM.content),
+        at,
       });
   }
   return msgs.filter((m) => m.text.trim().length > 0 || (m.thinking ?? "").trim().length > 0);
@@ -137,6 +142,7 @@ function bindEvents(s: AgentSession): void {
           role: e.message?.role,
           text: textOf((e.message as { content?: unknown })?.content),
           thinking: thinkingOf((e.message as { content?: unknown })?.content),
+          at: (e.message as { timestamp?: unknown })?.timestamp,
         });
         break;
       case "tool_execution_start":

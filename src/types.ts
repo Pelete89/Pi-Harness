@@ -72,6 +72,8 @@ export interface UiMessage {
   text: string;
   /** Razonamiento del modelo (`thinking`), se pinta plegado y separado del texto. */
   thinking?: string;
+  /** Momento del mensaje en epoch ms (hora del original si viene del transcript). */
+  at?: number;
   streaming?: boolean;
 }
 
@@ -87,6 +89,6 @@ export type ReadyPayload = {
   model: string | null;
   thinkingLevel?: string;
   tools?: string[];
-  transcript?: { role: string; text: string; thinking?: string }[];
+  transcript?: { role: string; text: string; thinking?: string; at?: number }[];
   [key: string]: unknown;
 };

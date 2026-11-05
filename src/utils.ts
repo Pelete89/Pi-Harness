@@ -45,6 +45,16 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+/** Hora corta `HH:mm` en la zona local. */
+export function hhmm(at: number): string {
+  return new Date(at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Fecha y hora completas, para el `title` de la marca de tiempo. */
+export function fullDate(at: number): string {
+  return new Date(at).toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" });
+}
+
 /** Resumen corto de los args de una herramienta, para el panel de estado. */
 export function toolSummary(name: string, args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>;

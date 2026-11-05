@@ -3,7 +3,7 @@ import { ArrowDown } from "lucide-react";
 import type { BridgeStatus, UiMessage } from "../types";
 import Markdown from "./Markdown";
 import ThinkingBlock from "./Thinking";
-import { READ_COLUMN } from "../utils";
+import { fullDate, hhmm, READ_COLUMN } from "../utils";
 
 /** Margen (px) por debajo del cual se considera que el usuario está al final. */
 const NEAR_BOTTOM_PX = 80;
@@ -93,6 +93,14 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
                     {m.streaming && busy && (
                       <span className="font-mono text-[10px] tracking-normal text-zinc-600">
                         streaming…
+                      </span>
+                    )}
+                    {m.at != null && (
+                      <span
+                        title={fullDate(m.at)}
+                        className="ml-auto font-mono text-[10px] tracking-normal text-zinc-600"
+                      >
+                        {hhmm(m.at)}
                       </span>
                     )}
                   </div>

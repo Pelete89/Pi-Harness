@@ -90,6 +90,7 @@ export default function App() {
           role: "assistant",
           text,
           thinking: thinking || undefined,
+          at: Date.now(),
           streaming: true,
         },
       ];
@@ -127,6 +128,7 @@ export default function App() {
         role: m.role as "user" | "assistant",
         text: m.text,
         thinking: m.thinking || undefined,
+        at: m.at,
       })),
     );
     setTools([]);
@@ -209,6 +211,7 @@ export default function App() {
                   ...last,
                   text: String(e.text ?? "") || last.text,
                   thinking: String(e.thinking ?? "") || last.thinking,
+                  at: typeof e.at === "number" ? e.at : last.at,
                   streaming: false,
                 };
               }
@@ -329,7 +332,7 @@ export default function App() {
     const text = input.trim();
     if (!text || status === "starting" || status === "error") return;
     setInput("");
-    setMessages((prev) => [...prev, { id: uid(), role: "user", text }]);
+    setMessages((prev) => [...prev, { id: uid(), role: "user", text, at: Date.now() }]);
     // El mensaje propio tiene que ser visible aunque el usuario estuviera leyendo arriba.
     setPinRequest((n) => n + 1);
     setError(null);

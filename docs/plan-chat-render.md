@@ -1,6 +1,6 @@
 # Plan: mejora de la representación del chat
 
-**Estado:** fases 0 (fixture), 1, 2, 3, 4 y 6 implementadas; fase 5 (timestamps) y 7 propuestas
+**Estado:** fases 0 (fixture), 1, 2, 3, 4, 5 y 6 implementadas; fase 7 (herramientas en línea) propuesta
 **Ámbito:** `src/components/Chat.tsx`, `src/App.tsx`, `src/types.ts`, `src/index.css`, y en fases posteriores `src/backend/piBridge.ts` y `src-tauri/src/lib.rs`.
 
 ## 1. Diagnóstico actual
@@ -216,6 +216,15 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 
 **Riesgos:** formato de `timestamp` del JSONL (ISO string); zona horaria local.
 
+**Implementado (2026-11-05)**
+
+- Ojo con los dos formatos: la entrada JSONL lleva `timestamp` ISO, pero el **mensaje** dentro de ella lleva `timestamp` en **epoch ms** (`docs/message-types.md`). El sidecar usa el del mensaje.
+- `piBridge.ts`: `transcriptOf` devuelve `at` (`message.timestamp`) y `message_end` lo incluye; verificado contra el JSONL: el `at` del sidecar coincide ms a ms con el `timestamp` guardado (201/201 mensajes con `at` en una sesión real).
+- `types.ts`: `UiMessage.at` y `ReadyPayload.transcript[].at`.
+- `App.tsx`: `at: Date.now()` en el prompt propio y en el primer delta del asistente; `message_end` fija el `at` definitivo del SDK; `applyReady` copia el del transcript.
+- `utils.ts`: `hhmm()` y `fullDate()`; `Chat.tsx` pinta la hora a la derecha de la cabecera (`ml-auto`, mono 10 px, zinc-600) con `title` de fecha completa. Si `at` falta, no se pinta nada.
+- Verificación: `renderToStaticMarkup` del `Chat` → aparece `23:07` para el mensaje con fecha y **cero** marcas para el que no la tiene; captura de ventana con el transcript real mostrando 23:07 / 23:08.
+
 ---
 
 ### Fase 6 — Pensamiento colapsable (M, toca el protocolo)
@@ -293,7 +302,7 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 3. Fase 2 — auto-scroll (S) — **hecha**
 4. Fase 3 — Markdown (M) — **hecha**
 5. Fase 4 — código (M) — **hecha**
-6. Fase 5 — timestamps (S–M)
+6. Fase 5 — timestamps (S–M) — **hecha**
 7. Fase 6 — pensamiento (M) — **hecha**
 8. Fase 7 — herramientas en línea (L)
 
@@ -308,6 +317,7 @@ Las fases 1 y 2 se pueden hacer en la misma sesión. La 3 y la 4 juntas tienen s
 | 2 | `Chat.tsx`, `App.tsx` (`pinRequest`) | banco temporal con streaming simulado y scroll/clic programáticos |
 | 3 | `Markdown.tsx` (nuevo), `Chat.tsx`, `App.tsx` (throttle), `lib/pi.ts`, `src-tauri/src/lib.rs` (`pi_open_url`), `package.json` | fixture con HTML escapado + transcript real + benchmark de parseo y tamaño de bundle |
 | 4 | `CodeBlock.tsx` (nuevo), `Markdown.tsx`, `index.css`, `utils.ts`, `package.json` | banco con 4 tipos de bloque + pegado del bloque copiado |
+| 5 | `piBridge.ts` (sidecar), `App.tsx`, `types.ts`, `utils.ts`, `Chat.tsx` | `at` del sidecar vs JSONL + captura de horas |
 | 6 | `Thinking.tsx` (nuevo), `Chat.tsx`, `App.tsx`, `types.ts`, `piBridge.ts` (sidecar) | transcript real con razonamiento + banco plegado/en vivo |
 
 ## 6. Verificación transversal
