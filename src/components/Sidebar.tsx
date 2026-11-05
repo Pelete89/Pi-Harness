@@ -1,6 +1,7 @@
-import { MessagesSquare, Plus } from "lucide-react";
-import type { BridgeStatus, SessionInfo } from "../types";
+import { ImageIcon, MessagesSquare, Plus } from "lucide-react";
+import type { BridgeStatus, ModelInfo, SessionInfo } from "../types";
 import { timeAgo } from "../utils";
+import Dropdown from "./Dropdown";
 
 interface Props {
   workspace: string;
@@ -12,6 +13,12 @@ interface Props {
   model: string | null;
   status: BridgeStatus;
   sessionId: string | null;
+  models: ModelInfo[];
+  modelKey: string | null;
+  onModelChange: (key: string) => void;
+  thinkingLevel: string | null;
+  thinkingOptions: string[];
+  onThinkingChange: (level: string) => void;
 }
 
 function Led({ status }: { status: BridgeStatus }) {
@@ -26,7 +33,43 @@ function Led({ status }: { status: BridgeStatus }) {
   return <span className={`inline-block h-2 w-2 rounded-full ${cls}`} />;
 }
 
+/** Formatea tokens: 128000 -> "128k", 1000000 -> "1.0M". */
+function fmtTokens(n?: number): string {
+  if (n == null) return "—";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
+
+/** Bocadillo con la ficha del modelo. */
+function ModelDetails({ m }: { m: ModelInfo }) {
+  const row = (k: string, v: string) => (
+    <div className="flex justify-between gap-3">
+      <span className="text-zinc-500">{k}</span>
+      <span className="text-right text-zinc-200">{v}</span>
+    </div>
+  );
+  const inputs = (m.input ?? ["text"])
+    .map((i) => (i === "image" ? "imagen" : "texto"))
+    .join(", ");
+  return (
+    <div className="space-y-1 font-mono text-[11px]">
+      <div className="text-sm font-semibold text-zinc-100">{m.name ?? m.id}</div>
+      <div className="truncate text-zinc-500">
+        {m.provider}/{m.id}
+      </div>
+      <div className="my-1.5 border-t border-zinc-800" />
+      {row("Entrada", inputs)}
+      {row("Thinking", m.reasoning ? "sí" : "no")}
+      {row("Contexto", fmtTokens(m.contextWindow))}
+      {row("Salida máx.", fmtTokens(m.maxTokens))}
+      {m.cost && row("$/M in · out", `${m.cost.input} · ${m.cost.output}`)}
+    </div>
+  );
+}
+
 export default function Sidebar(p: Props) {
+  const busy = p.status === "busy";
   return (
     <aside className="flex w-72 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
       {/* Cabecera */}
@@ -99,7 +142,7 @@ export default function Sidebar(p: Props) {
         })}
       </div>
 
-      {/* Pie: estado + modelo */}
+      {/* Pie: estado + modelo + thinking */}
       <div className="border-t border-zinc-800 px-4 py-2.5">
         <div className="flex items-center gap-2 font-mono text-[10px]">
           <Led status={p.status} />
@@ -113,9 +156,35 @@ export default function Sidebar(p: Props) {
                   : "CONECTANDO…"}
           </span>
         </div>
+
+        <Dropdown
+          items={p.models.map((m) => ({
+            key: `${m.provider}/${m.id}`,
+            label: `${m.provider}/${m.name ?? m.id}`,
+            tooltip: <ModelDetails m={m} />,
+            hint: m.input?.includes("image") ? (
+              <ImageIcon size={12} className="shrink-0 text-amber-500" aria-label="acepta imagen" />
+            ) : null,
+          }))}
+          value={p.modelKey}
+          placeholder={p.model ? `model: ${p.model}` : "model: —"}
+          title="Cambiar modelo (no disponible mientras el agente trabaja)"
+          disabled={busy || p.models.length === 0}
+          onChange={p.onModelChange}
+        />
+
+        <Dropdown
+          items={p.thinkingOptions.map((l) => ({ key: l, label: l }))}
+          value={p.thinkingLevel}
+          prefix="thinking: "
+          placeholder="thinking: —"
+          title="Nivel de thinking (no disponible mientras el agente trabaja)"
+          disabled={busy || p.thinkingOptions.length <= 1}
+          onChange={p.onThinkingChange}
+        />
+
         <div className="mt-1 truncate font-mono text-[10px] text-zinc-600">
-          {p.model ? `model: ${p.model}` : "model: —"}
-          {p.sessionId ? ` · ${p.sessionId.slice(0, 8)}` : ""}
+          {p.sessionId ? `sesión ${p.sessionId.slice(0, 8)}` : ""}
         </div>
       </div>
     </aside>

@@ -252,6 +252,55 @@ rl.on("line", (line: string) => {
           });
           break;
         }
+        case "list_models": {
+          if (!session) throw new Error("No active session.");
+          const available = await session.modelRuntime.getAvailable();
+          out({
+            type: "models",
+            current: session.model
+              ? { provider: session.model.provider, id: session.model.id }
+              : null,
+            models: available.map((m) => ({
+              provider: m.provider,
+              id: m.id,
+              name: m.name,
+              reasoning: m.reasoning,
+              input: m.input,
+              contextWindow: m.contextWindow,
+              maxTokens: m.maxTokens,
+              cost: m.cost ? { input: m.cost.input, output: m.cost.output } : undefined,
+            })),
+          });
+          break;
+        }
+        case "set_model": {
+          if (!session) throw new Error("No active session.");
+          if (busy) throw new Error("No se puede cambiar de modelo mientras el agente está ocupado.");
+          const m = session.modelRuntime.getModel(String(cmd.provider), String(cmd.id));
+          if (!m) throw new Error(`Modelo no encontrado: ${cmd.provider}/${cmd.id}`);
+          await session.setModel(m);
+          out({
+            type: "model_changed",
+            provider: m.provider,
+            id: m.id,
+            thinkingLevel: session.thinkingLevel,
+          });
+          break;
+        }
+        case "get_thinking":
+        case "set_thinking": {
+          if (!session) throw new Error("No active session.");
+          if (cmd.cmd === "set_thinking") {
+            if (busy) throw new Error("No se puede cambiar el nivel de thinking mientras el agente está ocupado.");
+            session.setThinkingLevel(cmd.level);
+          }
+          out({
+            type: "thinking_state",
+            level: session.thinkingLevel,
+            available: session.getAvailableThinkingLevels(),
+          });
+          break;
+        }
         case "shutdown":
           shuttingDown = true;
           disposeSession();

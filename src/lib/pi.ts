@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { PiEvent, ReadyPayload } from "../types";
+import type {
+  ModelChangedPayload,
+  ModelsPayload,
+  PiEvent,
+  ReadyPayload,
+  ThinkingPayload,
+} from "../types";
 
 export const PI_EVENT = "pi://event";
 
@@ -21,6 +27,11 @@ export const pi = {
     invoke<ReadyPayload>("pi_open_session", { path, cwd }),
   newSession: (workspace: string) =>
     invoke<ReadyPayload>("pi_new_session", { workspace }),
+  listModels: () => invoke<ModelsPayload>("pi_list_models"),
+  setModel: (provider: string, id: string) =>
+    invoke<ModelChangedPayload>("pi_set_model", { provider, id }),
+  getThinking: () => invoke<ThinkingPayload>("pi_get_thinking"),
+  setThinking: (level: string) => invoke<ThinkingPayload>("pi_set_thinking", { level }),
   shutdown: () => invoke("pi_shutdown"),
 };
 

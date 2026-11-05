@@ -6,6 +6,7 @@ import ToolStatusPanel from "./components/ToolStatus";
 import { onPiEvent, pi } from "./lib/pi";
 import type {
   BridgeStatus,
+  ModelInfo,
   ReadyPayload,
   SessionInfo,
   ToolState,
@@ -26,6 +27,10 @@ export default function App() {
   const [model, setModel] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [modelKey, setModelKey] = useState<string | null>(null);
+  const [thinkingLevel, setThinkingLevel] = useState<string | null>(null);
+  const [thinkingOptions, setThinkingOptions] = useState<string[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [tools, setTools] = useState<ToolState[]>([]);
@@ -50,6 +55,28 @@ export default function App() {
     setBusy(false);
     setStatus("idle");
     setError(null);
+  };
+
+  /** Pide la lista de modelos y el activo (respuesta directa del invoke, sin eventos). */
+  const loadModels = () =>
+    pi.listModels().then((r) => {
+      setModelKey(r.current ? `${r.current.provider}/${r.current.id}` : null);
+      setModels(r.models ?? []);
+    });
+
+  /** Tras crear/abrir sesión: aplica el ready y recarga los modelos. */
+  /** Lee el nivel de thinking activo y los niveles que admite el modelo. */
+  const loadThinking = () =>
+    pi.getThinking().then((r) => {
+      setThinkingLevel(r.level);
+      setThinkingOptions(r.available ?? []);
+    });
+
+  const readyAndModels = (r: ReadyPayload) => {
+    applyReady(r);
+    Promise.all([loadModels(), loadThinking()]).catch((err) =>
+      setError(`modelos: ${String((err as Error)?.message ?? err)}`),
+    );
   };
 
   // ---- Suscripción a los eventos del bridge (emitidos por Rust) ----
@@ -164,7 +191,7 @@ export default function App() {
         // Bloquea hasta que el sidecar emite `ready` (diseño determinista).
         const ready = await pi.init(workspace);
         if (cancelled) return;
-        applyReady(ready);
+        readyAndModels(ready);
         void pi.listSessions(workspace).catch(() => undefined);
       } catch (err) {
         if (!cancelled) {
@@ -184,6 +211,28 @@ export default function App() {
     localStorage.setItem("pi.workspace", v);
   };
 
+  const changeModel = (key: string) => {
+    const m = models.find((x) => `${x.provider}/${x.id}` === key);
+    if (!m) return;
+    pi
+      .setModel(m.provider, m.id)
+      .then((r) => {
+        setModelKey(`${r.provider}/${r.id}`);
+        setModel(r.id);
+        void loadThinking().catch(() => undefined);
+      })
+      .catch((err) => setError(String((err as Error)?.message ?? err)));
+  };
+
+  const changeThinking = (level: string) => {
+    pi.setThinking(level)
+      .then((r) => {
+        setThinkingLevel(r.level);
+        setThinkingOptions(r.available ?? []);
+      })
+      .catch((err) => setError(String((err as Error)?.message ?? err)));
+  };
+
   const send = async (asSteer = false) => {
     const text = input.trim();
     if (!text || status === "starting" || status === "error") return;
@@ -199,13 +248,13 @@ export default function App() {
 
   const newSession = () => {
     pi.newSession(workspace)
-      .then(applyReady)
+      .then(readyAndModels)
       .catch((err) => setError(String((err as Error)?.message ?? err)));
   };
 
   const openSession = (s: SessionInfo) => {
     pi.openSession(s.path, s.cwd || workspace)
-      .then(applyReady)
+      .then(readyAndModels)
       .catch((err) => setError(String((err as Error)?.message ?? err)));
   };
 
@@ -221,6 +270,12 @@ export default function App() {
         model={model}
         status={status}
         sessionId={sessionId}
+        models={models}
+        modelKey={modelKey}
+        onModelChange={changeModel}
+        thinkingLevel={thinkingLevel}
+        thinkingOptions={thinkingOptions}
+        onThinkingChange={changeThinking}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">

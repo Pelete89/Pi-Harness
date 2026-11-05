@@ -9,6 +9,38 @@ export interface SessionInfo {
   firstMessage: string;
 }
 
+export interface ModelInfo {
+  provider: string;
+  id: string;
+  name?: string;
+  reasoning?: boolean;
+  /** Modalidades de entrada admitidas por el modelo: `text` y/o `image`. */
+  input?: string[];
+  contextWindow?: number;
+  maxTokens?: number;
+  /** Precio en USD por millón de tokens. */
+  cost?: { input: number; output: number };
+}
+
+/** Respuesta de `pi_list_models`. */
+export interface ModelsPayload {
+  current: { provider: string; id: string } | null;
+  models: ModelInfo[];
+}
+
+/** Respuesta de `pi_get_thinking` / `pi_set_thinking`. */
+export interface ThinkingPayload {
+  level: string;
+  available: string[];
+}
+
+/** Respuesta de `pi_set_model`. */
+export interface ModelChangedPayload {
+  provider: string;
+  id: string;
+  thinkingLevel?: string;
+}
+
 export type BridgeStatus = "starting" | "idle" | "busy" | "error";
 
 export interface ToolState {

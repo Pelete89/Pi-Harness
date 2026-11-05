@@ -32,6 +32,12 @@ pub struct Bridge {
     pending_ready: Option<oneshot::Sender<Result<Value, String>>>,
     /// Tarea lectora del stdout del sidecar vigente (para abortarla al re-iniciar).
     reader: Option<JoinHandle<()>>,
+    /// Respuesta pendiente de `list_models` (evento `models`).
+    pending_models: Option<oneshot::Sender<Result<Value, String>>>,
+    /// Respuesta pendiente de `set_model` (evento `model_changed`).
+    pending_model_change: Option<oneshot::Sender<Result<Value, String>>>,
+    /// Respuesta pendiente de `get_thinking` / `set_thinking` (evento `thinking_state`).
+    pending_thinking: Option<oneshot::Sender<Result<Value, String>>>,
 }
 
 impl Bridge {
@@ -41,6 +47,9 @@ impl Bridge {
             stdin: None,
             pending_ready: None,
             reader: None,
+            pending_models: None,
+            pending_model_change: None,
+            pending_thinking: None,
         }
     }
 }
@@ -88,10 +97,10 @@ fn spawn_reader(bridge: Arc<Mutex<Bridge>>, stdout: ChildStdout, app: AppHandle)
                 Ok(Some(line)) => match serde_json::from_str::<Value>(&line) {
                     Ok(v) => {
                         let t = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                        if t == "ready" || t == "error" {
-                            let tx = bridge.lock().await.pending_ready.take();
+                        if matches!(t, "ready" | "error" | "models" | "model_changed" | "thinking_state") {
+                            let tx = take_pending(&bridge, t).await;
                             if let Some(tx) = tx {
-                                let payload = if t == "ready" {
+                                let payload = if t != "error" {
                                     Ok(v.clone())
                                 } else {
                                     Err(v
@@ -122,6 +131,27 @@ fn spawn_reader(bridge: Arc<Mutex<Bridge>>, stdout: ChildStdout, app: AppHandle)
             }
         }
     })
+}
+
+/// Saca del estado el canal que espera la respuesta de `t`. Un `error` se entrega
+/// al comando pendiente más antiguo (ready > cambio de modelo > lista de modelos).
+async fn take_pending(
+    bridge: &Arc<Mutex<Bridge>>,
+    t: &str,
+) -> Option<oneshot::Sender<Result<Value, String>>> {
+    let mut g = bridge.lock().await;
+    match t {
+        "models" => g.pending_models.take(),
+        "model_changed" => g.pending_model_change.take(),
+        "thinking_state" => g.pending_thinking.take(),
+        "error" => g
+            .pending_ready
+            .take()
+            .or_else(|| g.pending_model_change.take())
+            .or_else(|| g.pending_models.take())
+            .or_else(|| g.pending_thinking.take()),
+        _ => g.pending_ready.take(),
+    }
 }
 
 async fn wait_ready(rx: oneshot::Receiver<Result<Value, String>>) -> Result<Value, String> {
@@ -248,6 +278,81 @@ async fn pi_list_sessions(
     .await
 }
 
+/// Pide la lista de modelos disponibles y espera la respuesta `models`.
+#[tauri::command]
+async fn pi_list_models(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut g = bridge.lock().await;
+        g.pending_models = Some(tx);
+        let stdin = g
+            .stdin
+            .as_mut()
+            .ok_or("bridge no inicializado (llama pi_init primero)")?;
+        send_line(stdin, &json!({ "cmd": "list_models" })).await?;
+    }
+    wait_ready(rx).await
+}
+
+/// Cambia el modelo de la sesión activa y espera la confirmación `model_changed`.
+#[tauri::command]
+async fn pi_set_model(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    provider: String,
+    id: String,
+) -> Result<Value, String> {
+    eprintln!("[bridge] set_model: {provider}/{id}");
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut g = bridge.lock().await;
+        g.pending_model_change = Some(tx);
+        let stdin = g
+            .stdin
+            .as_mut()
+            .ok_or("bridge no inicializado (llama pi_init primero)")?;
+        send_line(
+            stdin,
+            &json!({ "cmd": "set_model", "provider": provider, "id": id }),
+        )
+        .await?;
+    }
+    wait_ready(rx).await
+}
+
+/// Lee el nivel de thinking activo y los niveles que admite el modelo.
+#[tauri::command]
+async fn pi_get_thinking(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<Value, String> {
+    request_thinking(bridge.inner(), json!({ "cmd": "get_thinking" })).await
+}
+
+/// Fija el nivel de thinking (el core lo ajusta a lo que admite el modelo).
+#[tauri::command]
+async fn pi_set_thinking(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    level: String,
+) -> Result<Value, String> {
+    eprintln!("[bridge] set_thinking: {level}");
+    request_thinking(
+        bridge.inner(),
+        json!({ "cmd": "set_thinking", "level": level }),
+    )
+    .await
+}
+
+async fn request_thinking(bridge: &Arc<Mutex<Bridge>>, cmd: Value) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut g = bridge.lock().await;
+        g.pending_thinking = Some(tx);
+        let stdin = g
+            .stdin
+            .as_mut()
+            .ok_or("bridge no inicializado (llama pi_init primero)")?;
+        send_line(stdin, &cmd).await?;
+    }
+    wait_ready(rx).await
+}
+
 /// Abre una sesión existente (archivo JSONL) desde el sidebar y espera el ready.
 #[tauri::command]
 async fn pi_open_session(
@@ -317,6 +422,10 @@ pub fn run() {
             pi_send_prompt,
             pi_abort,
             pi_list_sessions,
+            pi_list_models,
+            pi_set_model,
+            pi_get_thinking,
+            pi_set_thinking,
             pi_open_session,
             pi_new_session,
             pi_shutdown
