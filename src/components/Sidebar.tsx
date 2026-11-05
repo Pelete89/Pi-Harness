@@ -1,4 +1,4 @@
-import { ImageIcon, MessagesSquare, Plus } from "lucide-react";
+import { FolderPlus, ImageIcon, MessagesSquare, Plus } from "lucide-react";
 import type { BridgeStatus, ModelInfo, ProjectInfo, SessionInfo } from "../types";
 import { timeAgo } from "../utils";
 import Dropdown, { type DropdownItem } from "./Dropdown";
@@ -21,6 +21,8 @@ interface Props {
   onThinkingChange: (level: string) => void;
   projects: ProjectInfo[];
   home: string | null;
+  /** Abre el diálogo de carpetas para añadir un proyecto nuevo. */
+  onAddProject: () => void;
 }
 
 function Led({ status }: { status: BridgeStatus }) {
@@ -131,7 +133,19 @@ export default function Sidebar(p: Props) {
 
       {/* Proyecto (workspace) */}
       <div className="border-b border-zinc-800 px-4 py-3">
-        <label className="font-mono text-[10px] tracking-widest text-zinc-500">PROYECTO</label>
+        <div className="flex items-center justify-between">
+          <label className="font-mono text-[10px] tracking-widest text-zinc-500">
+            PROYECTO
+          </label>
+          <button
+            onClick={p.onAddProject}
+            disabled={busy}
+            title="Añadir un proyecto: elegir una carpeta"
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FolderPlus size={11} /> AÑADIR
+          </button>
+        </div>
         <Dropdown
           items={projectItems}
           value={wsKey}

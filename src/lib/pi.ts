@@ -39,6 +39,8 @@ export const pi = {
   shutdown: () => invoke("pi_shutdown"),
   /** Abre un enlace en el navegador del sistema (comando Rust `pi_open_url`). */
   openUrl: (url: string) => invoke<null>("pi_open_url", { url }),
+  /** Diálogo nativo para elegir una carpeta; `null` si se cancela. */
+  pickFolder: (start?: string) => invoke<string | null>("pi_pick_folder", { start }),
 };
 
 /** Suscripción a los eventos retransmitidos por el backend Rust. */

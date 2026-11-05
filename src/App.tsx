@@ -356,6 +356,16 @@ export default function App() {
     localStorage.setItem("pi.workspace", v);
   };
 
+  /** Elige una carpeta con el diálogo nativo y la usa como proyecto. */
+  const addProject = () => {
+    const start = workspace === "~" ? (home ?? undefined) : workspace;
+    pi.pickFolder(start)
+      .then((dir) => {
+        if (dir) changeWorkspace(dir);
+      })
+      .catch((err) => setError(String((err as Error)?.message ?? err)));
+  };
+
   const changeModel = (key: string) => {
     const m = models.find((x) => `${x.provider}/${x.id}` === key);
     if (!m) return;
@@ -428,6 +438,7 @@ export default function App() {
         projects={projects}
         home={home}
         onThinkingChange={changeThinking}
+        onAddProject={addProject}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">

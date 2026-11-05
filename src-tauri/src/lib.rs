@@ -20,7 +20,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::async_runtime::JoinHandle;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{oneshot, Mutex};
@@ -445,6 +445,49 @@ async fn pi_shutdown(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String
     send_line(stdin, &json!({ "cmd": "shutdown" })).await
 }
 
+/// Abre el diálogo nativo (GTK) para elegir una carpeta y devuelve su ruta.
+/// `None` si el usuario cancela. El diálogo tiene que correr en el hilo de GTK.
+#[tauri::command]
+async fn pi_pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<String>, String> {
+    let (tx, rx) = oneshot::channel::<Option<String>>();
+    // La ventana principal hace de padre: el diálogo sale modal y centrado.
+    let parent = app.get_webview_window("main");
+    app.run_on_main_thread(move || {
+        use gtk::prelude::*;
+        let parent = parent.and_then(|w| w.gtk_window().ok());
+        let dialog = gtk::FileChooserDialog::with_buttons(
+            Some("Elegir directorio del proyecto"),
+            parent.as_ref(),
+            gtk::FileChooserAction::SelectFolder,
+            &[
+                ("Cancelar", gtk::ResponseType::Cancel),
+                ("Elegir", gtk::ResponseType::Accept),
+            ],
+        );
+        dialog.set_modal(true);
+        if let Some(dir) = start.as_ref() {
+            let _ = dialog.set_current_folder(dir);
+        }
+        let accepted = dialog.run() == gtk::ResponseType::Accept;
+        let picked = if accepted {
+            dialog
+                .filename()
+                .map(|p| p.to_string_lossy().to_string())
+        } else {
+            None
+        };
+        dialog.close();
+        let _ = tx.send(picked);
+    })
+    .map_err(|e| format!("no se pudo abrir el diálogo: {e}"))?;
+
+    match tokio::time::timeout(Duration::from_secs(600), rx).await {
+        Ok(Ok(path)) => Ok(path),
+        Ok(Err(e)) => Err(format!("diálogo interrumpido: {e}")),
+        Err(_) => Err("el diálogo de carpetas expiró".into()),
+    }
+}
+
 /// Abre un enlace en el navegador del sistema (los clics del chat no deben
 /// navegar dentro de la webview). Solo se admiten esquemas de navegación.
 #[tauri::command]
@@ -477,7 +520,8 @@ pub fn run() {
             pi_open_session,
             pi_new_session,
             pi_shutdown,
-            pi_open_url
+            pi_open_url,
+            pi_pick_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
