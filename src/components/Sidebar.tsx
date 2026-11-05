@@ -1,7 +1,7 @@
 import { ImageIcon, MessagesSquare, Plus } from "lucide-react";
-import type { BridgeStatus, ModelInfo, SessionInfo } from "../types";
+import type { BridgeStatus, ModelInfo, ProjectInfo, SessionInfo } from "../types";
 import { timeAgo } from "../utils";
-import Dropdown from "./Dropdown";
+import Dropdown, { type DropdownItem } from "./Dropdown";
 
 interface Props {
   workspace: string;
@@ -19,6 +19,8 @@ interface Props {
   thinkingLevel: string | null;
   thinkingOptions: string[];
   onThinkingChange: (level: string) => void;
+  projects: ProjectInfo[];
+  home: string | null;
 }
 
 function Led({ status }: { status: BridgeStatus }) {
@@ -68,8 +70,53 @@ function ModelDetails({ m }: { m: ModelInfo }) {
   );
 }
 
+/** Muestra la ruta con `~` en lugar del home. */
+function shortPath(path: string, home: string | null): string {
+  if (!home) return path;
+  if (path === home) return "~";
+  if (path.startsWith(`${home}/`)) return `~${path.slice(home.length)}`;
+  return path;
+}
+
+/** Convierte `~` y `~/...` en la ruta absoluta del home. */
+function normalizeWs(ws: string, home: string | null): string {
+  if (!home) return ws;
+  if (ws === "~") return home;
+  if (ws.startsWith("~/")) return `${home}${ws.slice(1)}`;
+  return ws;
+}
+
+/** Bocadillo con los datos del proyecto. */
+function ProjectDetails({ pr, home }: { pr: ProjectInfo; home: string | null }) {
+  const row = (k: string, v: string) => (
+    <div className="flex justify-between gap-3">
+      <span className="text-zinc-500">{k}</span>
+      <span className="text-right text-zinc-200">{v}</span>
+    </div>
+  );
+  return (
+    <div className="space-y-1 font-mono text-[11px]">
+      <div className="break-all text-sm font-semibold text-zinc-100">{shortPath(pr.cwd, home)}</div>
+      <div className="my-1.5 border-t border-zinc-800" />
+      {row("Sesiones", String(pr.sessionCount))}
+      {row("Última actividad", timeAgo(pr.modified))}
+    </div>
+  );
+}
+
 export default function Sidebar(p: Props) {
   const busy = p.status === "busy";
+  const wsKey = normalizeWs(p.workspace, p.home);
+  const projectItems: DropdownItem[] = p.projects.map((pr) => ({
+    key: pr.cwd,
+    label: shortPath(pr.cwd, p.home),
+    hint: <span className="shrink-0 text-[10px] text-zinc-500">{pr.sessionCount}</span>,
+    tooltip: <ProjectDetails pr={pr} home={p.home} />,
+  }));
+  // El proyecto actual puede no tener sesiones: añadirlo igualmente.
+  if (!projectItems.some((it) => it.key === wsKey)) {
+    projectItems.unshift({ key: wsKey, label: shortPath(wsKey, p.home) });
+  }
   return (
     <aside className="flex w-72 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
       {/* Cabecera */}
@@ -82,14 +129,17 @@ export default function Sidebar(p: Props) {
         </div>
       </div>
 
-      {/* Workspace */}
+      {/* Proyecto (workspace) */}
       <div className="border-b border-zinc-800 px-4 py-3">
-        <label className="font-mono text-[10px] tracking-widest text-zinc-500">WORKSPACE</label>
-        <input
-          value={p.workspace}
-          onChange={(e) => p.onWorkspaceChange(e.target.value)}
-          spellCheck={false}
-          className="mt-1 w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-300 outline-none focus:border-amber-600/60"
+        <label className="font-mono text-[10px] tracking-widest text-zinc-500">PROYECTO</label>
+        <Dropdown
+          items={projectItems}
+          value={wsKey}
+          placeholder={shortPath(p.workspace, p.home)}
+          title="Cambiar de proyecto (reinicia el runtime; no disponible mientras el agente trabaja)"
+          disabled={busy}
+          direction="down"
+          onChange={p.onWorkspaceChange}
         />
       </div>
 

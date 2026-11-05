@@ -28,6 +28,20 @@ export interface ModelsPayload {
   models: ModelInfo[];
 }
 
+/** Proyecto = directorio de trabajo con sesiones guardadas. */
+export interface ProjectInfo {
+  cwd: string;
+  sessionCount: number;
+  /** ISO 8601 de la sesión más reciente del proyecto. */
+  modified: string;
+}
+
+/** Respuesta de `pi_list_projects`. */
+export interface ProjectsPayload {
+  home: string;
+  projects: ProjectInfo[];
+}
+
 /** Respuesta de `pi_get_thinking` / `pi_set_thinking`. */
 export interface ThinkingPayload {
   level: string;

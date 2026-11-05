@@ -38,6 +38,10 @@ pub struct Bridge {
     pending_model_change: Option<oneshot::Sender<Result<Value, String>>>,
     /// Respuesta pendiente de `get_thinking` / `set_thinking` (evento `thinking_state`).
     pending_thinking: Option<oneshot::Sender<Result<Value, String>>>,
+    /// Respuesta pendiente de `list_projects` (evento `projects`).
+    pending_projects: Option<oneshot::Sender<Result<Value, String>>>,
+    /// Respuesta pendiente de `list_sessions` (evento `sessions`).
+    pending_sessions: Option<oneshot::Sender<Result<Value, String>>>,
 }
 
 impl Bridge {
@@ -50,6 +54,8 @@ impl Bridge {
             pending_models: None,
             pending_model_change: None,
             pending_thinking: None,
+            pending_projects: None,
+            pending_sessions: None,
         }
     }
 }
@@ -97,7 +103,7 @@ fn spawn_reader(bridge: Arc<Mutex<Bridge>>, stdout: ChildStdout, app: AppHandle)
                 Ok(Some(line)) => match serde_json::from_str::<Value>(&line) {
                     Ok(v) => {
                         let t = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                        if matches!(t, "ready" | "error" | "models" | "model_changed" | "thinking_state") {
+                        if matches!(t, "ready" | "error" | "models" | "model_changed" | "thinking_state" | "projects" | "sessions") {
                             let tx = take_pending(&bridge, t).await;
                             if let Some(tx) = tx {
                                 let payload = if t != "error" {
@@ -144,12 +150,16 @@ async fn take_pending(
         "models" => g.pending_models.take(),
         "model_changed" => g.pending_model_change.take(),
         "thinking_state" => g.pending_thinking.take(),
+        "projects" => g.pending_projects.take(),
+        "sessions" => g.pending_sessions.take(),
         "error" => g
             .pending_ready
             .take()
             .or_else(|| g.pending_model_change.take())
             .or_else(|| g.pending_models.take())
-            .or_else(|| g.pending_thinking.take()),
+            .or_else(|| g.pending_thinking.take())
+            .or_else(|| g.pending_projects.take())
+            .or_else(|| g.pending_sessions.take()),
         _ => g.pending_ready.take(),
     }
 }
@@ -260,22 +270,27 @@ async fn pi_abort(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String> {
     send_line(stdin, &json!({ "cmd": "abort" })).await
 }
 
-/// `SessionManager.list(workspace)` — lee el historial JSONL del workspace.
+/// `SessionManager.list(workspace)` — devuelve la lista de sesiones del workspace.
 #[tauri::command]
 async fn pi_list_sessions(
     bridge: State<'_, Arc<Mutex<Bridge>>>,
     workspace: String,
-) -> Result<(), String> {
-    let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(
-        stdin,
-        &json!({ "cmd": "list_sessions", "workspace": workspace }),
-    )
-    .await
+) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut g = bridge.lock().await;
+        g.pending_sessions = Some(tx);
+        let stdin = g
+            .stdin
+            .as_mut()
+            .ok_or("bridge no inicializado (llama pi_init primero)")?;
+        send_line(
+            stdin,
+            &json!({ "cmd": "list_sessions", "workspace": workspace }),
+        )
+        .await?;
+    }
+    wait_ready(rx).await
 }
 
 /// Pide la lista de modelos disponibles y espera la respuesta `models`.
@@ -315,6 +330,22 @@ async fn pi_set_model(
             &json!({ "cmd": "set_model", "provider": provider, "id": id }),
         )
         .await?;
+    }
+    wait_ready(rx).await
+}
+
+/// Lista los proyectos (cwd) con sesiones guardadas y su número de sesiones.
+#[tauri::command]
+async fn pi_list_projects(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut g = bridge.lock().await;
+        g.pending_projects = Some(tx);
+        let stdin = g
+            .stdin
+            .as_mut()
+            .ok_or("bridge no inicializado (llama pi_init primero)")?;
+        send_line(stdin, &json!({ "cmd": "list_projects" })).await?;
     }
     wait_ready(rx).await
 }
@@ -425,6 +456,7 @@ pub fn run() {
             pi_list_models,
             pi_set_model,
             pi_get_thinking,
+            pi_list_projects,
             pi_set_thinking,
             pi_open_session,
             pi_new_session,

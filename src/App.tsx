@@ -7,6 +7,7 @@ import { onPiEvent, pi } from "./lib/pi";
 import type {
   BridgeStatus,
   ModelInfo,
+  ProjectInfo,
   ReadyPayload,
   SessionInfo,
   ToolState,
@@ -31,6 +32,8 @@ export default function App() {
   const [modelKey, setModelKey] = useState<string | null>(null);
   const [thinkingLevel, setThinkingLevel] = useState<string | null>(null);
   const [thinkingOptions, setThinkingOptions] = useState<string[]>([]);
+  const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [home, setHome] = useState<string | null>(null);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [tools, setTools] = useState<ToolState[]>([]);
@@ -70,6 +73,20 @@ export default function App() {
     pi.getThinking().then((r) => {
       setThinkingLevel(r.level);
       setThinkingOptions(r.available ?? []);
+    });
+
+  /** Lista las sesiones del workspace (respuesta directa del invoke, sin eventos). */
+  const loadSessions = (ws: string) =>
+    pi
+      .listSessions(ws)
+      .then((r) => setSessions(r.sessions ?? []))
+      .catch(() => undefined);
+
+  /** Lista los proyectos con sesiones guardadas (todos los workspaces de Pi). */
+  const loadProjects = () =>
+    pi.listProjects().then((r) => {
+      setProjects(r.projects ?? []);
+      setHome(r.home ?? null);
     });
 
   const readyAndModels = (r: ReadyPayload) => {
@@ -152,13 +169,10 @@ export default function App() {
             ),
           );
           break;
-        case "sessions":
-          setSessions((e.sessions as SessionInfo[] | undefined) ?? []);
-          break;
         case "agent_settled":
           setBusy(false);
           setStatus("idle");
-          void pi.listSessions(workspace).catch(() => undefined);
+          void loadSessions(workspace);
           break;
         case "error":
           setError(String(e.message ?? "error desconocido"));
@@ -192,7 +206,8 @@ export default function App() {
         const ready = await pi.init(workspace);
         if (cancelled) return;
         readyAndModels(ready);
-        void pi.listSessions(workspace).catch(() => undefined);
+        void loadProjects().catch(() => undefined);
+        void loadSessions(workspace);
       } catch (err) {
         if (!cancelled) {
           setError(String((err as Error)?.message ?? err));
@@ -275,6 +290,8 @@ export default function App() {
         onModelChange={changeModel}
         thinkingLevel={thinkingLevel}
         thinkingOptions={thinkingOptions}
+        projects={projects}
+        home={home}
         onThinkingChange={changeThinking}
       />
 

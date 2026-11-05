@@ -21,6 +21,8 @@ interface Props {
   title: string;
   disabled: boolean;
   onChange: (key: string) => void;
+  /** Hacia dónde se despliega la lista. Por defecto hacia arriba. */
+  direction?: "up" | "down";
 }
 
 interface Hover {
@@ -41,6 +43,7 @@ export default function Dropdown({
   title,
   disabled,
   onChange,
+  direction = "up",
 }: Props) {
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState<Hover | null>(null);
@@ -99,7 +102,9 @@ export default function Dropdown({
 
       {open && (
         <ul
-          className="absolute bottom-full left-0 z-50 mb-1 max-h-72 w-full overflow-y-auto rounded border border-zinc-700 bg-zinc-900 py-1 shadow-lg shadow-black/50"
+          className={`absolute left-0 z-50 max-h-72 w-full overflow-y-auto rounded border border-zinc-700 bg-zinc-900 py-1 shadow-lg shadow-black/50 ${
+            direction === "up" ? "bottom-full mb-1" : "top-full mt-1"
+          }`}
           onMouseLeave={() => setHover(null)}
         >
           {items.map((it) => {

@@ -4,6 +4,8 @@ import type {
   ModelChangedPayload,
   ModelsPayload,
   PiEvent,
+  ProjectsPayload,
+  SessionInfo,
   ReadyPayload,
   ThinkingPayload,
 } from "../types";
@@ -22,7 +24,8 @@ export const pi = {
   prompt: (text: string, behavior?: "steer" | "followUp") =>
     invoke("pi_send_prompt", { text, behavior }),
   abort: () => invoke("pi_abort"),
-  listSessions: (workspace: string) => invoke("pi_list_sessions", { workspace }),
+  listSessions: (workspace: string) =>
+    invoke<{ sessions: SessionInfo[] }>("pi_list_sessions", { workspace }),
   openSession: (path: string, cwd: string) =>
     invoke<ReadyPayload>("pi_open_session", { path, cwd }),
   newSession: (workspace: string) =>
@@ -30,6 +33,7 @@ export const pi = {
   listModels: () => invoke<ModelsPayload>("pi_list_models"),
   setModel: (provider: string, id: string) =>
     invoke<ModelChangedPayload>("pi_set_model", { provider, id }),
+  listProjects: () => invoke<ProjectsPayload>("pi_list_projects"),
   getThinking: () => invoke<ThinkingPayload>("pi_get_thinking"),
   setThinking: (level: string) => invoke<ThinkingPayload>("pi_set_thinking", { level }),
   shutdown: () => invoke("pi_shutdown"),

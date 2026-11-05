@@ -301,6 +301,24 @@ rl.on("line", (line: string) => {
           });
           break;
         }
+        case "list_projects": {
+          // Proyectos = cwd distintos de todas las sesiones guardadas, más recientes primero.
+          const all = await SessionManager.listAll();
+          const byCwd = new Map<string, { cwd: string; sessionCount: number; modified: string }>();
+          for (const s of all) {
+            if (!s.cwd) continue;
+            const mod = s.modified instanceof Date ? s.modified.toISOString() : String(s.modified);
+            const cur = byCwd.get(s.cwd);
+            if (!cur) byCwd.set(s.cwd, { cwd: s.cwd, sessionCount: 1, modified: mod });
+            else {
+              cur.sessionCount++;
+              if (mod > cur.modified) cur.modified = mod;
+            }
+          }
+          const projects = [...byCwd.values()].sort((a, b) => b.modified.localeCompare(a.modified));
+          out({ type: "projects", home: homedir(), projects });
+          break;
+        }
         case "shutdown":
           shuttingDown = true;
           disposeSession();
