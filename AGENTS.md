@@ -23,15 +23,16 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 ├── src/
 │   ├── main.tsx                # React bootstrap
 │   ├── App.tsx                 # estado global + layout (sidebar/chat/tools/composer)
-│   ├── types.ts                # PiEvent, ReadyPayload, SessionInfo, ToolState…
+│   ├── types.ts                # PiEvent, ReadyPayload, SessionInfo, ToolState, ModelInfo, ThinkingPayload…
 │   ├── utils.ts                # uid, helpers
 │   ├── index.css               # Tailwind + estilos base (dark-only)
 │   ├── lib/
 │   │   └── pi.ts               # wrappers de invoke() Tauri + suscripción a eventos
 │   ├── components/
-│   │   ├── Sidebar.tsx         # workspace + lista de sesiones (JSONL de Pi)
+│   │   ├── Sidebar.tsx         # workspace, sesiones (JSONL), pie con modelo + thinking, fichas
 │   │   ├── Chat.tsx            # mensajes + streaming (render ligero de ```code```)
-│   │   └── ToolStatus.tsx      # panel de estado de herramientas
+│   │   ├── ToolStatus.tsx      # panel de estado de herramientas
+│   │   └── Dropdown.tsx        # desplegable propio (NO <select> nativo): modelo y thinking
 │   └── backend/
 │       └── piBridge.ts         # SOURCE del sidecar Node (protocolo JSON/stdio)
 └── src-tauri/
@@ -41,7 +42,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
     ├── icons/icon.png
     └── src/
         ├── main.rs             # bin entry → pi_harness_lib::run()
-        └── lib.rs              # Bridge: spawnea sidecar, JSON/stdio, eventos
+        └── lib.rs              # Bridge: spawnea sidecar, JSON/stdio, eventos, comandos de modelo y thinking
 ```
 
 ## COMMANDS
@@ -57,6 +58,8 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 | Regenerate icon | `npm run gen-icon` |
 
 No hay suite de tests. Verificación = `npm run build` + `cargo check` + arrancar `npm run tauri-dev` y comprobar el log (ver NOTES).
+
+En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.cargo/bin:$PATH"` antes de `cargo check` o `npm run tauri-dev`.
 
 ## CODING STANDARDS
 * **Language**: TypeScript `strict: true`, target ES2022, `jsx: react-jsx`, `noEmit`. Rust edition 2021, async con tokio.
@@ -74,9 +77,10 @@ No hay suite de tests. Verificación = `npm run build` + `cargo check` + arranca
 ## NOTES
 * **Arquitectura clave — sidecar Node**: los comandos de Tauri son Rust y el core de Pi es un SDK de Node, por eso Rust spawnea `node pi-bridge/piBridge.mjs` como proceso hijo. **stdout del sidecar = solo JSON-lines del protocolo; stderr = diagnósticos.** Nunca imprimir en stdout fuera del protocolo.
 * **Protocolo JSON/stdio**:
-  * stdin (comandos): `init{workspace,mode}`, `new_session{workspace}`, `open_session{path,cwd}`, `prompt{text,behavior?:"steer"|"followUp"}`, `abort`, `list_sessions{workspace}`, `shutdown`.
-  * stdout (eventos): `ready{sessionId,sessionFile,model,thinkingLevel,tools,transcript}`, `status{state:"busy"|"idle"}`, `text_delta`, `thinking_delta`, `message_end`, `tool_start`/`tool_update`/`tool_end`, `sessions{sessions[]}`, `error{message}`. Rust emite además `bridge_exited` al morir el sidecar.
+  * stdin (comandos): `init{workspace,mode}`, `new_session{workspace}`, `open_session{path,cwd}`, `prompt{text,behavior?:"steer"|"followUp"}`, `abort`, `list_sessions{workspace}`, `list_models`, `set_model{provider,id}`, `get_thinking`, `set_thinking{level}`, `shutdown`.
+  * stdout (eventos): `ready{sessionId,sessionFile,model,thinkingLevel,tools,transcript}`, `status{state:"busy"|"idle"}`, `text_delta`, `thinking_delta`, `message_end`, `tool_start`/`tool_update`/`tool_end`, `sessions{sessions[]}`, `models{current,models[]}`, `model_changed{provider,id,thinkingLevel}`, `thinking_state{level,available[]}`, `error{message}`. Rust emite además `bridge_exited` al morir el sidecar.
 * **`ready` determinista**: `pi_init`, `pi_new_session` y `pi_open_session` **bloquean hasta recibir `ready`** del sidecar (oneshot channel en Rust) y devuelven el payload como respuesta del invoke. El bus de eventos (`pi://event`) se usa solo para streaming en vivo. No reintroducir dependencias de race entre `listen()` y `invoke()`.
+* **Modelo y thinking siguen el mismo patrón**: `pi_list_models`, `pi_set_model`, `pi_get_thinking` y `pi_set_thinking` devuelven la respuesta en el propio invoke. `Bridge` guarda un `oneshot` por operación (`pending_models`, `pending_model_change`, `pending_thinking`) y el lector lo resuelve con el evento correspondiente (`take_pending`). Un `error` del sidecar se entrega al comando pendiente más antiguo. No lances dos comandos del mismo tipo a la vez: el segundo sobrescribe el canal del primero.
 * **Ciclo de vida del reader**: cada `pi_init` spawnea una tarea lectora del stdout del sidecar y guarda su `JoinHandle` en `Bridge.reader`. Antes de re-iniciar el sidecar se aborta la lectora anterior (`reader.abort()`); si no, su stdout en EOF robaría el `pending_ready` nuevo y emitiría un `bridge_exited` espurio (race real al cambiar de workspace).
 * **Resolución del sidecar en runtime**: Rust busca `pi-bridge/piBridge.mjs` relativo al cwd (`src-tauri/pi-bridge/…` o `src-tauri/../pi-bridge/…` = raíz del proyecto). Overrides: `PI_BRIDGE_PATH` (ruta exacta) y `PI_NODE_BIN` (binario node).
 * **Puerto**: dev usa **1421** con `strictPort`. **NO tocar el puerto 1420** — lo usa otro proyecto (`prueba-Pi-Desktop-Qwen3.6-CPU-MOE`).
@@ -86,4 +90,9 @@ No hay suite de tests. Verificación = `npm run build` + `cargo check` + arranca
 * **Debug en vivo**: lanzar con `nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 &`; el log trae líneas `[bridge] <- …` (cada línea del protocolo) y `[pi-bridge] …` (stderr del sidecar). `tauri dev` hace watch de `src-tauri/` y recompila/relanza al editar Rust.
 * **Build de producción** ejecutado: `npm run tauri-build` genera `src-tauri/target/release/bundle/deb/Pi Harness_0.1.0_amd64.deb` y `bundle/appimage/Pi Harness_0.1.0_amd64.AppImage` (incluye el fix de la race del reader). El flujo dev está verificado end-to-end (ready con modelo `deepseek-v4.1-flash`, lista de sesiones, streaming).
 * **Bug del sistema — `cp` de uutils (Ubuntu 26.10)**: el sistema usa `coreutils-from-uutils` 0.12.0 como `/usr/bin/cp`, y su `cp --parents --target-directory` está roto (copia cada archivo sobre sí mismo → "same file"). El plugin gtk de linuxdeploy (bundle AppImage) lo usa y falla con `failed to run linuxdeploy`. **Fix**: el shim `~/.local/lib/coreutils-gnu-shim/bin/cp` (symlink a `/usr/bin/gnucp`, GNU coreutils 9.10 ya instalado). Para builds: `export PATH="$HOME/.local/lib/coreutils-gnu-shim/bin:$HOME/.cargo/bin:$PATH" && npm run tauri-build`. No afecta al flujo dev (`tauri dev` no usa linuxdeploy).
+* **Selector de modelo y thinking**: `session.setModel()` y `session.setThinkingLevel()` solo afectan a la sesión actual (no cambian los defaults). Ambos se rechazan si el agente está ocupado. Los niveles admitidos dependen del modelo (`getAvailableThinkingLevels()`), por eso se recargan tras cada cambio de modelo. La lista de modelos viene de `session.modelRuntime.getAvailable()` (solo modelos con credenciales). Las modalidades de entrada de `pi-ai` 1.5.0 son solo `"text"` e `"image"`; no hay audio ni vídeo.
+* **Desplegables**: el `<select>` nativo no abre su popup de forma fiable en WebKitGTK dentro de Tauri. Usa `components/Dropdown.tsx` (botón + lista, con bocadillo opcional por elemento, posicionado con `fixed` porque la lista tiene `overflow-y-auto`).
+* **Cambios en el sidecar**: `npm run build-sidecar` regenera `pi-bridge/piBridge.mjs`, pero el proceso en marcha sigue con el código anterior hasta reiniciar la app o cambiar de workspace (`pi_init` relanza el sidecar). `tauri dev` no recompila el sidecar.
+* **Matar la app de dev**: `pkill -f "tauri dev"` puede matar también el shell que lo ejecuta. Usa patrones que no se coincidan consigo mismos, p. ej. `pkill -f "[t]auri dev"`. Para lanzarla: `setsid nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 < /dev/null & disown`.
+* **Verificación de UI**: no hay tests de interfaz. En Wayland no hay `xdotool`, y GNOME bloquea la captura directa por D-Bus; el portal `org.freedesktop.portal.Screenshot` sí funciona y guarda en `~/Imágenes/`.
 * **Control de versiones**: repo git local (sin remoto), `main`. Identidad de commit local: `pelete <pelete@localhost>` (ajustar con `git config user.email`).
