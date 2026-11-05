@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Send, Square } from "lucide-react";
 import Chat from "./components/Chat";
 import Sidebar from "./components/Sidebar";
 import ToolStatusPanel from "./components/ToolStatus";
 import { onPiEvent, pi } from "./lib/pi";
+import { READ_COLUMN } from "./utils";
 import type {
   BridgeStatus,
   ModelInfo,
@@ -19,6 +20,16 @@ function uid(): string {
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
 }
+
+/**
+ * Intervalo mínimo entre actualizaciones de texto en streaming (ms).
+ *
+ * Cada token dispara un re-render y un re-parse completo del Markdown del mensaje:
+ * medido, ~8 ms por render con 3,4 KB y ~18 ms con 8,5 KB. A 60 tokens/s eso es
+ * más del 100 % de un core, así que los deltas se acumulan y se vuelcan cada
+ * 100 ms (10 render/s). El texto sigue apareciendo en vivo, con formato.
+ */
+const STREAM_FLUSH_MS = 100;
 
 export default function App() {
   const [workspace, setWorkspace] = useState<string>(
@@ -40,9 +51,49 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  /** Contador que fuerza al chat a bajar al final (envío propio / cambio de sesión). */
+  const [pinRequest, setPinRequest] = useState(0);
+
+  // ---- Amortiguación del streaming (ver STREAM_FLUSH_MS) ----
+  const streamBuf = useRef("");
+  const flushTimer = useRef<number | null>(null);
+
+  /** Vuelca ya lo acumulado y cancela el volcado programado. */
+  const flushStream = () => {
+    if (flushTimer.current !== null) {
+      window.clearTimeout(flushTimer.current);
+      flushTimer.current = null;
+    }
+    const delta = streamBuf.current;
+    if (!delta) return;
+    streamBuf.current = "";
+    setMessages((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.role === "assistant" && last.streaming) {
+        return [...prev.slice(0, -1), { ...last, text: last.text + delta }];
+      }
+      return [...prev, { id: uid(), role: "assistant", text: delta, streaming: true }];
+    });
+  };
+
+  const pushDelta = (delta: string) => {
+    streamBuf.current += delta;
+    if (flushTimer.current === null) {
+      flushTimer.current = window.setTimeout(() => {
+        flushTimer.current = null;
+        flushStream();
+      }, STREAM_FLUSH_MS);
+    }
+  };
 
   /** Aplica el payload `ready` del sidecar al estado de la UI. */
   const applyReady = (r: ReadyPayload) => {
+    // Cualquier delta pendiente pertenece a la sesión anterior.
+    streamBuf.current = "";
+    if (flushTimer.current !== null) {
+      window.clearTimeout(flushTimer.current);
+      flushTimer.current = null;
+    }
     setSessionId(String(r.sessionId ?? ""));
     setActivePath(r.sessionFile ?? null);
     setModel(r.model ?? null);
@@ -58,6 +109,8 @@ export default function App() {
     setBusy(false);
     setStatus("idle");
     setError(null);
+    // Sesión nueva/cargada: mostrar el final del transcript.
+    setPinRequest((n) => n + 1);
   };
 
   /** Pide la lista de modelos y el activo (respuesta directa del invoke, sin eventos). */
@@ -116,20 +169,11 @@ export default function App() {
           }
           break;
         case "text_delta":
-          setMessages((prev) => {
-            const last = prev[prev.length - 1];
-            const delta = String(e.delta ?? "");
-            if (last && last.role === "assistant" && last.streaming) {
-              return [
-                ...prev.slice(0, -1),
-                { ...last, text: last.text + delta },
-              ];
-            }
-            return [...prev, { id: uid(), role: "assistant", text: delta, streaming: true }];
-          });
+          pushDelta(String(e.delta ?? ""));
           break;
         case "message_end":
           if (e.role === "assistant") {
+            flushStream();
             setMessages((prev) => {
               const next = [...prev];
               const last = next[next.length - 1];
@@ -170,6 +214,7 @@ export default function App() {
           );
           break;
         case "agent_settled":
+          flushStream();
           setBusy(false);
           setStatus("idle");
           void loadSessions(workspace);
@@ -193,6 +238,10 @@ export default function App() {
     return () => {
       disposed = true;
       unlisten?.();
+      if (flushTimer.current !== null) {
+        window.clearTimeout(flushTimer.current);
+        flushTimer.current = null;
+      }
     };
   }, [workspace]);
 
@@ -253,6 +302,8 @@ export default function App() {
     if (!text || status === "starting" || status === "error") return;
     setInput("");
     setMessages((prev) => [...prev, { id: uid(), role: "user", text }]);
+    // El mensaje propio tiene que ser visible aunque el usuario estuviera leyendo arriba.
+    setPinRequest((n) => n + 1);
     setError(null);
     try {
       await pi.prompt(text, asSteer || busy ? "steer" : undefined);
@@ -296,12 +347,12 @@ export default function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <Chat messages={messages} busy={busy} status={status} />
+        <Chat messages={messages} busy={busy} status={status} pinRequest={pinRequest} />
         <ToolStatusPanel tools={tools} />
 
         {/* ---- Entrada de prompts ---- */}
-        <div className="border-t border-zinc-800 bg-zinc-950 p-3">
-          <div className="flex items-end gap-2">
+        <div className="border-t border-zinc-800 bg-zinc-950 px-3 py-3">
+          <div className={`mx-auto flex w-full items-end gap-2 ${READ_COLUMN}`}>
             <textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -339,7 +390,9 @@ export default function App() {
               )}
             </div>
           </div>
-          <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-zinc-600">
+          <div
+            className={`mx-auto mt-1 flex w-full items-center justify-between font-mono text-[10px] text-zinc-600 ${READ_COLUMN}`}
+          >
             <span>ENTER enviar · SHIFT+ENTER salto de línea</span>
             {error && <span className="truncate pl-3 text-red-500">ERR: {error}</span>}
           </div>

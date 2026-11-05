@@ -6,6 +6,14 @@ export function timeAgo(iso: string): string {
   return `${Math.floor(s / 86400)}d`;
 }
 
+/**
+ * Ancho de la columna de lectura, compartido por el chat y el compositor para
+ * que ambos queden alineados. Escala con el tamaño de la ventana: en una
+ * ventana normal (1280) la columna de 720 px ya deja márgenes; a pantalla
+ * completa el ancho sube para no desaprovechar el panel.
+ */
+export const READ_COLUMN = "max-w-[720px] xl:max-w-[900px] 2xl:max-w-[1040px]";
+
 /** Resumen corto de los args de una herramienta, para el panel de estado. */
 export function toolSummary(name: string, args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>;

@@ -1,0 +1,126 @@
+import { memo } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { pi } from "../lib/pi";
+
+/**
+ * Abre el enlace en el navegador del sistema. En Tauri, dejar que la webview
+ * navegue rompe la UI (se pierde la app) y `target="_blank"` no abre nada fiable.
+ */
+function openExternal(href: string | undefined, e: React.MouseEvent) {
+  if (!href) return;
+  e.preventDefault();
+  pi.openUrl(href).catch((err) => {
+    console.error("openUrl:", err);
+  });
+}
+
+/** Mapa de elementos Markdown al estilo de la app. Sin `rehype-raw`: el HTML
+ *  que escriba el modelo se muestra como texto (no se interpreta). */
+const components: Components = {
+  h1: ({ children }) => (
+    <h1 className="mb-2 mt-5 font-mono text-base font-semibold tracking-wide text-zinc-100">
+      {children}
+    </h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="mb-2 mt-5 font-mono text-sm font-semibold tracking-wide text-zinc-100">
+      {children}
+    </h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="mb-1.5 mt-4 font-mono text-[13px] font-semibold tracking-wide text-zinc-200">
+      {children}
+    </h3>
+  ),
+  h4: ({ children }) => (
+    <h4 className="mb-1 mt-3 font-mono text-xs font-semibold tracking-wide text-zinc-300">
+      {children}
+    </h4>
+  ),
+  p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
+  strong: ({ children }) => <strong className="font-semibold text-zinc-100">{children}</strong>,
+  em: ({ children }) => <em className="italic text-zinc-100">{children}</em>,
+  del: ({ children }) => <del className="text-zinc-500 line-through">{children}</del>,
+  ul: ({ children }) => (
+    <ul className="my-2 list-disc space-y-1 pl-5 marker:text-zinc-600">{children}</ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="my-2 list-decimal space-y-1 pl-5 marker:text-zinc-600">{children}</ol>
+  ),
+  li: ({ children }) => <li className="pl-0.5">{children}</li>,
+  blockquote: ({ children }) => (
+    <blockquote className="my-3 border-l-2 border-zinc-700 pl-3 text-zinc-400 italic">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-4 border-zinc-800" />,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      rel="noreferrer"
+      onClick={(e) => openExternal(href, e)}
+      className="text-amber-400 underline decoration-amber-500/40 underline-offset-2 hover:decoration-amber-400"
+    >
+      {children}
+    </a>
+  ),
+  // Bloque de código: la fase 4 añade cabecera con lenguaje y botón de copiar.
+  pre: ({ children }) => (
+    <pre className="my-2 overflow-x-auto rounded border border-zinc-800 bg-zinc-900 p-3 font-mono text-xs leading-relaxed text-zinc-300">
+      {children}
+    </pre>
+  ),
+  code: ({ children, className }) => {
+    // react-markdown marca los bloques con `language-xxx` en el className.
+    if (className?.includes("language-")) return <code>{children}</code>;
+    return (
+      <code className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-[0.9em] text-amber-200/90">
+        {children}
+      </code>
+    );
+  },
+  table: ({ children }) => (
+    <div className="my-3 overflow-x-auto rounded border border-zinc-800">
+      <table className="w-full border-collapse text-left text-[13px]">{children}</table>
+    </div>
+  ),
+  thead: ({ children }) => <thead className="bg-zinc-900/70">{children}</thead>,
+  th: ({ children }) => (
+    <th className="min-w-[6rem] border-b border-zinc-800 px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-zinc-400">
+      {children}
+    </th>
+  ),
+  td: ({ children }) => (
+    <td className="min-w-[6rem] border-b border-zinc-900 px-3 py-1.5 align-top text-zinc-300">
+      {children}
+    </td>
+  ),
+  input: ({ checked, ...rest }) => (
+    // Casillas de listas de tareas (GFM), solo lectura.
+    <input
+      type="checkbox"
+      checked={checked}
+      readOnly
+      className="mr-1.5 accent-amber-500"
+      {...rest}
+    />
+  ),
+};
+
+interface Props {
+  text: string;
+}
+
+function MarkdownImpl({ text }: Props) {
+  return (
+    <div className="break-words">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+/** Memorizado: durante el streaming sólo se re-parsea el mensaje que cambia. */
+export default memo(MarkdownImpl);

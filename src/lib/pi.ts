@@ -37,6 +37,8 @@ export const pi = {
   getThinking: () => invoke<ThinkingPayload>("pi_get_thinking"),
   setThinking: (level: string) => invoke<ThinkingPayload>("pi_set_thinking", { level }),
   shutdown: () => invoke("pi_shutdown"),
+  /** Abre un enlace en el navegador del sistema (comando Rust `pi_open_url`). */
+  openUrl: (url: string) => invoke<null>("pi_open_url", { url }),
 };
 
 /** Suscripción a los eventos retransmitidos por el backend Rust. */

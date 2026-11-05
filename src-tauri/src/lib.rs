@@ -445,6 +445,22 @@ async fn pi_shutdown(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String
     send_line(stdin, &json!({ "cmd": "shutdown" })).await
 }
 
+/// Abre un enlace en el navegador del sistema (los clics del chat no deben
+/// navegar dentro de la webview). Solo se admiten esquemas de navegación.
+#[tauri::command]
+fn pi_open_url(url: String) -> Result<(), String> {
+    let lower = url.trim().to_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")) {
+        return Err(format!("esquema de URL no permitido: {url}"));
+    }
+    eprintln!("[bridge] open_url: {url}");
+    std::process::Command::new("xdg-open")
+        .arg(url.trim())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("no se pudo abrir el enlace: {e}"))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(Arc::new(Mutex::new(Bridge::new())))
@@ -460,7 +476,8 @@ pub fn run() {
             pi_set_thinking,
             pi_open_session,
             pi_new_session,
-            pi_shutdown
+            pi_shutdown,
+            pi_open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
