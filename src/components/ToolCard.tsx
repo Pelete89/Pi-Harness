@@ -1,0 +1,131 @@
+import { useState } from "react";
+import { Check, ChevronRight, Loader2, X } from "lucide-react";
+import type { UiToolMessage } from "../types";
+import { fullDate, hhmm, toolSummary } from "../utils";
+
+/** Recorta a N líneas para que un resultado enorme no reviente el layout. */
+const MAX_COLLAPSED_LINES = 40;
+
+function clipLines(text: string, max: number): { body: string; cut: boolean } {
+  const lines = text.split("\n");
+  if (lines.length <= max) return { body: text, cut: false };
+  return { body: lines.slice(0, max).join("\n"), cut: true };
+}
+
+function argsText(args: unknown): string {
+  if (args == null) return "";
+  if (typeof args === "string") return args;
+  try {
+    return JSON.stringify(args, null, 2);
+  } catch {
+    return String(args);
+  }
+}
+
+interface Props {
+  tool: UiToolMessage;
+}
+
+/**
+ * Tarjeta de una ejecución de herramienta dentro del hilo. Cabecera siempre
+ * visible (estado, nombre, resumen de argumentos, duración); args y resultado
+ * se despliegan a demanda.
+ */
+export default function ToolCard({ tool }: Props) {
+  const [open, setOpen] = useState(false);
+  const running = tool.status === "running";
+  const error = tool.status === "error";
+
+  const args = argsText(tool.args);
+  const result = tool.result ?? "";
+  const clipped = clipLines(result, MAX_COLLAPSED_LINES);
+  const hasBody = args.length > 0 || result.length > 0;
+
+  return (
+    <div
+      className={`my-1 overflow-hidden rounded border bg-zinc-900/30 ${
+        error ? "border-red-500/40" : "border-zinc-800"
+      }`}
+    >
+      <button
+        onClick={() => hasBody && setOpen((v) => !v)}
+        className={`flex w-full items-center gap-2 px-3 py-1.5 text-left transition ${
+          hasBody ? "hover:bg-zinc-800/40" : "cursor-default"
+        }`}
+      >
+        {running ? (
+          <Loader2 size={12} className="shrink-0 animate-spin text-amber-400" />
+        ) : error ? (
+          <X size={12} className="shrink-0 text-red-400" />
+        ) : (
+          <Check size={12} className="shrink-0 text-emerald-500" />
+        )}
+        <span
+          className={`shrink-0 font-mono text-[11px] tracking-wide ${
+            error ? "text-red-400" : running ? "text-amber-400" : "text-zinc-300"
+          }`}
+        >
+          {tool.name || "herramienta"}
+        </span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-500">
+          {toolSummary(tool.name, tool.args)}
+        </span>
+        {tool.durationMs != null && (
+          <span className="shrink-0 font-mono text-[10px] text-zinc-600">
+            {(tool.durationMs / 1000).toFixed(1)}s
+          </span>
+        )}
+        {tool.at != null && (
+          <span
+            title={fullDate(tool.at)}
+            className="shrink-0 font-mono text-[10px] text-zinc-600"
+          >
+            {hhmm(tool.at)}
+          </span>
+        )}
+        {hasBody && (
+          <ChevronRight
+            size={12}
+            className={`shrink-0 text-zinc-600 transition-transform ${open ? "rotate-90" : ""}`}
+          />
+        )}
+      </button>
+
+      {open && hasBody && (
+        <div className="space-y-2 border-t border-zinc-800/70 px-3 py-2">
+          {args.length > 0 && (
+            <div>
+              <div className="mb-1 font-mono text-[10px] uppercase tracking-widest text-zinc-600">
+                argumentos
+              </div>
+              <pre className="max-h-40 overflow-auto rounded bg-zinc-950/60 p-2 font-mono text-[11px] leading-relaxed text-zinc-400">
+                {args}
+              </pre>
+            </div>
+          )}
+          {result.length > 0 && (
+            <div>
+              <div className="mb-1 font-mono text-[10px] uppercase tracking-widest text-zinc-600">
+                resultado
+              </div>
+              <pre
+                className={`max-h-56 overflow-auto rounded bg-zinc-950/60 p-2 font-mono text-[11px] leading-relaxed ${
+                  error ? "text-red-300" : "text-zinc-400"
+                }`}
+              >
+                {clipped.body}
+              </pre>
+              {(clipped.cut || tool.resultTruncated) && (
+                <div className="mt-1 font-mono text-[10px] text-amber-600/80">
+                  resultado recortado
+                  {tool.resultTruncated ? " (en el sidecar)" : ""}
+                  {clipped.cut ? ` — mostrando ${MAX_COLLAPSED_LINES} de ${result.split("\n").length} líneas` : ""}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

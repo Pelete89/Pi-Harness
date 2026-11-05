@@ -1,16 +1,14 @@
 import { useEffect, useState } from "react";
-import { Check, Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { ToolState } from "../types";
 import { toolSummary } from "../utils";
 
 /**
- * Panel "Estado de Herramientas": muestra en tiempo real qué herramienta
- * (bash, read, edit, write, grep…) está ejecutando Pi en segundo plano,
- * con cronómetro, y el historial reciente con duración y resultado.
+ * Indicador de herramientas **en ejecución** (decisión D-4: el historial vive
+ * en el hilo, como tarjetas intercaladas; aquí solo queda lo que corre ahora).
  */
 export default function ToolStatusPanel({ tools }: { tools: ToolState[] }) {
   const running = tools.filter((t) => t.status === "running");
-  const recent = [...tools].reverse().filter((t) => t.status !== "running").slice(0, 6);
   const [, setTick] = useState(0);
 
   // Reloj para los segundos transcurridos de las herramientas activas.
@@ -20,7 +18,7 @@ export default function ToolStatusPanel({ tools }: { tools: ToolState[] }) {
     return () => clearInterval(id);
   }, [running.length]);
 
-  if (tools.length === 0) return null;
+  if (running.length === 0) return null;
 
   return (
     <div className="border-t border-zinc-800 bg-zinc-950 px-4 py-2">
@@ -44,20 +42,6 @@ export default function ToolStatusPanel({ tools }: { tools: ToolState[] }) {
         </div>
       ))}
 
-      {recent.map((t) => (
-        <div key={t.id} className="flex items-center gap-2 py-0.5 font-mono text-[11px] text-zinc-500">
-          {t.status === "done" ? (
-            <Check size={12} className="shrink-0 text-emerald-500" />
-          ) : (
-            <X size={12} className="shrink-0 text-red-500" />
-          )}
-          <span className="shrink-0">{t.name}</span>
-          <span className="truncate opacity-70">{toolSummary(t.name, t.args)}</span>
-          <span className="ml-auto shrink-0">
-            {t.durationMs != null ? `${(t.durationMs / 1000).toFixed(1)}s` : ""}
-          </span>
-        </div>
-      ))}
     </div>
   );
 }

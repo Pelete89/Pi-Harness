@@ -1,6 +1,6 @@
 # Plan: mejora de la representación del chat
 
-**Estado:** fases 0 (fixture), 1, 2, 3, 4, 5 y 6 implementadas; fase 7 (herramientas en línea) propuesta
+**Estado:** todas las fases (0–7) implementadas
 **Ámbito:** `src/components/Chat.tsx`, `src/App.tsx`, `src/types.ts`, `src/index.css`, y en fases posteriores `src/backend/piBridge.ts` y `src-tauri/src/lib.rs`.
 
 ## 1. Diagnóstico actual
@@ -283,6 +283,15 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 
 **Riesgos:** cambio de modelo de datos que afecta a `applyReady` y a la carga de transcripts (las herramientas de una sesión antigua no están en `transcript` actual, que solo incluye user/assistant). Habría que extender `transcriptOf` para incluir `toolResult`. Es el cambio de mayor alcance; conviene hacerlo al final.
 
+**Implementado (2026-11-05)**
+
+- `types.ts`: `UiMessage` es ahora una unión `UiTextMessage | UiToolMessage` (con `kind`). `UiToolMessage` lleva `toolId` (el `toolCallId`), `name`, `args`, `status`, `result`, `resultTruncated`, `durationMs` y `at`. Nuevo tipo `TranscriptEntry` (texto o herramienta) para el payload `ready`.
+- Sidecar: `transcriptOf` hace **dos pasadas** (primero recoge los `toolResult` por `toolCallId`, luego recorre los mensajes y emite las llamadas `toolCall` en su sitio) y `resultText()` serializa resultados que no son string. Los resultados se recortan a **6000 caracteres** (`truncateResult`) tanto en el transcript como en `tool_end`, con la marca `resultTruncated` para que la UI lo avise.
+- `App.tsx`: `tool_start` inserta una tarjeta `kind:"tool"` en `messages` en el orden de llegada; `tool_end` la actualiza por `toolId` (estado, duración, resultado). Como ahora hay tarjetas entre medias, el mensaje del asistente en streaming se localiza por **id** (`streamMsgId`) y no por posición: `flushStream` ya no asume que el último elemento sea el mensaje en curso, y `message_end` cierra ese id concreto.
+- `components/ToolCard.tsx` (nuevo): cabecera con icono de estado (`Loader2` girando / ✓ / ✗), nombre en mono, `toolSummary` de los args, duración, hora y chevron; al desplegar, argumentos JSON y resultado (máximo 40 líneas y `max-h-56` con scroll) con aviso «resultado recortado». Las tarjetas con error van en rojo.
+- **D-4 resuelta**: `ToolStatus.tsx` queda sólo como indicador de **lo que se está ejecutando** (se oculta sin herramientas activas); el historial vive en el hilo.
+- Verificación: sesión real con **294 herramientas** reconstruidas en orden (bash/read, resultados de 102 a 6000 caracteres, los grandes marcados como recortados) y captura del transcript con tarjetas intercaladas entre los mensajes; banco temporal con tarjeta hecha, con error, con resultado recortado y en ejecución.
+
 ---
 
 ## 4. Decisiones pendientes
@@ -292,7 +301,7 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 | D-1 | Renderizador Markdown | `react-markdown` + `remark-gfm` / parser propio | `react-markdown`: más seguro y mantenido que un parser propio. | **Sí (fase 3)**: `react-markdown@10` + `remark-gfm@4`, sin `rehype-raw`. |
 | D-2 | Enlaces en Tauri | `@tauri-apps/plugin-opener` / comando Rust propio | Plugin oficial, si no se quiere añadir Rust propio. | **Sí (fase 3)**: comando propio `pi_open_url` con `xdg-open` y validación de esquema (menos dependencias que el plugin). |
 | D-3 | Resaltado de código | `shiki` / `highlight.js` / ninguno | `highlight.js` con lenguajes acotados, por tamaño. | **Sí (fase 4)**: `highlight.js` con 11 lenguajes y alias, colores propios en `index.css`. |
-| D-4 | Panel de herramientas tras la fase 7 | eliminar / dejar solo indicador en curso | Dejar indicador en curso; el historial pasa al chat. | Pendiente (fase 7). |
+| D-4 | Panel de herramientas tras la fase 7 | eliminar / dejar solo indicador en curso | Dejar indicador en curso; el historial pasa al chat. | **Sí (fase 7)**: el panel sólo muestra herramientas en ejecución y se oculta si no hay ninguna. |
 | D-5 | Renderizado durante streaming | re-parsear en cada token / texto plano hasta el final | Medir en fase 3; si va lento, texto plano durante el streaming. | **Sí (fase 3)**: ni una cosa ni la otra — se mantiene el Markdown en vivo pero se vuelca al estado cada 100 ms (`STREAM_FLUSH_MS`). |
 
 ## 5. Orden recomendado y esfuerzo
@@ -304,7 +313,7 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 5. Fase 4 — código (M) — **hecha**
 6. Fase 5 — timestamps (S–M) — **hecha**
 7. Fase 6 — pensamiento (M) — **hecha**
-8. Fase 7 — herramientas en línea (L)
+8. Fase 7 — herramientas en línea (L) — **hecha**
 
 Las fases 1 y 2 se pueden hacer en la misma sesión. La 3 y la 4 juntas tienen sentido porque comparten `Markdown.tsx`.
 
@@ -318,6 +327,7 @@ Las fases 1 y 2 se pueden hacer en la misma sesión. La 3 y la 4 juntas tienen s
 | 3 | `Markdown.tsx` (nuevo), `Chat.tsx`, `App.tsx` (throttle), `lib/pi.ts`, `src-tauri/src/lib.rs` (`pi_open_url`), `package.json` | fixture con HTML escapado + transcript real + benchmark de parseo y tamaño de bundle |
 | 4 | `CodeBlock.tsx` (nuevo), `Markdown.tsx`, `index.css`, `utils.ts`, `package.json` | banco con 4 tipos de bloque + pegado del bloque copiado |
 | 5 | `piBridge.ts` (sidecar), `App.tsx`, `types.ts`, `utils.ts`, `Chat.tsx` | `at` del sidecar vs JSONL + captura de horas |
+| 7 | `ToolCard.tsx` (nuevo), `Chat.tsx`, `App.tsx`, `types.ts`, `ToolStatus.tsx`, `piBridge.ts` (sidecar) | sesión real con 294 herramientas + banco con los 4 estados |
 | 6 | `Thinking.tsx` (nuevo), `Chat.tsx`, `App.tsx`, `types.ts`, `piBridge.ts` (sidecar) | transcript real con razonamiento + banco plegado/en vivo |
 
 ## 6. Verificación transversal

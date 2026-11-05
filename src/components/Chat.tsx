@@ -3,6 +3,7 @@ import { ArrowDown } from "lucide-react";
 import type { BridgeStatus, UiMessage } from "../types";
 import Markdown from "./Markdown";
 import ThinkingBlock from "./Thinking";
+import ToolCard from "./ToolCard";
 import { fullDate, hhmm, READ_COLUMN } from "../utils";
 
 /** Margen (px) por debajo del cual se considera que el usuario está al final. */
@@ -76,6 +77,13 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
         {messages.length > 0 && (
           <div className={`mx-auto flex w-full flex-col gap-6 px-6 py-6 ${READ_COLUMN}`}>
             {messages.map((m) => {
+              if (m.kind === "tool") {
+                return (
+                  <div key={m.id} className="border-l-2 border-amber-500/30 pl-4 pr-3">
+                    <ToolCard tool={m} />
+                  </div>
+                );
+              }
               const fromUser = m.role === "user";
               return (
                 <div

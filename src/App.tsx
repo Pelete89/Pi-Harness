@@ -13,6 +13,7 @@ import type {
   SessionInfo,
   ToolState,
   UiMessage,
+  UiTextMessage,
 } from "./types";
 
 function uid(): string {
@@ -59,6 +60,8 @@ export default function App() {
   const streamBuf = useRef("");
   const thinkBuf = useRef("");
   const flushTimer = useRef<number | null>(null);
+  /** id del mensaje de texto del asistente que se está escribiendo (si lo hay). */
+  const streamMsgId = useRef<string | null>(null);
 
   /** Vuelca ya lo acumulado (texto y pensamiento) y cancela el volcado programado. */
   const flushStream = () => {
@@ -71,22 +74,27 @@ export default function App() {
     if (!text && !thinking) return;
     streamBuf.current = "";
     thinkBuf.current = "";
+    // Puede haber tarjetas de herramientas detrás del mensaje en curso, así que
+    // se localiza por id y no por posición.
+    if (!streamMsgId.current) streamMsgId.current = uid();
+    const id = streamMsgId.current;
     setMessages((prev) => {
-      const last = prev[prev.length - 1];
-      if (last && last.role === "assistant" && last.streaming) {
-        return [
-          ...prev.slice(0, -1),
-          {
-            ...last,
-            text: last.text + text,
-            thinking: (last.thinking ?? "") + thinking,
-          },
-        ];
+      const idx = prev.findIndex((m) => m.id === id);
+      if (idx >= 0) {
+        const msg = prev[idx] as UiTextMessage;
+        const next = [...prev];
+        next[idx] = {
+          ...msg,
+          text: msg.text + text,
+          thinking: (msg.thinking ?? "") + thinking,
+        };
+        return next;
       }
       return [
         ...prev,
         {
-          id: uid(),
+          kind: "text",
+          id,
           role: "assistant",
           text,
           thinking: thinking || undefined,
@@ -114,6 +122,7 @@ export default function App() {
     // Cualquier delta pendiente pertenece a la sesión anterior.
     streamBuf.current = "";
     thinkBuf.current = "";
+    streamMsgId.current = null;
     if (flushTimer.current !== null) {
       window.clearTimeout(flushTimer.current);
       flushTimer.current = null;
@@ -123,13 +132,28 @@ export default function App() {
     setModel(r.model ?? null);
     const transcript = r.transcript ?? [];
     setMessages(
-      transcript.map((m) => ({
-        id: uid(),
-        role: m.role as "user" | "assistant",
-        text: m.text,
-        thinking: m.thinking || undefined,
-        at: m.at,
-      })),
+      transcript.map((t): UiMessage =>
+        t.kind === "tool"
+          ? {
+              kind: "tool",
+              id: uid(),
+              toolId: t.toolId,
+              name: t.name,
+              args: t.args,
+              status: t.isError ? "error" : "done",
+              result: t.result,
+              resultTruncated: t.resultTruncated,
+              at: t.at,
+            }
+          : {
+              kind: "text",
+              id: uid(),
+              role: t.role as "user" | "assistant",
+              text: t.text,
+              thinking: t.thinking || undefined,
+              at: t.at,
+            },
+      ),
     );
     setTools([]);
     setBusy(false);
@@ -203,47 +227,73 @@ export default function App() {
         case "message_end":
           if (e.role === "assistant") {
             flushStream();
-            setMessages((prev) => {
-              const next = [...prev];
-              const last = next[next.length - 1];
-              if (last && last.role === "assistant") {
-                next[next.length - 1] = {
-                  ...last,
-                  text: String(e.text ?? "") || last.text,
-                  thinking: String(e.thinking ?? "") || last.thinking,
-                  at: typeof e.at === "number" ? e.at : last.at,
+            const id = streamMsgId.current;
+            streamMsgId.current = null;
+            if (id) {
+              setMessages((prev) => {
+                const idx = prev.findIndex((m) => m.id === id);
+                if (idx < 0) return prev;
+                const msg = prev[idx] as UiTextMessage;
+                const next = [...prev];
+                next[idx] = {
+                  ...msg,
+                  text: String(e.text ?? "") || msg.text,
+                  thinking: String(e.thinking ?? "") || msg.thinking,
+                  at: typeof e.at === "number" ? e.at : msg.at,
                   streaming: false,
                 };
-              }
-              return next;
-            });
+                return next;
+              });
+            }
           }
           break;
-        case "tool_start":
+        case "tool_start": {
+          const toolId = String(e.id ?? "");
           setTools((prev) => [
             ...prev,
             {
-              id: String(e.id ?? ""),
+              id: toolId,
               name: String(e.name ?? ""),
               args: e.args,
               status: "running",
               startedAt: Date.now(),
             },
           ]);
+          // Tarjeta en el hilo, en el orden real de ejecución.
+          setMessages((prev) => [
+            ...prev,
+            {
+              kind: "tool",
+              id: uid(),
+              toolId,
+              name: String(e.name ?? ""),
+              args: e.args,
+              status: "running",
+              at: Date.now(),
+            },
+          ]);
           break;
-        case "tool_end":
+        }
+        case "tool_end": {
+          const toolId = String(e.id ?? "");
+          const isError = Boolean(e.isError);
+          const durationMs = (e.durationMs as number | undefined) ?? undefined;
+          const result = typeof e.result === "string" ? e.result : undefined;
+          const resultTruncated = Boolean(e.resultTruncated);
           setTools((prev) =>
             prev.map((t) =>
-              t.id === String(e.id ?? "")
-                ? {
-                    ...t,
-                    status: e.isError ? "error" : "done",
-                    durationMs: (e.durationMs as number | undefined) ?? undefined,
-                  }
-                : t,
+              t.id === toolId ? { ...t, status: isError ? "error" : "done", durationMs } : t,
+            ),
+          );
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.kind === "tool" && m.toolId === toolId
+                ? { ...m, status: isError ? "error" : "done", durationMs, result, resultTruncated }
+                : m,
             ),
           );
           break;
+        }
         case "agent_settled":
           flushStream();
           setBusy(false);
@@ -332,7 +382,10 @@ export default function App() {
     const text = input.trim();
     if (!text || status === "starting" || status === "error") return;
     setInput("");
-    setMessages((prev) => [...prev, { id: uid(), role: "user", text, at: Date.now() }]);
+    setMessages((prev) => [
+      ...prev,
+      { kind: "text", id: uid(), role: "user", text, at: Date.now() },
+    ]);
     // El mensaje propio tiene que ser visible aunque el usuario estuviera leyendo arriba.
     setPinRequest((n) => n + 1);
     setError(null);

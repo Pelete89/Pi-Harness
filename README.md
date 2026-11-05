@@ -10,8 +10,9 @@ nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
 - **Sidebar de sesiones**: lista el historial real de Pi (`~/.pi/agent/sessions/<workspace>/*.jsonl`),
   con selector de workspace (directorio) y creación de sesiones nuevas.
 - **Chat con streaming**: texto en vivo del agente (`text_delta`), columna de lectura con ancho máximo, auto-scroll que respeta la lectura y render **Markdown** (GFM: tablas, listas de tareas, citas, bloques de código con cabecera, botón de copiar y resaltado de sintaxis) con `react-markdown` + `highlight.js`.
-- **Panel de herramientas**: estado en vivo de cada ejecución de herramienta
-  (`read`, `bash`, `edit`, `write`, `web_search`, `web_fetch`, …).
+- **Herramientas en el hilo**: cada ejecución (`read`, `bash`, `edit`, `write`, …) aparece como tarjeta
+  plegable en el orden real, con argumentos, resultado (recortado si es enorme), duración y estado.
+  El panel inferior queda solo como indicador de lo que se está ejecutando.
 - **Control del agente**:
   - `ENVIAR` → `session.prompt()`
   - `STEER` (con el agente ocupado) → `session.steer()` — interrumpe el turno actual y redirige

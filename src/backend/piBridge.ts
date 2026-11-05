@@ -82,25 +82,97 @@ function thinkingOf(content: unknown): string {
     .join("\n\n");
 }
 
-/** Transcripción simple (usuario/asistente) del estado actual de la sesión. */
-function transcriptOf(
-  s: AgentSession,
-): { role: string; text: string; thinking?: string; at?: number }[] {
-  const msgs: { role: string; text: string; thinking?: string; at?: number }[] = [];
-  for (const m of s.state.messages) {
-    const anyM = m as { role?: string; content?: unknown; timestamp?: unknown };
-    // `timestamp` del mensaje = epoch ms (distinto del ISO de la entrada JSONL).
-    const at = typeof anyM.timestamp === "number" ? anyM.timestamp : undefined;
-    if (anyM.role === "user") msgs.push({ role: "user", text: textOf(anyM.content), at });
-    else if (anyM.role === "assistant")
-      msgs.push({
-        role: "assistant",
-        text: textOf(anyM.content),
-        thinking: thinkingOf(anyM.content),
+/** Texto plano de un resultado de herramienta (objetos incluidos). */
+function resultText(r: unknown): string {
+  if (typeof r === "string") return r;
+  if (r == null) return "";
+  try {
+    return JSON.stringify(r, null, 2);
+  } catch {
+    return String(r);
+  }
+}
+
+/** Recorta resultados enormes antes de cruzar el puente (un `bash` puede soltar
+ *  miles de líneas y bloquear el render del chat). */
+const MAX_RESULT_CHARS = 6000;
+function truncateResult(text: string): { text: string; truncated: boolean } {
+  if (text.length <= MAX_RESULT_CHARS) return { text, truncated: false };
+  return { text: text.slice(0, MAX_RESULT_CHARS), truncated: true };
+}
+
+type TranscriptEntry =
+  | { kind?: "text"; role: string; text: string; thinking?: string; at?: number }
+  | {
+      kind: "tool";
+      toolId: string;
+      name: string;
+      args?: unknown;
+      isError?: boolean;
+      result?: string;
+      resultTruncated?: boolean;
+      at?: number;
+    };
+
+/**
+ * Transcripción del estado de la sesión: mensajes de usuario/asistente y, en el
+ * orden real de ejecución, las herramientas (resueltas contra sus `toolResult`).
+ */
+function transcriptOf(s: AgentSession): TranscriptEntry[] {
+  type Raw = {
+    role?: string;
+    content?: unknown;
+    timestamp?: unknown;
+    toolCallId?: string;
+    isError?: boolean;
+  };
+  const raw = s.state.messages as unknown as Raw[];
+
+  // Los resultados llegan después de la llamada: dos pasadas.
+  const results = new Map<string, { text: string; isError: boolean }>();
+  for (const m of raw) {
+    if (m.role !== "toolResult") continue;
+    results.set(String(m.toolCallId ?? ""), {
+      text: resultText(m.content).replace(/^\s+|\s+$/g, ""),
+      isError: Boolean(m.isError),
+    });
+  }
+
+  const out: TranscriptEntry[] = [];
+  for (const m of raw) {
+    // `timestamp` del mensaje = epoch ms (el de la entrada JSONL es ISO).
+    const at = typeof m.timestamp === "number" ? m.timestamp : undefined;
+    if (m.role === "user") {
+      out.push({ role: "user", text: textOf(m.content), at });
+      continue;
+    }
+    if (m.role !== "assistant") continue;
+
+    const text = textOf(m.content);
+    const thinking = thinkingOf(m.content);
+    if (text.trim().length > 0 || (thinking ?? "").trim().length > 0) {
+      out.push({ role: "assistant", text, thinking, at });
+    }
+    const blocks = Array.isArray(m.content) ? (m.content as { type?: string }[]) : [];
+    for (const c of blocks) {
+      if (c.type !== "toolCall") continue;
+      const call = c as unknown as { id?: string; name?: string; arguments?: unknown };
+      const id = String(call.id ?? "");
+      const res = results.get(id);
+      const body = truncateResult(res?.text ?? "");
+      out.push({
+        kind: "tool",
+        toolId: id,
+        name: String(call.name ?? ""),
+        args: call.arguments,
+        isError: res?.isError ?? false,
+        result: body.text || undefined,
+        resultTruncated: body.truncated,
         at,
       });
+    }
   }
-  return msgs.filter((m) => m.text.trim().length > 0 || (m.thinking ?? "").trim().length > 0);
+  return out;
 }
 
 /**
@@ -152,13 +224,15 @@ function bindEvents(s: AgentSession): void {
         out({ type: "tool_update", id: e.toolCallId, name: e.toolName, partialResult: e.partialResult });
         break;
       case "tool_execution_end":
+        const body = truncateResult(resultText(e.result));
         out({
           type: "tool_end",
           id: e.toolCallId,
           name: e.toolName,
           isError: !!e.isError,
           durationMs: e.durationMs,
-          result: e.result,
+          result: body.text,
+          resultTruncated: body.truncated,
         });
         break;
       default:

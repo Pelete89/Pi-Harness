@@ -66,7 +66,9 @@ export interface ToolState {
   startedAt: number;
 }
 
-export interface UiMessage {
+/** Mensaje de conversación (operador o respuesta de Pi). */
+export interface UiTextMessage {
+  kind: "text";
   id: string;
   role: "user" | "assistant";
   text: string;
@@ -76,6 +78,39 @@ export interface UiMessage {
   at?: number;
   streaming?: boolean;
 }
+
+/** Ejecución de una herramienta, intercalada en el hilo en orden de llegada. */
+export interface UiToolMessage {
+  kind: "tool";
+  id: string;
+  /** `toolCallId` del core: sirve para casar el `tool_end` con su tarjeta. */
+  toolId: string;
+  name: string;
+  args: unknown;
+  status: "running" | "done" | "error";
+  /** Resultado ya truncado por el sidecar. */
+  result?: string;
+  /** `true` si el sidecar recortó el resultado. */
+  resultTruncated?: boolean;
+  durationMs?: number;
+  at?: number;
+}
+
+export type UiMessage = UiTextMessage | UiToolMessage;
+
+/** Entrada del transcript: mensaje de texto o herramienta ya ejecutada. */
+export type TranscriptEntry =
+  | { kind?: "text"; role: string; text: string; thinking?: string; at?: number }
+  | {
+      kind: "tool";
+      toolId: string;
+      name: string;
+      args?: unknown;
+      isError?: boolean;
+      result?: string;
+      resultTruncated?: boolean;
+      at?: number;
+    };
 
 export interface PiEvent {
   type: string;
@@ -89,6 +124,6 @@ export type ReadyPayload = {
   model: string | null;
   thinkingLevel?: string;
   tools?: string[];
-  transcript?: { role: string; text: string; thinking?: string; at?: number }[];
+  transcript?: TranscriptEntry[];
   [key: string]: unknown;
 };
