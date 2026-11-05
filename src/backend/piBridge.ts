@@ -68,15 +68,34 @@ function textOf(content: unknown): string {
   return "";
 }
 
+/** Extrae el pensamiento de un contenido de mensaje del SDK (bloques `thinking`).
+ *  Nunca se mezcla con `textOf`: el razonamiento se muestra aparte, plegado. */
+function thinkingOf(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((c) =>
+      c && typeof c === "object" && (c as { type?: string }).type === "thinking"
+        ? String((c as { thinking?: unknown }).thinking ?? "")
+        : "",
+    )
+    .filter((t) => t.trim().length > 0)
+    .join("\n\n");
+}
+
 /** Transcripción simple (usuario/asistente) del estado actual de la sesión. */
-function transcriptOf(s: AgentSession): { role: string; text: string }[] {
-  const msgs: { role: string; text: string }[] = [];
+function transcriptOf(s: AgentSession): { role: string; text: string; thinking?: string }[] {
+  const msgs: { role: string; text: string; thinking?: string }[] = [];
   for (const m of s.state.messages) {
     const anyM = m as { role?: string; content?: unknown };
     if (anyM.role === "user") msgs.push({ role: "user", text: textOf(anyM.content) });
-    else if (anyM.role === "assistant") msgs.push({ role: "assistant", text: textOf(anyM.content) });
+    else if (anyM.role === "assistant")
+      msgs.push({
+        role: "assistant",
+        text: textOf(anyM.content),
+        thinking: thinkingOf(anyM.content),
+      });
   }
-  return msgs.filter((m) => m.text.trim().length > 0);
+  return msgs.filter((m) => m.text.trim().length > 0 || (m.thinking ?? "").trim().length > 0);
 }
 
 /**
@@ -117,6 +136,7 @@ function bindEvents(s: AgentSession): void {
           type: "message_end",
           role: e.message?.role,
           text: textOf((e.message as { content?: unknown })?.content),
+          thinking: thinkingOf((e.message as { content?: unknown })?.content),
         });
         break;
       case "tool_execution_start":

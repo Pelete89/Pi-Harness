@@ -70,6 +70,8 @@ export interface UiMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  /** Razonamiento del modelo (`thinking`), se pinta plegado y separado del texto. */
+  thinking?: string;
   streaming?: boolean;
 }
 
@@ -85,6 +87,6 @@ export type ReadyPayload = {
   model: string | null;
   thinkingLevel?: string;
   tools?: string[];
-  transcript?: { role: string; text: string }[];
+  transcript?: { role: string; text: string; thinking?: string }[];
   [key: string]: unknown;
 };

@@ -55,29 +55,51 @@ export default function App() {
   const [pinRequest, setPinRequest] = useState(0);
 
   // ---- Amortiguación del streaming (ver STREAM_FLUSH_MS) ----
+  // Dos flujos de tokens del mismo mensaje: texto de la respuesta y pensamiento.
   const streamBuf = useRef("");
+  const thinkBuf = useRef("");
   const flushTimer = useRef<number | null>(null);
 
-  /** Vuelca ya lo acumulado y cancela el volcado programado. */
+  /** Vuelca ya lo acumulado (texto y pensamiento) y cancela el volcado programado. */
   const flushStream = () => {
     if (flushTimer.current !== null) {
       window.clearTimeout(flushTimer.current);
       flushTimer.current = null;
     }
-    const delta = streamBuf.current;
-    if (!delta) return;
+    const text = streamBuf.current;
+    const thinking = thinkBuf.current;
+    if (!text && !thinking) return;
     streamBuf.current = "";
+    thinkBuf.current = "";
     setMessages((prev) => {
       const last = prev[prev.length - 1];
       if (last && last.role === "assistant" && last.streaming) {
-        return [...prev.slice(0, -1), { ...last, text: last.text + delta }];
+        return [
+          ...prev.slice(0, -1),
+          {
+            ...last,
+            text: last.text + text,
+            thinking: (last.thinking ?? "") + thinking,
+          },
+        ];
       }
-      return [...prev, { id: uid(), role: "assistant", text: delta, streaming: true }];
+      return [
+        ...prev,
+        {
+          id: uid(),
+          role: "assistant",
+          text,
+          thinking: thinking || undefined,
+          streaming: true,
+        },
+      ];
     });
   };
 
-  const pushDelta = (delta: string) => {
-    streamBuf.current += delta;
+  /** Encola un trozo de texto o de pensamiento y programa el volcado. */
+  const pushDelta = (kind: "text" | "thinking", delta: string) => {
+    if (kind === "text") streamBuf.current += delta;
+    else thinkBuf.current += delta;
     if (flushTimer.current === null) {
       flushTimer.current = window.setTimeout(() => {
         flushTimer.current = null;
@@ -90,6 +112,7 @@ export default function App() {
   const applyReady = (r: ReadyPayload) => {
     // Cualquier delta pendiente pertenece a la sesión anterior.
     streamBuf.current = "";
+    thinkBuf.current = "";
     if (flushTimer.current !== null) {
       window.clearTimeout(flushTimer.current);
       flushTimer.current = null;
@@ -103,6 +126,7 @@ export default function App() {
         id: uid(),
         role: m.role as "user" | "assistant",
         text: m.text,
+        thinking: m.thinking || undefined,
       })),
     );
     setTools([]);
@@ -169,7 +193,10 @@ export default function App() {
           }
           break;
         case "text_delta":
-          pushDelta(String(e.delta ?? ""));
+          pushDelta("text", String(e.delta ?? ""));
+          break;
+        case "thinking_delta":
+          pushDelta("thinking", String(e.delta ?? ""));
           break;
         case "message_end":
           if (e.role === "assistant") {
@@ -181,6 +208,7 @@ export default function App() {
                 next[next.length - 1] = {
                   ...last,
                   text: String(e.text ?? "") || last.text,
+                  thinking: String(e.thinking ?? "") || last.thinking,
                   streaming: false,
                 };
               }

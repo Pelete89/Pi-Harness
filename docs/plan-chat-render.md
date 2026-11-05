@@ -1,6 +1,6 @@
 # Plan: mejora de la representación del chat
 
-**Estado:** fases 0 (fixture), 1, 2, 3 y 4 implementadas; fases 5–7 propuestas
+**Estado:** fases 0 (fixture), 1, 2, 3, 4 y 6 implementadas; fase 5 (timestamps) y 7 propuestas
 **Ámbito:** `src/components/Chat.tsx`, `src/App.tsx`, `src/types.ts`, `src/index.css`, y en fases posteriores `src/backend/piBridge.ts` y `src-tauri/src/lib.rs`.
 
 ## 1. Diagnóstico actual
@@ -241,6 +241,15 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 
 **Riesgos:** algunos modelos emiten el pensamiento como texto normal con etiquetas. Confirmar el caso concreto antes de implementar.
 
+**Implementado (2026-11-05)**
+
+- `piBridge.ts`: nuevo `thinkingOf(content)` que extrae los bloques `{type:"thinking"}` (verificado en `docs/message-types.md` del core y en las sesiones reales); `transcriptOf` devuelve `{role,text,thinking?}` y conserva mensajes que sólo tienen razonamiento (turnos de sólo `toolCall`, por ejemplo). `message_end` incluye también `thinking`, y `bindEvents` ya reemitía `thinking_delta`.
+- `types.ts`: `UiMessage.thinking?: string` y `ReadyPayload.transcript[].thinking?`.
+- `App.tsx`: `pushDelta` pasa a recibir el flujo (`"text"` | `"thinking"`) con dos buffers y un único temporizador de 100 ms; `flushStream` vuelca ambos en el mismo mensaje. `message_end` fija el pensamiento definitivo y `applyReady` limpia los dos buffers.
+- `Chat.tsx` + `components/Thinking.tsx` (nuevo): fila plegable «RAZONAMIENTO · N car.» con chevron, encima de la respuesta. Se abre sola mientras el modelo piensa y no hay texto (`active`), se pliega cuando empieza la respuesta o termina el turno, y respeta el toggle manual (`touched`). Dentro, mono `text-xs`, `max-h-72` con scroll y cursor de streaming.
+- El texto de la respuesta y el pensamiento nunca se mezclan: `textOf` sólo lee bloques `text` y `thinkingOf` sólo `thinking`.
+- Verificación: transcript real con 8 mensajes de razonamiento (7807, 1947, 1585… caracteres) plegados; banco temporal con un bloque terminado (plegado) y otro en vivo (`pensando…`, abierto). El banco del sidecar con `node pi-bridge/piBridge.mjs` falló por un **429 [overloaded]** del proveedor (queda documentado en la sesión como `stopReason: "error"`), no por el código.
+
 ---
 
 ### Fase 7 — Herramientas en línea (L, cambia el modelo de datos)
@@ -285,7 +294,7 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 4. Fase 3 — Markdown (M) — **hecha**
 5. Fase 4 — código (M) — **hecha**
 6. Fase 5 — timestamps (S–M)
-7. Fase 6 — pensamiento (M)
+7. Fase 6 — pensamiento (M) — **hecha**
 8. Fase 7 — herramientas en línea (L)
 
 Las fases 1 y 2 se pueden hacer en la misma sesión. La 3 y la 4 juntas tienen sentido porque comparten `Markdown.tsx`.
@@ -299,6 +308,7 @@ Las fases 1 y 2 se pueden hacer en la misma sesión. La 3 y la 4 juntas tienen s
 | 2 | `Chat.tsx`, `App.tsx` (`pinRequest`) | banco temporal con streaming simulado y scroll/clic programáticos |
 | 3 | `Markdown.tsx` (nuevo), `Chat.tsx`, `App.tsx` (throttle), `lib/pi.ts`, `src-tauri/src/lib.rs` (`pi_open_url`), `package.json` | fixture con HTML escapado + transcript real + benchmark de parseo y tamaño de bundle |
 | 4 | `CodeBlock.tsx` (nuevo), `Markdown.tsx`, `index.css`, `utils.ts`, `package.json` | banco con 4 tipos de bloque + pegado del bloque copiado |
+| 6 | `Thinking.tsx` (nuevo), `Chat.tsx`, `App.tsx`, `types.ts`, `piBridge.ts` (sidecar) | transcript real con razonamiento + banco plegado/en vivo |
 
 ## 6. Verificación transversal
 

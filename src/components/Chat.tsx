@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import type { BridgeStatus, UiMessage } from "../types";
 import Markdown from "./Markdown";
+import ThinkingBlock from "./Thinking";
 import { READ_COLUMN } from "../utils";
 
 /** Margen (px) por debajo del cual se considera que el usuario está al final. */
@@ -95,9 +96,15 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
                       </span>
                     )}
                   </div>
+                  {m.thinking?.trim() && (
+                    <ThinkingBlock
+                      text={m.thinking}
+                      active={Boolean(m.streaming && !m.text)}
+                    />
+                  )}
                   <div className="text-sm leading-relaxed text-zinc-200">
                     <Markdown text={m.text} />
-                    {m.streaming && <span className="cursor-blink" />}
+                    {m.streaming && m.text && <span className="cursor-blink" />}
                   </div>
                 </div>
               );
