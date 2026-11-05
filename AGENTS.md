@@ -9,7 +9,7 @@ Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/p
 Project: **PI // HARNESS** (`pi-harness`)
 Native Linux/Ubuntu desktop app that provides a custom graphical harness for the **Pi coding agent**. It wraps the real Pi core package `@earendil-works/pi-coding-agent@1.5.0` (Node SDK) behind a Tauri v2 (Rust) desktop shell with a dark, industrial GNOME/Ubuntu-optimized UI.
 
-Stack: **Tauri v2** (Rust, edition 2021, tokio) · **React 18** · **TypeScript (strict)** · **Tailwind CSS 3** · **Vite 5** · **react-markdown 10 + remark-gfm 4** (render del chat) · **Node 22+ sidecar** (esbuild bundle) · Pi core `@earendil-works/pi-coding-agent@1.5.0`
+Stack: **Tauri v2** (Rust, edition 2021, tokio) · **React 18** · **TypeScript (strict)** · **Tailwind CSS 3** · **Vite 5** · **react-markdown 10 + remark-gfm 4** (render del chat) · **highlight.js 11** (bloques de código) · **Node 22+ sidecar** (esbuild bundle) · Pi core `@earendil-works/pi-coding-agent@1.5.0`
 
 ## STRUCTURE
 ```
@@ -32,7 +32,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   ├── main.tsx                # React bootstrap
 │   ├── App.tsx                 # estado global + efectos + layout (sidebar/chat/tools/composer)
 │   ├── types.ts                # PiEvent, ReadyPayload, SessionInfo, ToolState, ModelInfo, ThinkingPayload…
-│   ├── utils.ts                # timeAgo, toolSummary, READ_COLUMN
+│   ├── utils.ts                # timeAgo, toolSummary, copyToClipboard, READ_COLUMN
 │   ├── index.css               # Tailwind + estilos base (dark-only)
 │   ├── lib/
 │   │   └── pi.ts               # wrappers de invoke() Tauri + suscripción a eventos
@@ -40,6 +40,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   │   ├── Sidebar.tsx         # workspace, sesiones (JSONL), pie con modelo + thinking, fichas
 │   │   ├── Chat.tsx            # lista de mensajes, auto-scroll anclado, botón «nuevos mensajes»
 │   │   ├── Markdown.tsx        # react-markdown + remark-gfm con el estilo de la app
+│   │   ├── CodeBlock.tsx       # bloque de código: cabecera, copiar, resaltado hljs
 │   │   ├── ToolStatus.tsx      # panel de estado de herramientas
 │   │   └── Dropdown.tsx        # desplegable propio (NO <select> nativo): modelo y thinking
 │   └── backend/
@@ -99,7 +100,9 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Puerto**: dev usa **1421** con `strictPort`. **NO tocar el puerto 1420** — lo usa otro proyecto (`prueba-Pi-Desktop-Qwen3.6-CPU-MOE`).
 * **API real del core Pi** (no inventar APIs): `createAgentSession()`, `SessionManager.create/open/continueRecent/list`, `session.prompt()`, `session.subscribe()`, `session.dispose()`, `session.getActiveToolNames()`. Eventos internos del core: `agent_start`, `agent_settled`, `message_start/update/end`, `tool_execution_start/update/end`.
 * **Shutdown graceful del sidecar**: `shutdown` o cierre de stdin ponen `shuttingDown`; el proceso solo sale cuando `inFlight === 0` (contador de comandos en vuelo). Al cerrar la ventana, Rust mata el hijo y el sidecar detecta el cierre de stdin.
-* **Render del chat**: los mensajes se pintan con `components/Markdown.tsx` (`react-markdown@10` + `remark-gfm@4`, sin `rehype-raw`: el HTML del modelo se muestra como texto). El componente está memorizado; el mapa `components` concentra las clases Tailwind (h1–h4 mono, chips de código en línea, `pre` con scroll, tablas en `overflow-x-auto` con `min-w-[6rem]` por celda, checkbox de tareas de solo lectura). Si un elemento nuevo aparece sin estilo, añadirlo a ese mapa, no a `index.css`.
+* **Render del chat**: los mensajes se pintan con `components/Markdown.tsx` (`react-markdown@10` + `remark-gfm@4`, sin `rehype-raw`: el HTML del modelo se muestra como texto). El componente está memorizado; el mapa `components` concentra las clases Tailwind (h1–h4 mono, chips de código en línea, tablas en `overflow-x-auto` con `min-w-[6rem]` por celda, checkbox de tareas de solo lectura). Si un elemento nuevo aparece sin estilo, añadirlo a ese mapa (los colores de tokens de código son la excepción: viven en `index.css` como `.hljs-*`).
+* **Bloques de código**: `components/CodeBlock.tsx` pinta cabecera (lenguaje o «texto») + botón copiar y el `<pre>` con scroll. `Markdown.tsx` le pasa lenguaje y texto leyendo el nodo hast hijo (`language-xxx`); no se parsea el Markdown a mano. Resaltado con `highlight.js/lib/core` y **11 lenguajes registrados explícitamente** (`LANGS`): añadir uno = import + entrada en `LANGS`/`ALIASES`. El `dangerouslySetInnerHTML` solo recibe HTML de hljs generado desde texto escapado, nunca HTML del modelo.
+* **Portapapeles**: `copyToClipboard()` en `src/utils.ts` (`navigator.clipboard` + fallback `textarea`/`execCommand`). En WebKitGTK exige **gesto de usuario**: un `.click()` programático no copia, así que el copiado solo se verifica con un clic real.
 * **Streaming y coste de parseo**: cada token dispara re-render y re-parse completo del Markdown del mensaje (~8 ms con 3,4 KB, ~18 ms con 8,5 KB medidos). Por eso `App.tsx` **acumula los `text_delta` y los vuelca al estado cada `STREAM_FLUSH_MS` (100 ms)**, con volcado inmediato en `message_end`, `agent_settled` y al cambiar de sesión (`applyReady`). Cualquier flujo nuevo de tokens (p. ej. `thinking_delta`) debe usar el mismo `pushDelta`/`flushStream`; no volver a hacer `setMessages` por token.
 * **Enlaces externos**: los clics en el chat se interceptan (`preventDefault`) y se abren con el comando Rust `pi_open_url` (`xdg-open`, solo `http`/`https`/`mailto`). La webview no debe navegar nunca: se perdería la app.
 * **Sesiones de Pi**: se leen de `~/.pi/agent/sessions/<encoded-cwd>/*.jsonl` (historial real del agente; el sidebar no inventa datos).
@@ -120,5 +123,5 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
   * Si hace falta ver el layout a pantalla completa, subir temporalmente `width`/`height` en `src-tauri/tauri.conf.json` (p. ej. 2540×1340): `tauri dev` recompila y relanza solo; revertir al terminar.
 * **Fixture de render del chat**: `docs/fixtures/chat-casos.md` cubre los casos que hay que verificar en cada fase del plan `docs/plan-chat-render.md` (párrafos, listas, tabla GFM, código con/sin lenguaje, texto sin espacios, HTML del modelo, error). Para verla sin ensuciar una sesión real, renderizar `Chat` con dos mensajes (usuario y asistente) en un `main.tsx` temporal y revertirlo después.
 * **Bancos de pruebas temporales**: para verificar auto-scroll o streaming sin gastar llamadas al modelo, se monta un `src/Dev*.tsx` que renderiza `Chat` con datos falsos (y opcionalmente inyecta deltas por `pushDelta` desde `App.tsx`), se lanza un `main.tsx` temporal y se revierte. **Ojo**: si el usuario cambia de sesión mientras tanto, `applyReady` reemplaza `messages` y descarta el buffer, así que la captura puede caer sobre otro transcript. Borrar siempre el `Dev*.tsx` y restaurar `main.tsx` al terminar.
-* **Estado del plan de render**: fases 1 (columna y roles), 2 (auto-scroll) y 3 (Markdown + `pi_open_url` + throttle) **hechas y commiteadas**. Pendientes: 4 (cabecera de bloque de código y botón copiar, decisión D-3 de resaltado), 5 (timestamps, toca el protocolo), 6 (pensamiento colapsable, reusar `pushDelta`) y 7 (herramientas en línea, cambia `UiMessage` a unión). No rehacer lo hecho: el detalle y las medidas están en `docs/plan-chat-render.md`.
+* **Estado del plan de render**: fases 1 (columna y roles), 2 (auto-scroll), 3 (Markdown + `pi_open_url` + throttle) y 4 (bloques de código con cabecera, copiar y resaltado hljs) **hechas**. Pendientes: 5 (timestamps, toca el protocolo), 6 (pensamiento colapsable, reusar `pushDelta`) y 7 (herramientas en línea, cambia `UiMessage` a unión). No rehacer lo hecho: el detalle y las medidas están en `docs/plan-chat-render.md`.
 * **Control de versiones**: repo git local (sin remoto), `main`. Identidad de commit local: `pelete <pelete@localhost>` (ajustar con `git config user.email`).

@@ -1,6 +1,6 @@
 # Plan: mejora de la representación del chat
 
-**Estado:** fases 0 (fixture), 1, 2 y 3 implementadas; fases 4–7 propuestas
+**Estado:** fases 0 (fixture), 1, 2, 3 y 4 implementadas; fases 5–7 propuestas
 **Ámbito:** `src/components/Chat.tsx`, `src/App.tsx`, `src/types.ts`, `src/index.css`, y en fases posteriores `src/backend/piBridge.ts` y `src-tauri/src/lib.rs`.
 
 ## 1. Diagnóstico actual
@@ -183,6 +183,15 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 
 **Riesgos:** el portapapeles en WebKitGTK puede requerir `navigator.clipboard` con permisos; si falla, usar el fallback de `document.execCommand("copy")` y documentarlo.
 
+**Implementado (2026-11-05)**
+
+- `src/components/CodeBlock.tsx` (nuevo): cabecera `font-mono text-[10px] uppercase tracking-widest` con el lenguaje (o «texto») y botón de copiar con tres estados: `copiar` → `✓ copiado` (1,5 s) → reposo, y `✗ no se pudo` si el portapapeles lo rechaza. Cuerpo `<pre>` con `overflow-x-auto`, `text-xs leading-relaxed`, `zinc-900` y borde `zinc-800`.
+- `Markdown.tsx`: el componente `pre` lee el nodo hast hijo (el `code`) para sacar `language-…` y el texto plano, y delega en `CodeBlock`. Si no hay `code` hijo, cae al `pre` plano. El `code` del mapa queda solo para el código en línea.
+- **D-3 resuelta**: `highlight.js@11` con **11 lenguajes** registrados a mano (ts, js, json, bash, rust, python, css, xml, yaml, markdown, diff) más un mapa de alias (`tsx→typescript`, `sh→bash`, `yml→yaml`, `html→xml`…). Los bloques con lenguaje desconocido se pintan como texto con su etiqueta. Colores de token en `index.css` (`.hljs-*`) con la paleta zinc/ámbar de la app, sin importar un tema de hljs. Coste: **+68 kB** (335,20 → 403,43 kB; gzip 104,18 → 125,74).
+- `utils.ts`: `copyToClipboard()` usa `navigator.clipboard.writeText` y, si no existe o lanza, cae a `textarea` + `document.execCommand("copy")`. En WebKitGTK **hace falta gesto de usuario**: un `.click()` programático no copia (lo comprobamos), el clic real sí.
+- El HTML que se inyecta con `dangerouslySetInnerHTML` es el que genera highlight.js a partir del código **ya escapado**; no es HTML del modelo y no reabre el camino de `rehype-raw`.
+- Verificación: banco temporal con bloques tsx, sin lenguaje, de 200 columnas y con lenguaje inexistente; el copiado se comprobó pegando el bloque TSX real (coincide byte a byte, sin cabecera).
+
 ---
 
 ### Fase 5 — Marca de tiempo (S–M, toca el protocolo)
@@ -264,7 +273,7 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 |----|----------|----------|---------------|----------|
 | D-1 | Renderizador Markdown | `react-markdown` + `remark-gfm` / parser propio | `react-markdown`: más seguro y mantenido que un parser propio. | **Sí (fase 3)**: `react-markdown@10` + `remark-gfm@4`, sin `rehype-raw`. |
 | D-2 | Enlaces en Tauri | `@tauri-apps/plugin-opener` / comando Rust propio | Plugin oficial, si no se quiere añadir Rust propio. | **Sí (fase 3)**: comando propio `pi_open_url` con `xdg-open` y validación de esquema (menos dependencias que el plugin). |
-| D-3 | Resaltado de código | `shiki` / `highlight.js` / ninguno | `highlight.js` con lenguajes acotados, por tamaño. | Pendiente (fase 4). |
+| D-3 | Resaltado de código | `shiki` / `highlight.js` / ninguno | `highlight.js` con lenguajes acotados, por tamaño. | **Sí (fase 4)**: `highlight.js` con 11 lenguajes y alias, colores propios en `index.css`. |
 | D-4 | Panel de herramientas tras la fase 7 | eliminar / dejar solo indicador en curso | Dejar indicador en curso; el historial pasa al chat. | Pendiente (fase 7). |
 | D-5 | Renderizado durante streaming | re-parsear en cada token / texto plano hasta el final | Medir en fase 3; si va lento, texto plano durante el streaming. | **Sí (fase 3)**: ni una cosa ni la otra — se mantiene el Markdown en vivo pero se vuelca al estado cada 100 ms (`STREAM_FLUSH_MS`). |
 
@@ -274,7 +283,7 @@ No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto e
 2. Fase 1 — columna y roles (S) — **hecha**
 3. Fase 2 — auto-scroll (S) — **hecha**
 4. Fase 3 — Markdown (M) — **hecha**
-5. Fase 4 — código (M)
+5. Fase 4 — código (M) — **hecha**
 6. Fase 5 — timestamps (S–M)
 7. Fase 6 — pensamiento (M)
 8. Fase 7 — herramientas en línea (L)
@@ -289,6 +298,7 @@ Las fases 1 y 2 se pueden hacer en la misma sesión. La 3 y la 4 juntas tienen s
 | 1 | `Chat.tsx`, `utils.ts` (`READ_COLUMN`), `App.tsx` (compositor alineado) | capturas de ventana + medidas de ancho sobre la captura |
 | 2 | `Chat.tsx`, `App.tsx` (`pinRequest`) | banco temporal con streaming simulado y scroll/clic programáticos |
 | 3 | `Markdown.tsx` (nuevo), `Chat.tsx`, `App.tsx` (throttle), `lib/pi.ts`, `src-tauri/src/lib.rs` (`pi_open_url`), `package.json` | fixture con HTML escapado + transcript real + benchmark de parseo y tamaño de bundle |
+| 4 | `CodeBlock.tsx` (nuevo), `Markdown.tsx`, `index.css`, `utils.ts`, `package.json` | banco con 4 tipos de bloque + pegado del bloque copiado |
 
 ## 6. Verificación transversal
 

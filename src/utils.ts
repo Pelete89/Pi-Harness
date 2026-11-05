@@ -14,6 +14,37 @@ export function timeAgo(iso: string): string {
  */
 export const READ_COLUMN = "max-w-[720px] xl:max-w-[900px] 2xl:max-w-[1040px]";
 
+/**
+ * Copia texto al portapapeles. En WebKitGTK `navigator.clipboard` sólo existe en
+ * contexto seguro; si falla (o no está), se usa el textarea + `execCommand`.
+ * Devuelve `false` si no hubo forma de copiar.
+ */
+export async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // sin permisos o sin contexto seguro: se intenta el fallback
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 /** Resumen corto de los args de una herramienta, para el panel de estado. */
 export function toolSummary(name: string, args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>;

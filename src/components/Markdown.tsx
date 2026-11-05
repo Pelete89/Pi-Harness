@@ -2,6 +2,34 @@ import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { pi } from "../lib/pi";
+import CodeBlock from "./CodeBlock";
+
+/** Nodo hast mínimo que necesitamos para leer la valla de código. */
+type HastNode = {
+  type?: string;
+  value?: string;
+  tagName?: string;
+  properties?: { className?: unknown };
+  children?: HastNode[];
+};
+
+/** Texto plano de un subárbol hast. */
+function hastText(node: HastNode | undefined): string {
+  if (!node) return "";
+  if (node.type === "text") return node.value ?? "";
+  return (node.children ?? []).map(hastText).join("");
+}
+
+/** `language-ts` → `ts`. Cadena vacía si la valla no declara lenguaje. */
+function hastLanguage(node: HastNode | undefined): string {
+  const cls = node?.properties?.className;
+  const list = Array.isArray(cls) ? cls.map(String) : typeof cls === "string" ? [cls] : [];
+  for (const c of list) {
+    const m = /^language-(.+)$/.exec(c);
+    if (m) return m[1];
+  }
+  return "";
+}
 
 /**
  * Abre el enlace en el navegador del sistema. En Tauri, dejar que la webview
@@ -65,14 +93,25 @@ const components: Components = {
       {children}
     </a>
   ),
-  // Bloque de código: la fase 4 añade cabecera con lenguaje y botón de copiar.
-  pre: ({ children }) => (
-    <pre className="my-2 overflow-x-auto rounded border border-zinc-800 bg-zinc-900 p-3 font-mono text-xs leading-relaxed text-zinc-300">
-      {children}
-    </pre>
-  ),
+  // Bloque de código: la cabecera con lenguaje y el botón de copiar viven en
+  // `CodeBlock`. El lenguaje sale del `className` del `code` hijo, así que un
+  // bloque sin valla declarada se rotula como «texto» en vez de quedar vacío.
+  pre: ({ node, children }) => {
+    const codeNode = (node as HastNode | undefined)?.children?.[0];
+    if (codeNode?.tagName !== "code") {
+      return (
+        <pre className="my-2 overflow-x-auto rounded border border-zinc-800 bg-zinc-900 p-3 font-mono text-xs leading-relaxed text-zinc-300">
+          {children}
+        </pre>
+      );
+    }
+    return (
+      <CodeBlock language={hastLanguage(codeNode)} code={hastText(codeNode).replace(/\n$/, "")} />
+    );
+  },
   code: ({ children, className }) => {
-    // react-markdown marca los bloques con `language-xxx` en el className.
+    // Los bloques ya los pinta `pre` (vía CodeBlock); aquí sólo queda el código
+    // en línea. react-markdown marca los bloques con `language-xxx`.
     if (className?.includes("language-")) return <code>{children}</code>;
     return (
       <code className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-[0.9em] text-amber-200/90">

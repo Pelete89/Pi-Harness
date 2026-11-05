@@ -34,6 +34,64 @@ body {
   background: #3f3f46;
 }
 
+/* Resaltado de sintaxis (highlight.js, lenguajes acotados en CodeBlock.tsx).
+   Paleta propia para no cargar un tema entero: tonos zinc/ambar del resto de la UI. */
+.hljs-comment,
+.hljs-quote {
+  @apply italic text-zinc-500;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag {
+  @apply text-amber-400;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-attr,
+.hljs-template-tag,
+.hljs-addition {
+  @apply text-emerald-300;
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  @apply text-sky-300;
+}
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class {
+  @apply text-blue-300;
+}
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-title.class_ {
+  @apply text-violet-300;
+}
+.hljs-variable,
+.hljs-template-variable,
+.hljs-params,
+.hljs-subst {
+  @apply text-zinc-200;
+}
+.hljs-meta,
+.hljs-meta .hljs-keyword {
+  @apply text-zinc-500;
+}
+.hljs-deletion {
+  @apply text-red-400;
+}
+.hljs-emphasis {
+  @apply italic;
+}
+.hljs-strong {
+  @apply font-semibold;
+}
+
 /* Cursor de streaming */
 @keyframes pi-blink {
   0%,
