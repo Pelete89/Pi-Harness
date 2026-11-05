@@ -52,7 +52,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 | Build sidecar | `npm run build-sidecar` (esbuild → `pi-bridge/piBridge.mjs`) |
 | Run (dev) | `npm run tauri-dev` (build-sidecar + `tauri dev`) |
 | Build (frontend) | `npm run build` (`tsc && vite build`) |
-| Build (production) | `npm run tauri-build` (sidecar + `tauri build` → deb/appimage) |
+| Build (production) | `npm run tauri-build` (sidecar + `tauri build` → deb/appimage). Requiere el shim GNU cp en PATH (ver NOTES) |
 | Check (Rust) | `cd src-tauri && cargo check` |
 | Regenerate icon | `npm run gen-icon` |
 
@@ -77,10 +77,13 @@ No hay suite de tests. Verificación = `npm run build` + `cargo check` + arranca
   * stdin (comandos): `init{workspace,mode}`, `new_session{workspace}`, `open_session{path,cwd}`, `prompt{text,behavior?:"steer"|"followUp"}`, `abort`, `list_sessions{workspace}`, `shutdown`.
   * stdout (eventos): `ready{sessionId,sessionFile,model,thinkingLevel,tools,transcript}`, `status{state:"busy"|"idle"}`, `text_delta`, `thinking_delta`, `message_end`, `tool_start`/`tool_update`/`tool_end`, `sessions{sessions[]}`, `error{message}`. Rust emite además `bridge_exited` al morir el sidecar.
 * **`ready` determinista**: `pi_init`, `pi_new_session` y `pi_open_session` **bloquean hasta recibir `ready`** del sidecar (oneshot channel en Rust) y devuelven el payload como respuesta del invoke. El bus de eventos (`pi://event`) se usa solo para streaming en vivo. No reintroducir dependencias de race entre `listen()` y `invoke()`.
+* **Ciclo de vida del reader**: cada `pi_init` spawnea una tarea lectora del stdout del sidecar y guarda su `JoinHandle` en `Bridge.reader`. Antes de re-iniciar el sidecar se aborta la lectora anterior (`reader.abort()`); si no, su stdout en EOF robaría el `pending_ready` nuevo y emitiría un `bridge_exited` espurio (race real al cambiar de workspace).
 * **Resolución del sidecar en runtime**: Rust busca `pi-bridge/piBridge.mjs` relativo al cwd (`src-tauri/pi-bridge/…` o `src-tauri/../pi-bridge/…` = raíz del proyecto). Overrides: `PI_BRIDGE_PATH` (ruta exacta) y `PI_NODE_BIN` (binario node).
 * **Puerto**: dev usa **1421** con `strictPort`. **NO tocar el puerto 1420** — lo usa otro proyecto (`prueba-Pi-Desktop-Qwen3.6-CPU-MOE`).
 * **API real del core Pi** (no inventar APIs): `createAgentSession()`, `SessionManager.create/open/continueRecent/list`, `session.prompt()`, `session.subscribe()`, `session.dispose()`, `session.getActiveToolNames()`. Eventos internos del core: `agent_start`, `agent_settled`, `message_start/update/end`, `tool_execution_start/update/end`.
 * **Shutdown graceful del sidecar**: `shutdown` o cierre de stdin ponen `shuttingDown`; el proceso solo sale cuando `inFlight === 0` (contador de comandos en vuelo). Al cerrar la ventana, Rust mata el hijo y el sidecar detecta el cierre de stdin.
 * **Sesiones de Pi**: se leen de `~/.pi/agent/sessions/<encoded-cwd>/*.jsonl` (historial real del agente; el sidebar no inventa datos).
 * **Debug en vivo**: lanzar con `nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 &`; el log trae líneas `[bridge] <- …` (cada línea del protocolo) y `[pi-bridge] …` (stderr del sidecar). `tauri dev` hace watch de `src-tauri/` y recompila/relanza al editar Rust.
-* **Build de producción** aún no ejecutado en esta sesión; el flujo dev está verificado end-to-end (ready con modelo `deepseek-v4.1-flash`, lista de sesiones, streaming).
+* **Build de producción** ejecutado: `npm run tauri-build` genera `src-tauri/target/release/bundle/deb/Pi Harness_0.1.0_amd64.deb` y `bundle/appimage/Pi Harness_0.1.0_amd64.AppImage` (incluye el fix de la race del reader). El flujo dev está verificado end-to-end (ready con modelo `deepseek-v4.1-flash`, lista de sesiones, streaming).
+* **Bug del sistema — `cp` de uutils (Ubuntu 26.10)**: el sistema usa `coreutils-from-uutils` 0.12.0 como `/usr/bin/cp`, y su `cp --parents --target-directory` está roto (copia cada archivo sobre sí mismo → "same file"). El plugin gtk de linuxdeploy (bundle AppImage) lo usa y falla con `failed to run linuxdeploy`. **Fix**: el shim `~/.local/lib/coreutils-gnu-shim/bin/cp` (symlink a `/usr/bin/gnucp`, GNU coreutils 9.10 ya instalado). Para builds: `export PATH="$HOME/.local/lib/coreutils-gnu-shim/bin:$HOME/.cargo/bin:$PATH" && npm run tauri-build`. No afecta al flujo dev (`tauri dev` no usa linuxdeploy).
+* **Control de versiones**: repo git local (sin remoto), `main`. Identidad de commit local: `pelete <pelete@localhost>` (ajustar con `git config user.email`).
