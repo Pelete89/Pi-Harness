@@ -1,0 +1,309 @@
+# Plan: mejora de la representación del chat
+
+**Estado:** fases 0 (fixture), 1, 2 y 3 implementadas; fases 4–7 propuestas
+**Ámbito:** `src/components/Chat.tsx`, `src/App.tsx`, `src/types.ts`, `src/index.css`, y en fases posteriores `src/backend/piBridge.ts` y `src-tauri/src/lib.rs`.
+
+## 1. Diagnóstico actual
+
+Basado en la captura de la ventana (`Captura desde 2026-11-05 20-19-07.png`) y en la lectura del código.
+
+| # | Síntoma | Causa en el código |
+|---|---------|--------------------|
+| D1 | Líneas de ~1900 px de ancho, difíciles de leer. | `Chat.tsx` ocupa todo el ancho disponible; no hay máximo de columna. |
+| D2 | Se ven `**negrita**`, `` `código` ``, `## título` y `- listas` sin formatear. | `renderText()` solo procesa bloques ```` ``` ````. El resto va como texto plano con `whitespace-pre-wrap`. |
+| D3 | Los roles se distinguen mal. | Solo cambia el color de una etiqueta de 10 px (`[OPERADOR]` gris / `[PI]` ámbar). Mismo fondo y tipografía. |
+| D4 | Bloques de código sin lenguaje, sin botón de copiar y sin resaltado. | `renderText()` descarta la primera línea (el lenguaje) y no muestra nada. |
+| D5 | Sin marca temporal. | `UiMessage` no tiene fecha; el sidecar tampoco la envía en `transcript`. |
+| D6 | El pensamiento del modelo no se ve. | El sidecar emite `thinking_delta` y `App.tsx` lo ignora. |
+| D7 | Las herramientas solo aparecen en el panel inferior. | `ToolStatus` se renderiza fuera del flujo del chat. |
+| D8 | Al leer historial, el chat te arrastra hacia abajo. | `Chat.tsx`: `useEffect(() => scrollIntoView, [messages])` se dispara en cada token. |
+| D9 | El texto de la conversación no se puede seleccionar bien en bloques de código. | Consecuencia de D4 y de la falta de estilos para `pre`/`code` fuera del bloque. |
+
+## 2. Principios
+
+1. **Cada fase es independiente** y deja la app funcional. Se puede parar tras cualquier fase.
+2. **Primero lo que no requiere dependencias nuevas** (CSS y estructura). Las dependencias van después y se justifican.
+3. **Sin HTML crudo del modelo.** No usar `rehype-raw` ni `dangerouslySetInnerHTML`. El contenido del modelo es no confiable.
+4. **Mantener el estilo del proyecto**: UI oscura, `zinc-950` de fondo, acento `amber-400`, etiquetas monoespaciadas, componentes funcionales.
+5. **No tocar el protocolo** salvo donde la fase lo requiera explícitamente (fases 5 y 6).
+
+## 3. Fases
+
+### Fase 0 — Preparación (S)
+
+**Objetivo:** tener una referencia para comparar y criterios para aceptar cada cambio.
+
+- Capturar el estado actual de la ventana (ya existe: `Captura desde 2026-11-05 20-19-07.png`). Guardar una copia en `docs/img/chat-antes.png` si se quiere versionar.
+- Preparar una **conversación de prueba fija** que cubra todos los casos: párrafos largos, listas anidadas, tabla GFM, negrita/cursiva/código en línea, enlace, encabezados, bloque de código con lenguaje y sin él, texto muy largo sin espacios, y un mensaje de error. Guardarla como texto en `docs/fixtures/chat-casos.md` para pegarla en el prompt y reproducir el mismo render.
+  - Hecho: `docs/fixtures/chat-casos.md` (11 secciones, todos los casos).
+- Confirmar que `npm run build` y `cargo check` pasan en la rama base.
+  - Hecho: `npx tsc --noEmit` y `npm run build` OK.
+
+**Criterio de salida:** existe la conversación de prueba y una captura de referencia.
+
+---
+
+### Fase 1 — Columna de lectura y roles (S, sin dependencias)
+
+**Objetivo:** resolver D1 y D3 solo con estructura y CSS.
+
+**Cambios**
+
+- `Chat.tsx`:
+  - Envolver los mensajes en un contenedor centrado con `max-w-[760px] mx-auto px-6`.
+  - Cada mensaje pasa a tener un borde izquierdo de 2 px: ámbar (`border-amber-500/70`) para Pi y `border-zinc-700` para el operador.
+  - Fondo sutil diferenciado: operador `bg-zinc-900/40`, Pi sin fondo.
+  - Etiqueta de rol más legible: texto `text-[11px]`, `tracking-widest`, sin corchetes (`OPERADOR` / `PI`).
+  - Separación vertical entre mensajes `space-y-6` en vez de la línea `border-b`.
+- `index.css`: no se necesitan clases nuevas si todo es Tailwind.
+
+**Criterios de aceptación**
+
+- Ninguna línea de texto supera ~90 caracteres en la conversación de prueba con la ventana a 1280 px y a 2500 px.
+- Se distingue de un vistazo qué mensaje es del operador.
+- El estado vacío («SIN MENSAJES») sigue centrado.
+
+**Verificación:** captura de la fixture a 1280 px y a pantalla completa, comparar con la referencia.
+
+**Riesgos:** el `max-w` puede romper la tabla GFM de la fase 3. Dejar margen para `overflow-x-auto` en la fase 3.
+
+**Implementado (2026-11-05)**
+
+- Columna final: `READ_COLUMN` en `src/utils.ts` = `max-w-[720px] xl:max-w-[900px] 2xl:max-w-[1040px]`, aplicada al chat y al compositor (mismo ancho, alineados). El plan proponía 760 px fijos.
+  - Medido con Inter 14 px y la ventana a pantalla completa (2540 px): bloque de mensaje 990 px, texto 964 px, línea más ancha 951 px ≈ **138 caracteres**.
+  - A 1280 px de ventana la columna es de 900 px; el párrafo de la fixture rompe en líneas de ~120 caracteres. Con 700 px fijos rompía a 87–93 caracteres.
+- Mensaje: `border-l-2` (`border-zinc-700` operador / `border-amber-500/70` Pi), `py-2 pl-4 pr-3`; fondo `bg-zinc-900/40` solo en el operador.
+- Etiqueta: `font-mono text-[11px] tracking-widest`, sin corchetes, `text-zinc-400` (OPERADOR) y `text-amber-500` (PI); el aviso `streaming…` pasa a `text-[10px] tracking-normal`.
+- Lista de mensajes: `flex flex-col gap-6` (sustituye a `border-b`); el estado vacío mantiene su bloque `h-full` centrado fuera de la columna.
+- Composición: el compositor (`App.tsx`) usa la misma `READ_COLUMN`, con el borde superior a todo el ancho del panel; así la caja de entrada no desentona con una columna de chat estrecha.
+- Verificación: captura de ventana (portal interactivo) de la fixture en los dos roles y comprobación aritmética de anchos sobre la propia captura.
+
+---
+
+### Fase 2 — Auto-scroll inteligente (S, sin dependencias)
+
+**Objetivo:** resolver D8.
+
+**Cambios**
+
+- `Chat.tsx`:
+  - Reemplazar el `scrollIntoView` incondicional por un ref al contenedor con scroll.
+  - Mantener un estado `pinnedToBottom` que es `true` si el usuario está a menos de ~80 px del final.
+  - Actualizar `pinnedToBottom` en el evento `onScroll`.
+  - Solo hacer scroll al final si `pinnedToBottom` es `true`.
+  - Cuando no está fijado y llega contenido nuevo, mostrar un botón flotante «↓ Nuevos mensajes» que al pulsarlo hace scroll al final.
+- Al enviar un prompt propio (`send` en `App.tsx`), forzar `pinnedToBottom = true` para que el usuario vea su mensaje.
+
+**Criterios de aceptación**
+
+- Con una respuesta en streaming, si subes con la rueda, el chat no te devuelve al final.
+- El botón aparece solo cuando hay contenido nuevo fuera de la vista.
+- Al enviar un mensaje, el chat se desplaza al final.
+
+**Verificación:** prueba manual con una respuesta larga en streaming. Confirmar en el log que el streaming sigue llegando.
+
+**Implementado (2026-11-05)**
+
+- `Chat.tsx`: ref al contenedor con scroll (`scrollRef`), `pinnedRef` (a ≤80 px del final) y `hasNew` (hay contenido fuera de la vista). El `scrollIntoView` incondicional desapareció.
+- Contenido nuevo: si está anclado se baja en cada delta con `behavior: "auto"` (instantáneo, sin saltos de animación); si no, se marca `hasNew` y se muestra el botón flotante «↓ NUEVOS MENSAJES» (posicionado sobre el `relative` del contenedor, no dentro del área con scroll).
+- El botón baja con `behavior: "smooth"` y, durante esos 600 ms, los eventos de scroll intermedios se ignoran (`ignoreScrollUntil`): si no, el propio `onScroll` de la animación desanclaba y el botón parpadeaba en pleno streaming.
+- `App.tsx`: contador `pinRequest` que se incrementa al enviar un prompt (`send`) y en `applyReady` (sesión nueva o cargada); `Chat` lo recibe como prop y salta al final.
+- Verificación: banco de pruebas temporal (`DevScroll.tsx`, borrado después) con streaming falso cada 120 ms, subida simulada a 0 px a los 3 s y clic programático en el botón a los 8 s. Resultado en las capturas: tras subir, `scrollTop=0` y `alFinal=false` con el botón visible aunque el streaming seguía; tras pulsarlo, `alFinal=true` y botón oculto, y el chat vuelve a seguir el final.
+
+---
+
+### Fase 3 — Markdown (M, con dependencias)
+
+**Objetivo:** resolver D2 y parte de D9.
+
+**Dependencias propuestas** (verificar compatibilidad con React 18 y Vite 5 al instalar):
+
+- `react-markdown` (versión compatible con React 18).
+- `remark-gfm` para tablas, listas de tareas, tachado y autolinks.
+
+No añadir `rehype-raw`. El HTML que escriba el modelo se mostrará como texto escapado.
+
+**Cambios**
+
+- Nuevo `src/components/Markdown.tsx` que encapsula `ReactMarkdown` con `remarkGfm` y un mapa de componentes:
+  - `p`, `h1`–`h3`, `ul`/`ol`/`li`, `blockquote`, `a` (abre en el navegador del sistema, `target="_blank" rel="noreferrer"`), `table` dentro de `overflow-x-auto`, `hr`.
+  - `code` en línea: chip `bg-zinc-800 px-1 rounded font-mono text-[0.9em]`.
+  - `pre`: lo gestiona la fase 4; de momento, contenedor con `overflow-x-auto`.
+- `Chat.tsx`: sustituir `renderText()` por `<Markdown text={m.text} />`. Eliminar la lógica de split por ```` ``` ````.
+- `index.css`: estilos mínimos para que los márgenes de `p` y `ul` sean consistentes con la tipografía actual (`text-sm leading-relaxed`).
+
+**Criterios de aceptación**
+
+- La conversación de prueba se renderiza sin `**`, `` ` ``, `#` ni `- ` visibles.
+- Una etiqueta `<script>` o `<img onerror>` escrita por el modelo aparece como texto, no se ejecuta.
+- Las tablas anchas hacen scroll horizontal dentro del mensaje, no desbordan la columna.
+- Los enlaces no navegan dentro de la ventana de la app.
+
+**Verificación:** captura de la fixture; prueba de escape con un mensaje que contenga HTML; `npm run build` y revisión del tamaño del bundle (`dist/assets/*.js`) antes y después.
+
+**Riesgos**
+
+- Aumento del bundle (esperado unos cientos de KB; medir).
+- Enlaces: en Tauri, `target="_blank"` puede abrir una ventana nueva de la webview. Hay que interceptar el clic y usar `@tauri-apps/plugin-opener` o un comando Rust. Ver decisión D-2.
+- Durante el streaming, el Markdown se re-parsea en cada token. Medir rendimiento con respuestas largas; si hace falta, parsear solo al terminar el mensaje y mostrar texto plano mientras transcurre.
+
+**Implementado (2026-11-05)**
+
+- Dependencias: `react-markdown@10` + `remark-gfm@4` (compatibles con React 18 y Vite 5). Sin `rehype-raw`: el HTML del modelo se muestra como texto (verificado con `<script>alert()</script>` y `<img onerror>` en la fixture).
+- `src/components/Markdown.tsx`: mapa de componentes con el estilo de la app (h1–h4 en mono, `p` con márgenes, listas con marcador `zinc-600`, listas de tareas con checkbox de solo lectura, cita con borde, `hr`, chips de código en línea, `pre` con scroll, tablas dentro de `overflow-x-auto` con `min-w-[6rem]` por celda para que las anchas hagan scroll en vez de aplastarse, y enlaces ámbar subrayados). Exportado con `memo`.
+- `Chat.tsx`: `renderText()` y el split por ```` ``` ```` eliminados; ahora `<Markdown text={m.text} />`.
+- **D-2 (enlaces)**: comando Rust propio `pi_open_url` (`src-tauri/src/lib.rs`) que valida el esquema (`http`, `https`, `mailto`) y lanza `xdg-open`. El clic hace `preventDefault()`: la webview no navega nunca. Wrapper en `src/lib/pi.ts` (`pi.openUrl`).
+- **D-5 (streaming)**: medido con `renderToStaticMarkup` en Node → 1,6 ms por render con 286 caracteres, 3,3 ms con 1144, 8,1 ms con 3432 y 17,9 ms con 8580. A 60 tokens/s un mensaje de 3,4 KB costaba ~480 ms de CPU por segundo. Mitigación elegida (mejor que el texto plano hasta el final): **acumular deltas y volcar al estado cada 100 ms** (`STREAM_FLUSH_MS` en `App.tsx`), con volcado inmediato en `message_end`, `agent_settled` y al cambiar de sesión. El formato se ve en vivo y el coste de parseo baja ~6x. `thinking_delta` de la fase 6 debe reutilizar el mismo mecanismo.
+- Bundle: `dist/assets/index-*.js` pasa de 166,43 kB a 335,17 kB (gzip 53,32 → 104,17 kB).
+- Verificación: capturas de la fixture (énfasis, listas anidadas, tachado, chips, cita, tabla, HTML escapado) y de un transcript real (chips, tabla, negritas), más un banco temporal con streaming simulado a 10 volcados/s para confirmar que el Markdown se renderiza también a mitad de stream.
+
+---
+
+### Fase 4 — Bloques de código (M, dependencia opcional)
+
+**Objetivo:** resolver D4 y completar D9.
+
+**Cambios**
+
+- `Markdown.tsx`: componente `pre`/`code` para bloques con lenguaje (`className="language-xxx"` lo genera `react-markdown`):
+  - Cabecera con el nombre del lenguaje (monoespaciada, `text-[10px]`) y botón «Copiar» que cambia a «Copiado» durante 1.5 s.
+  - Cuerpo con `overflow-x-auto`, `text-xs`, `leading-relaxed`, fondo `zinc-900`, borde `zinc-800`.
+- Resaltado de sintaxis, opcional:
+  - Opción A: `shiki` con tema oscuro. Mejor calidad, bundle más grande, carga asíncrona recomendable.
+  - Opción B: `highlight.js` solo con los lenguajes habituales (ts, js, rust, bash, json, python). Bundle menor.
+  - Decisión D-3.
+
+**Criterios de aceptación**
+
+- Un bloque sin lenguaje muestra cabecera «texto» o similar, no nada.
+- «Copiar» deja en el portapapeles el contenido exacto, sin la cabecera.
+- Bloques de 200 columnas hacen scroll horizontal y no rompen la columna.
+
+**Verificación:** pegar en la fixture un bloque de cada tipo y comprobar copiar con un pegado de prueba.
+
+**Riesgos:** el portapapeles en WebKitGTK puede requerir `navigator.clipboard` con permisos; si falla, usar el fallback de `document.execCommand("copy")` y documentarlo.
+
+---
+
+### Fase 5 — Marca de tiempo (S–M, toca el protocolo)
+
+**Objetivo:** resolver D5.
+
+**Cambios**
+
+- `src/types.ts`: añadir `at?: number` (epoch ms) a `UiMessage`.
+- `App.tsx`: asignar `at: Date.now()` a los mensajes creados en vivo (`send`, `text_delta`).
+- `src/backend/piBridge.ts`: en `transcriptOf`, incluir la marca de tiempo del mensaje original (`m.timestamp` de la entrada de sesión, si existe). Verificar el campo en `docs/session-format.md` del core antes de implementar.
+- `src/types.ts` (`ReadyPayload.transcript`): añadir `at?: number`.
+- `Chat.tsx`: mostrar la hora (`HH:mm`) en la cabecera del mensaje, alineada a la derecha, con `title` completo al pasar el ratón.
+
+**Criterios de aceptación**
+
+- Los mensajes cargados de una sesión antigua muestran la hora original, no la de carga.
+- Los mensajes nuevos muestran la hora de envío o de primer token.
+- Si una entrada no trae fecha, no se muestra nada (no inventar).
+
+**Verificación:** abrir una sesión antigua del sidebar y comparar la hora con el campo `timestamp` del JSONL (`~/.pi/agent/sessions/...`).
+
+**Riesgos:** formato de `timestamp` del JSONL (ISO string); zona horaria local.
+
+---
+
+### Fase 6 — Pensamiento colapsable (M, toca el protocolo)
+
+**Objetivo:** resolver D6.
+
+**Cambios**
+
+- `piBridge.ts`:
+  - En `bindEvents`, `thinking_delta` ya se emite; confirmar que el delta llega (`assistantMessageEvent.type === "thinking_delta"`).
+  - En `transcriptOf`, incluir bloques `thinking` del contenido del mensaje si existen en la sesión guardada (confirmar tipo en `docs/message-types.md`).
+- `types.ts`: añadir `thinking?: string` a `UiMessage`.
+- `App.tsx`: manejar `thinking_delta` acumulando en el último mensaje del asistente en streaming, igual que `text_delta`.
+- `Chat.tsx`: bloque plegado por defecto sobre la respuesta, con etiqueta «Razonamiento» y número de caracteres. Abierto automáticamente mientras hay streaming de pensamiento y no hay texto aún.
+
+**Criterios de aceptación**
+
+- Con un modelo que razona, el bloque aparece durante el streaming y se pliega al terminar.
+- Un modelo sin razonamiento no muestra el bloque.
+- El texto de la respuesta no se mezcla con el pensamiento.
+
+**Verificación:** usar un modelo con `reasoning: true` (la lista de modelos muestra cuáles). Comparar con el log `[bridge] <- {"type":"thinking_delta"...}`.
+
+**Riesgos:** algunos modelos emiten el pensamiento como texto normal con etiquetas. Confirmar el caso concreto antes de implementar.
+
+---
+
+### Fase 7 — Herramientas en línea (L, cambia el modelo de datos)
+
+**Objetivo:** resolver D7.
+
+**Cambios**
+
+- `types.ts`: `UiMessage` pasa a ser una unión: `{ kind: "text", ... }` o `{ kind: "tool", toolId, name, args, status, result, durationMs }`.
+- `App.tsx`: al recibir `tool_start`, insertar una entrada `kind: "tool"` en `messages` en el orden de llegada. `tool_end` actualiza esa entrada. El estado `tools` puede mantenerse para el panel si se conserva.
+- `Chat.tsx`: tarjeta plegable: cabecera con icono de estado, nombre de herramienta, resumen de argumentos (`toolSummary`), y al desplegar, argumentos completos y resultado truncado a N líneas.
+- `ToolStatus.tsx`: decidir si se elimina o se deja solo como indicador de ejecución en curso (decisión D-4).
+- Sidecar: el resultado de `tool_end` ya llega en `result`; verificar su tamaño antes de enviarlo entero (truncar en el sidecar si es grande).
+
+**Criterios de aceptación**
+
+- Las herramientas aparecen en el chat en el orden en que se ejecutaron, intercaladas con el texto.
+- Una herramienta con error se marca en rojo.
+- Un resultado de 10 000 líneas no bloquea el render (truncado y expandible).
+
+**Verificación:** prompt que ejecute `bash` y `read` varias veces; comprobar el orden en el chat y el log.
+
+**Riesgos:** cambio de modelo de datos que afecta a `applyReady` y a la carga de transcripts (las herramientas de una sesión antigua no están en `transcript` actual, que solo incluye user/assistant). Habría que extender `transcriptOf` para incluir `toolResult`. Es el cambio de mayor alcance; conviene hacerlo al final.
+
+---
+
+## 4. Decisiones pendientes
+
+| ID | Decisión | Opciones | Recomendación | Resuelto |
+|----|----------|----------|---------------|----------|
+| D-1 | Renderizador Markdown | `react-markdown` + `remark-gfm` / parser propio | `react-markdown`: más seguro y mantenido que un parser propio. | **Sí (fase 3)**: `react-markdown@10` + `remark-gfm@4`, sin `rehype-raw`. |
+| D-2 | Enlaces en Tauri | `@tauri-apps/plugin-opener` / comando Rust propio | Plugin oficial, si no se quiere añadir Rust propio. | **Sí (fase 3)**: comando propio `pi_open_url` con `xdg-open` y validación de esquema (menos dependencias que el plugin). |
+| D-3 | Resaltado de código | `shiki` / `highlight.js` / ninguno | `highlight.js` con lenguajes acotados, por tamaño. | Pendiente (fase 4). |
+| D-4 | Panel de herramientas tras la fase 7 | eliminar / dejar solo indicador en curso | Dejar indicador en curso; el historial pasa al chat. | Pendiente (fase 7). |
+| D-5 | Renderizado durante streaming | re-parsear en cada token / texto plano hasta el final | Medir en fase 3; si va lento, texto plano durante el streaming. | **Sí (fase 3)**: ni una cosa ni la otra — se mantiene el Markdown en vivo pero se vuelca al estado cada 100 ms (`STREAM_FLUSH_MS`). |
+
+## 5. Orden recomendado y esfuerzo
+
+1. Fase 0 — preparación (S) — **hecha** (fixture `docs/fixtures/chat-casos.md`)
+2. Fase 1 — columna y roles (S) — **hecha**
+3. Fase 2 — auto-scroll (S) — **hecha**
+4. Fase 3 — Markdown (M) — **hecha**
+5. Fase 4 — código (M)
+6. Fase 5 — timestamps (S–M)
+7. Fase 6 — pensamiento (M)
+8. Fase 7 — herramientas en línea (L)
+
+Las fases 1 y 2 se pueden hacer en la misma sesión. La 3 y la 4 juntas tienen sentido porque comparten `Markdown.tsx`.
+
+## 5.b Estado de lo implementado
+
+| Fase | Archivos tocados | Verificación |
+|---|---|---|
+| 0 | `docs/fixtures/chat-casos.md` | — |
+| 1 | `Chat.tsx`, `utils.ts` (`READ_COLUMN`), `App.tsx` (compositor alineado) | capturas de ventana + medidas de ancho sobre la captura |
+| 2 | `Chat.tsx`, `App.tsx` (`pinRequest`) | banco temporal con streaming simulado y scroll/clic programáticos |
+| 3 | `Markdown.tsx` (nuevo), `Chat.tsx`, `App.tsx` (throttle), `lib/pi.ts`, `src-tauri/src/lib.rs` (`pi_open_url`), `package.json` | fixture con HTML escapado + transcript real + benchmark de parseo y tamaño de bundle |
+
+## 6. Verificación transversal
+
+Para cada fase:
+
+- `npx tsc --noEmit` y `npm run build` pasan.
+- `cargo check` pasa si la fase toca Rust.
+- Si toca el sidecar: `npm run build-sidecar` y prueba directa con `node pi-bridge/piBridge.mjs` (protocolo JSON por stdin/stdout).
+- La app se reinicia (el sidecar no se recarga en caliente, ver `AGENTS.md`).
+- Captura de la conversación de prueba con el portal (modo zona) y comparación con la referencia.
+- Se borran las capturas de prueba de `~/Imágenes/` al terminar.
+
+## 7. Fuera de alcance
+
+- Edición o reenvío de mensajes anteriores.
+- Exportar la conversación.
+- Búsqueda dentro del chat.
+- Temas claros (la UI es solo oscura).
