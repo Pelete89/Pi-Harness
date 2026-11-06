@@ -1,6 +1,6 @@
 # Plan: cuatro funciones que quedaron fuera del plan de render
 
-**Estado:** propuesta (sin implementar)
+**Estado:** N1 (exportar), N2 (búsqueda) y N4 (tema) **implementadas**; N3 (editar/reenviar) pendiente. Ver §8.
 **Fecha:** 2026-11-05
 **Origen:** sección 7 de `docs/plan-chat-render.md` (fases 0–7 ya implementadas).
 **Ámbito previsto:** `src/components/` (Chat, Sidebar, Markdown, ToolCard), `src/App.tsx`, `src/lib/`, `src/backend/piBridge.ts`, `src-tauri/src/lib.rs`, `src/index.css`, `tailwind.config.js` y `src/types.ts`.
@@ -240,3 +240,37 @@ Para cada fase:
 - Búsqueda global en todas las sesiones (solo el hilo abierto).
 - Temas de terceros, tipografías configurables, tamaño de fuente ajustable.
 - Sincronización, telemetría, multi-ventana.
+
+---
+
+## 8. Estado de implementación (2026-11-05)
+
+### N1 — Exportar: hecha
+
+- `src/lib/export.ts` (`exportMarkdown`, `exportJson`, `suggestedFileName`).
+- Rust: comando `pi_save_text(suggested, contents)` con el diálogo `save_file` del plugin y escritura en Rust (D-6 = opción a); nombre saneado a `[A-Za-z0-9-_.]`.
+- `src/lib/pi.ts`: `saveText()`.
+- Menú de opciones (`components/OptionsMenu.tsx`, montado desde `App.tsx` y pasado a `Sidebar` por `headerAction`): `Copiar como Markdown`, `Guardar Markdown…`, `Guardar JSON…`, deshabilitados sin mensajes. Aviso de 2,5 s en la barra del compositor.
+- Se exporta todo el hilo en memoria (incluye herramientas y razonamiento plegado en `<details>`); no toca la sesión.
+
+### N2 — Búsqueda: hecha (D-8 = opción a, acotada)
+
+- `src/lib/search.ts`: normalización sin diacríticos, `haystackOf`, `findMatches`, `countOccurrences`.
+- `components/SearchBar.tsx`: barra flotante con contador `n/m`, `↑`/`↓`, `Esc`; `Enter` = siguiente, `Shift+Enter` = anterior.
+- `Chat.tsx`: estado de búsqueda local (teclear no re-renderiza `App`), atajo global `Ctrl+F`/`⌘F`, `data-msg-id` por mensaje, salto centrado + destello `ring-amber-500/60`.
+- Resaltado: `src/lib/highlight.ts` (`findRanges`/`splitParts`) normaliza sin diacríticos **con mapa de índices al original**, así `nino` marca `niño` sin deformar el texto. Dos consumidores: `components/Highlighted.tsx` (razonamiento y tarjetas de herramienta, que además se despliegan solos al llevar coincidencia) y el plugin rehype de `Markdown.tsx` (que no entra en `code`/`pre`). Color y anillo del `<mark>` en `MARK_CLASS`, compartido.
+- El salto centra el primer `<mark>` del mensaje; si no hay marca visible (coincidencia dentro de un bloque de código) centra el mensaje.
+
+### N4 — Tema claro: hecha (D-13 = remapear la paleta, no renombrar clases)
+
+- `src/index.css`: variables `--zinc-*`, `--amber-*`, `--red-*`, `--emerald-*`, `--violet/sky/blue-300` en tripetas `r g b`, con dos juegos: `:root`/`[data-theme="dark"]` y `[data-theme="light"]` (la escala `zinc` se **invierte**: `950` = fondo, `100` = texto; los acentos bajan de luminosidad). `color-scheme` por tema y scrollbars con las variables.
+- `tailwind.config.js`: la paleta apunta a `rgb(var(--x) / <alpha-value>)`, así siguen funcionando los modificadores de opacidad (`bg-zinc-900/40`, `border-amber-500/40`). **No se renombró ninguna clase**: los ~180 usos de `zinc-*`/`amber-*` cambian de color solos. Se añaden al config los tonos `red`, `emerald`, `violet-300`, `sky-300` y `blue-300` que usa el resaltado de código.
+- `src/lib/theme.ts`: `getStoredTheme`/`resolveTheme`/`applyTheme`/`setTheme`/`onSystemThemeChange`; clave `pi-harness:theme` (por defecto `system`). `applyTheme` escribe `data-theme` y sincroniza la decoración de la ventana (`getCurrentWindow().setTheme()`).
+- `src/main.tsx`: aplica el tema **antes** del primer render (sin destello).
+- Capacidades: `core:window:allow-set-theme`; `tauri.conf.json`: `"theme": null` (lo manda la app, no el config).
+- Desviación consciente: no se cumple el criterio «ninguna clase `zinc-*` fuera de `tailwind.config.js`»; a cambio el cambio es de un solo punto y reversible.
+
+### Pendiente
+
+- **N3 editar/reenviar**: sin empezar.
+- **«Ajustes»** sigue como marcador `PRONTO` (el control de tamaño de fuente, que sí funciona, vive en el menú; ver `AGENTS.md`).

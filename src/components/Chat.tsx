@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import type { BridgeStatus, UiMessage } from "../types";
+import { countOccurrences, findMatches, haystackOf } from "../lib/search";
 import Markdown from "./Markdown";
+import SearchBar from "./SearchBar";
 import ThinkingBlock from "./Thinking";
 import ToolCard from "./ToolCard";
 import { fullDate, hhmm, READ_COLUMN } from "../utils";
@@ -19,9 +21,20 @@ interface Props {
    * leyendo más arriba).
    */
   pinRequest?: number;
+  /**
+   * Cambia cuando la app pide abrir la búsqueda (menú de opciones). El atajo
+   * `Ctrl+F` se escucha aquí mismo, así que teclear no re-renderiza `App`.
+   */
+  searchRequest?: number;
 }
 
-export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) {
+export default function Chat({
+  messages,
+  busy,
+  status,
+  pinRequest = 0,
+  searchRequest = 0,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   /** El usuario está pegado al final (a menos de NEAR_BOTTOM_PX del fondo). */
   const pinnedRef = useRef(true);
@@ -29,6 +42,24 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
   const [hasNew, setHasNew] = useState(false);
   /** Hasta este instante se ignoran los eventos de scroll: son de nuestra animación. */
   const ignoreScrollUntil = useRef(0);
+
+  // ---- Búsqueda en el hilo (N2) ----
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [hit, setHit] = useState(0);
+  /** Mensaje recién saltado: se resalta el contorno un momento. */
+  const [flashId, setFlashId] = useState<string | null>(null);
+
+  const matches = useMemo(
+    () => (searchOpen ? findMatches(messages, query) : []),
+    [searchOpen, messages, query],
+  );
+  const focusId = matches.length > 0 ? matches[Math.min(hit, matches.length - 1)] : null;
+  const hitsInMessage = useMemo(() => {
+    if (!focusId) return 0;
+    const m = messages.find((x) => x.id === focusId);
+    return m ? countOccurrences(haystackOf(m), query) : 0;
+  }, [focusId, messages, query]);
 
   const scrollToEnd = useCallback((behavior: ScrollBehavior) => {
     const el = scrollRef.current;
@@ -62,8 +93,83 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
     scrollToEnd("auto");
   }, [pinRequest, scrollToEnd]);
 
+  // Al cambiar el ancho disponible (arrastrar el sidebar), el texto se
+  // re-maqueta: si el usuario estaba al final, se vuelve a anclar al fondo para
+  // que la vista no se le vaya.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (pinnedRef.current) scrollToEnd("auto");
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [scrollToEnd]);
+
+  // Nueva búsqueda: volver a la primera coincidencia.
+  useEffect(() => {
+    setHit(0);
+  }, [query]);
+
+  // Salto a la coincidencia activa: centrada en su `<mark>` (si lo hay) y con
+  // un destello del contorno del mensaje.
+  useEffect(() => {
+    if (!searchOpen || !focusId) return;
+    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${focusId}"]`);
+    if (!el) return;
+    // La marca ya está en el DOM en este punto: el mensaje se re-renderizó con
+    // el `highlight` en el mismo commit que cambió `focusId`.
+    const mark = el.querySelector<HTMLElement>("mark");
+    (mark ?? el).scrollIntoView({ block: "center" });
+    setFlashId(focusId);
+    const t = window.setTimeout(() => setFlashId(null), 1200);
+    return () => window.clearTimeout(t);
+  }, [searchOpen, focusId]);
+
+  // Atajo `Ctrl+F` / `⌘F`; `Esc` cierra la barra.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+      } else if (e.key === "Escape" && searchOpen) {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [searchOpen]);
+
+  // Apertura pedida desde el menú de opciones.
+  useEffect(() => {
+    if (searchRequest > 0) setSearchOpen(true);
+  }, [searchRequest]);
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery("");
+    setHit(0);
+  };
+
+  const step = (dir: 1 | -1) => {
+    if (matches.length === 0) return;
+    setHit((h) => (h + dir + matches.length) % matches.length);
+  };
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {searchOpen && (
+        <SearchBar
+          query={query}
+          onQuery={setQuery}
+          count={matches.length}
+          index={matches.length ? Math.min(hit, matches.length - 1) : -1}
+          hitsInMessage={hitsInMessage}
+          onPrev={() => step(-1)}
+          onNext={() => step(1)}
+          onClose={closeSearch}
+        />
+      )}
       <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto overscroll-contain">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-zinc-600">
@@ -79,8 +185,16 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
             {messages.map((m) => {
               if (m.kind === "tool") {
                 return (
-                  <div key={m.id} className="border-l-2 border-amber-500/30 pl-4 pr-3">
-                    <ToolCard tool={m} />
+                  <div
+                    key={m.id}
+                    data-msg-id={m.id}
+                    className={`border-l-2 pl-4 pr-3 transition-shadow ${
+                      flashId === m.id
+                        ? "rounded-sm border-amber-500 ring-1 ring-amber-500/60"
+                        : "border-amber-500/30"
+                    }`}
+                  >
+                    <ToolCard tool={m} highlight={m.id === focusId ? query : ""} />
                   </div>
                 );
               }
@@ -88,25 +202,26 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
               return (
                 <div
                   key={m.id}
-                  className={`border-l-2 py-2 pl-4 pr-3 ${
-                    fromUser ? "border-zinc-700 bg-zinc-900/40" : "border-amber-500/70"
-                  }`}
+                  data-msg-id={m.id}
+                  className={`border-l-2 py-2 pl-4 pr-3 transition-shadow ${
+                    flashId === m.id ? "rounded-sm ring-1 ring-amber-500/60" : ""
+                  } ${fromUser ? "border-zinc-700 bg-zinc-800/40" : "border-amber-500/70"}`}
                 >
-                  <div className="mb-1.5 flex items-center gap-2 font-mono text-[11px] tracking-widest">
+                  <div className="mb-1.5 flex items-center gap-2 font-mono text-[0.75rem] tracking-widest">
                     {fromUser ? (
                       <span className="text-zinc-400">OPERADOR</span>
                     ) : (
                       <span className="text-amber-500">PI</span>
                     )}
                     {m.streaming && busy && (
-                      <span className="font-mono text-[10px] tracking-normal text-zinc-600">
+                      <span className="font-mono text-[0.6875rem] tracking-normal text-zinc-600">
                         streaming…
                       </span>
                     )}
                     {m.at != null && (
                       <span
                         title={fullDate(m.at)}
-                        className="ml-auto font-mono text-[10px] tracking-normal text-zinc-600"
+                        className="ml-auto font-mono text-[0.6875rem] tracking-normal text-zinc-600"
                       >
                         {hhmm(m.at)}
                       </span>
@@ -116,10 +231,11 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
                     <ThinkingBlock
                       text={m.thinking}
                       active={Boolean(m.streaming && !m.text)}
+                      highlight={m.id === focusId ? query : ""}
                     />
                   )}
                   <div className="text-sm leading-relaxed text-zinc-200">
-                    <Markdown text={m.text} />
+                    <Markdown text={m.text} highlight={m.id === focusId && query ? query : ""} />
                     {m.streaming && m.text && <span className="cursor-blink" />}
                   </div>
                 </div>
@@ -132,7 +248,7 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
       {hasNew && (
         <button
           onClick={() => scrollToEnd("smooth")}
-          className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-amber-500/40 bg-zinc-900/95 px-3 py-1.5 font-mono text-[11px] tracking-widest text-amber-400 shadow-lg transition hover:bg-amber-500/15"
+          className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-amber-500/40 bg-zinc-900/95 px-3 py-1.5 font-mono text-[0.75rem] tracking-widest text-amber-400 shadow-lg transition hover:bg-amber-500/15"
         >
           <ArrowDown size={12} />
           NUEVOS MENSAJES

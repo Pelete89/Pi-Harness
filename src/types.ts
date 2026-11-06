@@ -55,6 +55,36 @@ export interface ModelChangedPayload {
   thinkingLevel?: string;
 }
 
+/** Uso de contexto tal como lo estima el core (para compactación y pie de UI). */
+export interface ContextUsage {
+  /** Tokens estimados; `null` justo después de una compactación. */
+  tokens: number | null;
+  contextWindow: number;
+  /** Porcentaje sobre la ventana; `null` si `tokens` no se conoce. */
+  percent: number | null;
+}
+
+/** Respuesta de `session.getSessionStats()` del core (evento `stats` del sidecar). */
+export interface SessionStatsPayload {
+  sessionFile?: string | null;
+  sessionId: string;
+  userMessages: number;
+  assistantMessages: number;
+  toolCalls: number;
+  toolResults: number;
+  totalMessages: number;
+  tokens: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  };
+  /** Gasto acumulado de la sesión en USD (según precios del modelo). */
+  cost: number;
+  contextUsage?: ContextUsage | null;
+}
+
 export type BridgeStatus = "starting" | "idle" | "busy" | "error";
 
 export interface ToolState {
@@ -125,5 +155,7 @@ export type ReadyPayload = {
   thinkingLevel?: string;
   tools?: string[];
   transcript?: TranscriptEntry[];
+  /** Estadísticas de la sesión (contexto, tokens, gasto). */
+  stats?: SessionStatsPayload;
   [key: string]: unknown;
 };

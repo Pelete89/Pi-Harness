@@ -106,13 +106,13 @@ export default function CodeBlock({ language, code }: Props) {
   return (
     <div className="my-2 overflow-hidden rounded border border-zinc-800 bg-zinc-900">
       <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/80 px-3 py-1">
-        <span className="font-mono text-[10px] uppercase tracking-widest text-zinc-500">
+        <span className="font-mono text-[0.6875rem] uppercase tracking-widest text-zinc-500">
           {label}
         </span>
         <button
           onClick={() => void onCopy()}
           title="Copiar el bloque"
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] uppercase tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400"
         >
           {status === "ok" ? (
             <>

@@ -1,16 +1,30 @@
 import { useEffect, useRef, useState } from "react";
-import { Send, Square } from "lucide-react";
+import { PanelRight, Square } from "lucide-react";
 import Chat from "./components/Chat";
+import OptionsMenu from "./components/OptionsMenu";
+import SessionInfoPanel from "./components/SessionInfoPanel";
+import SessionStats from "./components/SessionStats";
+import SettingsDialog from "./components/SettingsDialog";
 import Sidebar from "./components/Sidebar";
 import ToolStatusPanel from "./components/ToolStatus";
+import { exportJson, exportMarkdown, suggestedFileName } from "./lib/export";
 import { onPiEvent, pi } from "./lib/pi";
-import { READ_COLUMN } from "./utils";
+import {
+  applyFont,
+  loadFont,
+  loadInfoWidth,
+  loadSidebarWidth,
+  saveInfoWidth,
+  saveSidebarWidth,
+} from "./lib/prefs";
+import { copyToClipboard, READ_COLUMN } from "./utils";
 import type {
   BridgeStatus,
   ModelInfo,
   ProjectInfo,
   ReadyPayload,
   SessionInfo,
+  SessionStatsPayload,
   ToolState,
   UiMessage,
   UiTextMessage,
@@ -50,10 +64,26 @@ export default function App() {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [tools, setTools] = useState<ToolState[]>([]);
   const [busy, setBusy] = useState(false);
+  /** Contexto usado, tokens y gasto de la sesión (evento `stats` del sidecar). */
+  const [stats, setStats] = useState<SessionStatsPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Aviso breve de la barra inferior (copiado, fichero guardado…). */
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<number | null>(null);
   const [input, setInput] = useState("");
   /** Contador que fuerza al chat a bajar al final (envío propio / cambio de sesión). */
   const [pinRequest, setPinRequest] = useState(0);
+  /** Contador que pide al chat abrir la barra de búsqueda (menú de opciones). */
+  const [searchRequest, setSearchRequest] = useState(0);
+  /** Tamaño de fuente global (%) y visibilidad del diálogo de ajustes. */
+  const [font, setFont] = useState<number>(loadFont);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Ficha de la sesión desplegada bajo el chat (botón del cuadro de prompt). */
+  const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
+  /** Ancho de la ficha (px), ajustable arrastrando su borde izquierdo. */
+  const [infoWidth, setInfoWidth] = useState<number>(loadInfoWidth);
+  /** Ancho del sidebar (px), ajustable arrastrando su borde derecho. */
+  const [sidebarWidth, setSidebarWidth] = useState<number>(loadSidebarWidth);
 
   // ---- Amortiguación del streaming (ver STREAM_FLUSH_MS) ----
   // Dos flujos de tokens del mismo mensaje: texto de la respuesta y pensamiento.
@@ -130,6 +160,7 @@ export default function App() {
     setSessionId(String(r.sessionId ?? ""));
     setActivePath(r.sessionFile ?? null);
     setModel(r.model ?? null);
+    setStats(r.stats ?? null);
     const transcript = r.transcript ?? [];
     setMessages(
       transcript.map((t): UiMessage =>
@@ -217,6 +248,9 @@ export default function App() {
             setBusy(false);
             setStatus("idle");
           }
+          break;
+        case "stats":
+          setStats(e as unknown as SessionStatsPayload);
           break;
         case "text_delta":
           pushDelta("text", String(e.delta ?? ""));
@@ -388,6 +422,62 @@ export default function App() {
       .catch((err) => setError(String((err as Error)?.message ?? err)));
   };
 
+  // ---- Exportar la conversación (N1) ----
+
+  // Tamaño de fuente global: todo el layout usa rem, así que basta con tocar el
+  // `font-size` de <html>. Se persiste en `localStorage` (lib/prefs.ts).
+  useEffect(() => {
+    applyFont(font);
+  }, [font]);
+
+  /** El ancho de la ficha se recuerda entre arranques. */
+  useEffect(() => {
+    saveInfoWidth(infoWidth);
+  }, [infoWidth]);
+
+  /** El ancho del sidebar también. */
+  useEffect(() => {
+    saveSidebarWidth(sidebarWidth);
+  }, [sidebarWidth]);
+
+  /** Aviso breve en la barra inferior (se borra solo). */
+  const showNotice = (text: string) => {
+    setNotice(text);
+    if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => {
+      noticeTimer.current = null;
+      setNotice(null);
+    }, 2500);
+  };
+
+  useEffect(
+    () => () => {
+      if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
+    },
+    [],
+  );
+
+  const exportMeta = () => ({ model, sessionId, cwd: workspace, exportedAt: Date.now() });
+
+  const copyMarkdown = () => {
+    if (messages.length === 0) return;
+    const md = exportMarkdown(messages, exportMeta());
+    void copyToClipboard(md).then((ok) =>
+      showNotice(ok ? "CONVERSACIÓN COPIADA EN MARKDOWN" : "NO SE PUDO COPIAR AL PORTAPAPELES"),
+    );
+  };
+
+  const saveExport = (kind: "md" | "json") => {
+    if (messages.length === 0) return;
+    const meta = exportMeta();
+    const contents = kind === "md" ? exportMarkdown(messages, meta) : exportJson(messages, meta);
+    pi.saveText(suggestedFileName(kind, meta.exportedAt), contents)
+      .then((path) => {
+        if (path) showNotice(`GUARDADO: ${path}`);
+      })
+      .catch((err) => setError(String((err as Error)?.message ?? err)));
+  };
+
   const send = async (asSteer = false) => {
     const text = input.trim();
     if (!text || status === "starting" || status === "error") return;
@@ -419,7 +509,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-full bg-zinc-950 text-zinc-200">
+    <div className="relative flex h-full bg-zinc-950 text-zinc-200">
       <Sidebar
         workspace={workspace}
         onWorkspaceChange={changeWorkspace}
@@ -439,60 +529,119 @@ export default function App() {
         home={home}
         onThinkingChange={changeThinking}
         onAddProject={addProject}
+        width={sidebarWidth}
+        onWidthChange={setSidebarWidth}
+        headerAction={
+          <OptionsMenu
+            hasMessages={messages.length > 0}
+            onSearch={() => setSearchRequest((n) => n + 1)}
+            onCopyMarkdown={copyMarkdown}
+            onSettings={() => setSettingsOpen(true)}
+            onSaveMarkdown={() => saveExport("md")}
+            onSaveJson={() => saveExport("json")}
+          />
+        }
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <Chat messages={messages} busy={busy} status={status} pinRequest={pinRequest} />
-        <ToolStatusPanel tools={tools} />
-
-        {/* ---- Entrada de prompts ---- */}
-        <div className="border-t border-zinc-800 bg-zinc-950 px-3 py-3">
-          <div className={`mx-auto flex w-full items-end gap-2 ${READ_COLUMN}`}>
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-              rows={2}
-              placeholder={
-                busy
-                  ? "Escribe para STEER (interrompe la ejecución actual)…"
-                  : "Escribe un prompt para Pi…"
-              }
-              className="max-h-40 min-h-[42px] flex-1 resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60"
+      {/* Columna del chat. Las dos barras van superpuestas, así que la columna
+          de lectura se centra en la ventana y nada se mueve al redimensionarlas. */}
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <div className="relative flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <Chat
+              messages={messages}
+              busy={busy}
+              status={status}
+              pinRequest={pinRequest}
+              searchRequest={searchRequest}
             />
-            <div className="flex flex-col gap-1">
-              <button
-                onClick={() => void send()}
-                disabled={!input.trim() || status === "starting"}
-                className="flex items-center gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-4 py-2 font-mono text-sm font-medium tracking-wider text-amber-400 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Send size={14} />
-                {busy ? "STEER" : "ENVIAR"}
-              </button>
-              {busy && (
-                <button
-                  onClick={() => void pi.abort().catch(() => undefined)}
-                  className="flex items-center gap-1.5 rounded border border-red-500/40 bg-red-500/10 px-4 py-1.5 font-mono text-xs font-medium tracking-wider text-red-400 transition hover:bg-red-500/20"
-                >
-                  <Square size={12} />
-                  ABORTAR
-                </button>
-              )}
-            </div>
-          </div>
-          <div
-            className={`mx-auto mt-1 flex w-full items-center justify-between font-mono text-[10px] text-zinc-600 ${READ_COLUMN}`}
-          >
-            <span>ENTER enviar · SHIFT+ENTER salto de línea</span>
-            {error && <span className="truncate pl-3 text-red-500">ERR: {error}</span>}
           </div>
         </div>
+        <ToolStatusPanel tools={tools} />
+        {/* ---- Entrada de prompts (se envía con ENTER; sin botón) ---- */}
+        <div className="bg-zinc-950 px-3 py-3">
+          <div className={`mx-auto w-full ${READ_COLUMN}`}>
+            <div className="relative">
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+                rows={3}
+                placeholder={
+                  busy
+                    ? "Escribe para STEER (interrompe la ejecución actual)…"
+                    : "Escribe un prompt para Pi…"
+                }
+                className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-10 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60"
+              />
+              <button
+                onClick={() => setSessionInfoOpen((v) => !v)}
+                title={
+                  sessionInfoOpen
+                    ? "Ocultar la información de la sesión"
+                    : "Ver la información de la sesión"
+                }
+                aria-expanded={sessionInfoOpen}
+                className={`absolute right-2 top-2 rounded p-1 transition hover:bg-zinc-800 hover:text-amber-400 ${
+                  sessionInfoOpen ? "text-amber-400" : "text-zinc-500"
+                }`}
+              >
+                <PanelRight size={13} />
+              </button>
+            </div>
+          </div>
+          {(busy || notice || error) && (
+            <div
+              className={`mx-auto mt-1 flex w-full items-center justify-between gap-3 font-mono text-[0.6875rem] text-zinc-600 ${READ_COLUMN}`}
+            >
+              <span className="shrink-0">{notice}</span>
+              <div className="flex min-w-0 items-center justify-end gap-3">
+                {busy && (
+                  <button
+                    onClick={() => void pi.abort().catch(() => undefined)}
+                    className="flex shrink-0 items-center gap-1.5 rounded border border-red-500/40 bg-red-500/10 px-2.5 py-1 font-mono text-[0.6875rem] font-medium tracking-wider text-red-400 transition hover:bg-red-500/20"
+                  >
+                    <Square size={10} />
+                    ABORTAR
+                  </button>
+                )}
+                {error && <span className="truncate text-red-500">ERR: {error}</span>}
+              </div>
+            </div>
+          )}
+          <div className={`mx-auto w-full ${READ_COLUMN}`}>
+            <SessionStats stats={stats} busy={busy} />
+          </div>
+        </div>
+
+        <SessionInfoPanel
+          open={sessionInfoOpen}
+          onClose={() => setSessionInfoOpen(false)}
+          session={sessions.find((s) => s.path === activePath) ?? null}
+          sessionId={sessionId}
+          sessionFile={activePath}
+          workspace={workspace}
+          model={model}
+          modelKey={modelKey}
+          thinkingLevel={thinkingLevel}
+          stats={stats}
+          status={status}
+          width={infoWidth}
+          onWidthChange={setInfoWidth}
+        />
       </div>
+
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        font={font}
+        onFont={setFont}
+      />
     </div>
   );
 }

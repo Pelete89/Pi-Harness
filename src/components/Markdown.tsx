@@ -1,6 +1,8 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
+import type { PluggableList } from "unified";
 import remarkGfm from "remark-gfm";
+import { MARK_CLASS, findRanges } from "../lib/highlight";
 import { pi } from "../lib/pi";
 import CodeBlock from "./CodeBlock";
 
@@ -57,7 +59,7 @@ const components: Components = {
     </h2>
   ),
   h3: ({ children }) => (
-    <h3 className="mb-1.5 mt-4 font-mono text-[13px] font-semibold tracking-wide text-zinc-200">
+    <h3 className="mb-1.5 mt-4 font-mono text-[0.8125rem] font-semibold tracking-wide text-zinc-200">
       {children}
     </h3>
   ),
@@ -121,12 +123,12 @@ const components: Components = {
   },
   table: ({ children }) => (
     <div className="my-3 overflow-x-auto rounded border border-zinc-800">
-      <table className="w-full border-collapse text-left text-[13px]">{children}</table>
+      <table className="w-full border-collapse text-left text-[0.8125rem]">{children}</table>
     </div>
   ),
   thead: ({ children }) => <thead className="bg-zinc-900/70">{children}</thead>,
   th: ({ children }) => (
-    <th className="min-w-[6rem] border-b border-zinc-800 px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-zinc-400">
+    <th className="min-w-[6rem] border-b border-zinc-800 px-3 py-1.5 font-mono text-[0.75rem] uppercase tracking-wider text-zinc-400">
       {children}
     </th>
   ),
@@ -135,6 +137,7 @@ const components: Components = {
       {children}
     </td>
   ),
+  mark: ({ children }) => <mark className={MARK_CLASS}>{children}</mark>,
   input: ({ checked, ...rest }) => (
     // Casillas de listas de tareas (GFM), solo lectura.
     <input
@@ -149,12 +152,73 @@ const components: Components = {
 
 interface Props {
   text: string;
+  /** Texto a resaltar (búsqueda, N2). Solo lo recibe el mensaje activo. */
+  highlight?: string;
 }
 
-function MarkdownImpl({ text }: Props) {
+/** Etiquetas cuyo contenido no se resalta (código y el propio `<mark>`). */
+const NO_HIGHLIGHT = new Set(["code", "pre", "script", "style", "mark"]);
+
+/** Parte un nodo de texto en texto + `<mark>` para cada aparición (sin acentos ni mayúsculas). */
+function splitText(value: string, query: string): HastNode[] | null {
+  const ranges = findRanges(value, query);
+  if (ranges.length === 0) return null;
+  const out: HastNode[] = [];
+  let from = 0;
+  for (const r of ranges) {
+    if (r.start > from) out.push({ type: "text", value: value.slice(from, r.start) });
+    out.push({
+      type: "element",
+      tagName: "mark",
+      properties: { className: ["pi-hit"] },
+      children: [{ type: "text", value: value.slice(r.start, r.end) }],
+    });
+    from = r.end;
+  }
+  if (from < value.length) out.push({ type: "text", value: value.slice(from) });
+  return out;
+}
+
+/** Recorre el árbol hast y envuelve las coincidencias en `<mark>`. */
+function highlightTree(node: HastNode, query: string): void {
+  if (!node.children) return;
+  const out: HastNode[] = [];
+  for (const child of node.children) {
+    if (child.type === "text" && typeof child.value === "string") {
+      const parts = splitText(child.value, query);
+      if (parts) out.push(...parts);
+      else out.push(child);
+      continue;
+    }
+    if (child.type === "element" && !NO_HIGHLIGHT.has(child.tagName ?? "")) {
+      highlightTree(child, query);
+    }
+    out.push(child);
+  }
+  node.children = out;
+}
+
+/** Plugin rehype (attacher) que resalta `query` en el Markdown ya convertido a hast. */
+function rehypeHighlight(query: string) {
+  return (tree: HastNode) => {
+    if (query.trim()) highlightTree(tree, query);
+  };
+}
+
+function MarkdownImpl({ text, highlight = "" }: Props) {
+  // Solo el mensaje con la coincidencia activa recibe el plugin: el resto no se
+  // vuelve a parsear (el Markdown está memorizado y el array es estable).
+  const rehypePlugins = useMemo<PluggableList>(
+    () => (highlight.trim() ? [[rehypeHighlight, highlight] as never] : []),
+    [highlight],
+  );
   return (
     <div className="break-words">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={rehypePlugins}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>

@@ -1,4 +1,6 @@
-import { FolderPlus, ImageIcon, MessagesSquare, Plus } from "lucide-react";
+import { FolderPlus, GripVertical, ImageIcon, MessagesSquare, Plus } from "lucide-react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { clampSidebarWidth } from "../lib/prefs";
 import type { BridgeStatus, ModelInfo, ProjectInfo, SessionInfo } from "../types";
 import { timeAgo } from "../utils";
 import Dropdown, { type DropdownItem } from "./Dropdown";
@@ -23,6 +25,11 @@ interface Props {
   home: string | null;
   /** Abre el diálogo de carpetas para añadir un proyecto nuevo. */
   onAddProject: () => void;
+  /** Acción de la cabecera (el menú de opciones lo monta `App`). */
+  headerAction?: ReactNode;
+  /** Ancho actual del sidebar (px) y cambio al arrastrar el borde derecho. */
+  width: number;
+  onWidthChange: (width: number) => void;
 }
 
 function Led({ status }: { status: BridgeStatus }) {
@@ -57,7 +64,7 @@ function ModelDetails({ m }: { m: ModelInfo }) {
     .map((i) => (i === "image" ? "imagen" : "texto"))
     .join(", ");
   return (
-    <div className="space-y-1 font-mono text-[11px]">
+    <div className="space-y-1 font-mono text-[0.75rem]">
       <div className="text-sm font-semibold text-zinc-100">{m.name ?? m.id}</div>
       <div className="truncate text-zinc-500">
         {m.provider}/{m.id}
@@ -97,7 +104,7 @@ function ProjectDetails({ pr, home }: { pr: ProjectInfo; home: string | null }) 
     </div>
   );
   return (
-    <div className="space-y-1 font-mono text-[11px]">
+    <div className="space-y-1 font-mono text-[0.75rem]">
       <div className="break-all text-sm font-semibold text-zinc-100">{shortPath(pr.cwd, home)}</div>
       <div className="my-1.5 border-t border-zinc-800" />
       {row("Sesiones", String(pr.sessionCount))}
@@ -108,11 +115,52 @@ function ProjectDetails({ pr, home }: { pr: ProjectInfo; home: string | null }) 
 
 export default function Sidebar(p: Props) {
   const busy = p.status === "busy";
+  const asideRef = useRef<HTMLElement>(null);
+  /**
+   * Ancho vivo durante el arrastre. Se aplica en cada `pointermove` (mismo tacto
+   * que la ficha de la derecha): el chat se re-maqueta al nuevo ancho, pero su
+   * scroll no se toca, así que no salta de posición.
+   */
+  const [live, setLive] = useState<number | null>(null);
+  const liveRef = useRef<number | null>(null);
+
+  // Al soltar, el ancho definitivo se avisa una sola vez (y se persiste en App).
+  const commit = () => {
+    if (liveRef.current != null) p.onWidthChange(liveRef.current);
+    liveRef.current = null;
+    setLive(null);
+  };
+
+  const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const left = asideRef.current?.getBoundingClientRect().left ?? 0;
+    liveRef.current = p.width;
+    setLive(p.width);
+
+    const onMove = (ev: PointerEvent) => {
+      const w = clampSidebarWidth(ev.clientX - left);
+      liveRef.current = w;
+      setLive(w);
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      commit();
+    };
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  };
   const wsKey = normalizeWs(p.workspace, p.home);
   const projectItems: DropdownItem[] = p.projects.map((pr) => ({
     key: pr.cwd,
     label: shortPath(pr.cwd, p.home),
-    hint: <span className="shrink-0 text-[10px] text-zinc-500">{pr.sessionCount}</span>,
+    hint: <span className="shrink-0 text-[0.6875rem] text-zinc-500">{pr.sessionCount}</span>,
     tooltip: <ProjectDetails pr={pr} home={p.home} />,
   }));
   // El proyecto actual puede no tener sesiones: añadirlo igualmente.
@@ -120,28 +168,47 @@ export default function Sidebar(p: Props) {
     projectItems.unshift({ key: wsKey, label: shortPath(wsKey, p.home) });
   }
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
+    <aside
+      ref={asideRef}
+      style={{ width: live ?? p.width }}
+      className="absolute inset-y-0 left-0 z-30 flex flex-col border-r border-zinc-700 bg-zinc-950/95 shadow-2xl shadow-black/60 backdrop-blur-sm"
+    >
+      {/* Borde redimensionable */}
+      <div
+        onPointerDown={startResize}
+        title="Arrastra para cambiar el ancho"
+        className="group absolute inset-y-0 right-0 z-20 w-1.5 cursor-col-resize"
+      >
+        <div className="ml-auto h-full w-px bg-zinc-800 transition group-hover:bg-amber-500/60" />
+        <GripVertical
+          size={12}
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-zinc-600 opacity-0 transition group-hover:opacity-100"
+        />
+      </div>
       {/* Cabecera */}
       <div className="border-b border-zinc-800 px-4 py-3">
-        <div className="font-mono text-sm font-bold tracking-widest text-zinc-100">
-          PI<span className="text-amber-500">//</span>HARNESS
+        <div className="flex items-center justify-between gap-2">
+          <div className="font-mono text-sm font-bold tracking-widest text-zinc-100">
+            PI<span className="text-amber-500">//</span>HARNESS
+          </div>
+          {p.headerAction}
         </div>
-        <div className="mt-0.5 font-mono text-[10px] tracking-wider text-zinc-600">
-          CODING AGENT · TAURI v2
+        <div className="mt-0.5 font-mono text-[0.6875rem] tracking-wider text-zinc-600">
+          CODING AGENT
         </div>
       </div>
 
       {/* Proyecto (workspace) */}
       <div className="border-b border-zinc-800 px-4 py-3">
         <div className="flex items-center justify-between">
-          <label className="font-mono text-[10px] tracking-widest text-zinc-500">
+          <label className="font-mono text-[0.6875rem] tracking-widest text-zinc-500">
             PROYECTO
           </label>
           <button
             onClick={p.onAddProject}
             disabled={busy}
             title="Añadir un proyecto: elegir una carpeta"
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <FolderPlus size={11} /> AÑADIR
           </button>
@@ -168,7 +235,7 @@ export default function Sidebar(p: Props) {
       </div>
 
       {/* Hilos / sesiones (JSONL) */}
-      <div className="mt-3 flex items-center gap-2 px-4 font-mono text-[10px] tracking-widest text-zinc-500">
+      <div className="mt-3 flex items-center gap-2 px-4 font-mono text-[0.6875rem] tracking-widest text-zinc-500">
         <MessagesSquare size={12} />
         HILOS ({p.sessions.length})
       </div>
@@ -196,7 +263,7 @@ export default function Sidebar(p: Props) {
               >
                 {s.firstMessage || "(sin mensajes)"}
               </div>
-              <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-zinc-600">
+              <div className="mt-1 flex items-center gap-2 font-mono text-[0.6875rem] text-zinc-600">
                 <span>{timeAgo(s.modified)}</span>
                 <span>·</span>
                 <span>{s.messageCount} msgs</span>
@@ -206,9 +273,9 @@ export default function Sidebar(p: Props) {
         })}
       </div>
 
-      {/* Pie: estado + modelo + thinking */}
-      <div className="border-t border-zinc-800 px-4 py-2.5">
-        <div className="flex items-center gap-2 font-mono text-[10px]">
+      {/* Pie: estado + modelo + thinking (sin línea divisoria) */}
+      <div className="px-4 pb-3 pt-1.5">
+        <div className="flex items-center gap-2 font-mono text-[0.6875rem]">
           <Led status={p.status} />
           <span className="tracking-widest text-zinc-500">
             {p.status === "busy"
@@ -247,7 +314,7 @@ export default function Sidebar(p: Props) {
           onChange={p.onThinkingChange}
         />
 
-        <div className="mt-1 truncate font-mono text-[10px] text-zinc-600">
+        <div className="mt-1 truncate font-mono text-[0.6875rem] text-zinc-600">
           {p.sessionId ? `sesión ${p.sessionId.slice(0, 8)}` : ""}
         </div>
       </div>

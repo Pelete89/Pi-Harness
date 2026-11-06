@@ -22,7 +22,7 @@ export default function ToolStatusPanel({ tools }: { tools: ToolState[] }) {
 
   return (
     <div className="border-t border-zinc-800 bg-zinc-950 px-4 py-2">
-      <div className="mb-1 font-mono text-[10px] tracking-widest text-zinc-500">
+      <div className="mb-1 font-mono text-[0.6875rem] tracking-widest text-zinc-500">
         ESTADO DE HERRAMIENTAS
       </div>
 
@@ -36,7 +36,7 @@ export default function ToolStatusPanel({ tools }: { tools: ToolState[] }) {
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-400">
             {toolSummary(t.name, t.args)}
           </span>
-          <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+          <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-500">
             {Math.max(0, Math.round((Date.now() - t.startedAt) / 1000))}s
           </span>
         </div>

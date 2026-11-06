@@ -41,6 +41,9 @@ export const pi = {
   openUrl: (url: string) => invoke<null>("pi_open_url", { url }),
   /** Diálogo nativo para elegir una carpeta; `null` si se cancela. */
   pickFolder: (start?: string) => invoke<string | null>("pi_pick_folder", { start }),
+  /** Guarda texto con el diálogo nativo; devuelve la ruta escrita o `null` si se cancela. */
+  saveText: (suggested: string, contents: string) =>
+    invoke<string | null>("pi_save_text", { suggested, contents }),
 };
 
 /** Suscripción a los eventos retransmitidos por el backend Rust. */

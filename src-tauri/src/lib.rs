@@ -628,6 +628,77 @@ async fn pi_pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<
     }
 }
 
+/// Guarda texto en un fichero elegido con el diálogo nativo (N1: exportar el chat).
+/// Devuelve la ruta escrita, o `None` si el usuario cancela.
+///
+/// El contenido viaja entero por IPC (D-6: suficiente hasta ~10 MB); `suggested`
+/// se sanea para que no pueda salir del directorio elegido.
+#[tauri::command]
+async fn pi_save_text(
+    app: AppHandle,
+    suggested: String,
+    contents: String,
+) -> Result<Option<String>, String> {
+    let safe = sanitize_file_name(&suggested);
+    let ext = Path::new(&safe)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let (tx, rx) = oneshot::channel::<Option<PathBuf>>();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Guardar conversación")
+        .set_file_name(&safe);
+    if let Some(parent) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&parent);
+    }
+    dialog = match ext.as_str() {
+        "md" => dialog.add_filter("Markdown", &["md"]),
+        "json" => dialog.add_filter("JSON", &["json"]),
+        _ => dialog,
+    };
+    dialog.save_file(move |picked| {
+        let _ = tx.send(picked.and_then(|p| p.into_path().ok()));
+    });
+
+    let target = match tokio::time::timeout(Duration::from_secs(600), rx).await {
+        Ok(Ok(Some(path))) => path,
+        Ok(Ok(None)) => return Ok(None),
+        Ok(Err(e)) => return Err(format!("diálogo interrumpido: {e}")),
+        Err(_) => return Err("el diálogo de guardado expiró".into()),
+    };
+
+    // La ruta la elige el usuario en el diálogo: se escribe aquí, nunca en JS.
+    std::fs::write(&target, contents.as_bytes())
+        .map_err(|e| format!("no se pudo escribir {}: {e}", target.display()))?;
+    let path = target.to_string_lossy().to_string();
+    eprintln!("[bridge] save_text: {path}");
+    Ok(Some(path))
+}
+
+/// Deja el nombre en `[a-zA-Z0-9-_.]` y sin componentes de ruta.
+fn sanitize_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(['-', '.']);
+    if trimmed.is_empty() {
+        "pi-harness-export.md".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Abre un enlace en el navegador del sistema (los clics del chat no deben
 /// navegar dentro de la webview). Solo se admiten esquemas de navegación.
 #[tauri::command]
@@ -685,7 +756,8 @@ pub fn run() {
             pi_new_session,
             pi_shutdown,
             pi_open_url,
-            pi_pick_folder
+            pi_pick_folder,
+            pi_save_text
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

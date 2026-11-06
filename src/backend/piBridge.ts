@@ -198,6 +198,8 @@ function bindEvents(s: AgentSession): void {
         busy = false;
         out({ type: "status", state: "idle" });
         out({ type: "agent_settled", aborted: !!e.aborted });
+        // El core ya cerró el turno: refrescar contexto/gasto acumulado.
+        if (session) out({ type: "stats", ...statsOf(session) });
         break;
       case "message_start":
         out({ type: "message_start", role: e.message?.role });
@@ -216,6 +218,10 @@ function bindEvents(s: AgentSession): void {
           thinking: thinkingOf((e.message as { content?: unknown })?.content),
           at: (e.message as { timestamp?: unknown })?.timestamp,
         });
+        // Tras cada respuesta del modelo cambian los tokens y el contexto usado.
+        if (e.message?.role === "assistant" && session) {
+          out({ type: "stats", ...statsOf(session) });
+        }
         break;
       case "tool_execution_start":
         out({ type: "tool_start", id: e.toolCallId, name: e.toolName, args: e.args });
@@ -239,6 +245,27 @@ function bindEvents(s: AgentSession): void {
         break;
     }
   });
+}
+
+/**
+ * Estadísticas de la sesión tal como las enseña el CLI de Pi: consumo de
+ * contexto, tokens (con caché) y gasto acumulado. `getSessionStats()` las
+ * calcula el propio core; aquí solo se copian a JSON plano.
+ */
+function statsOf(s: AgentSession): Record<string, unknown> {
+  const st = s.getSessionStats();
+  return {
+    sessionFile: st.sessionFile ?? null,
+    sessionId: st.sessionId,
+    userMessages: st.userMessages,
+    assistantMessages: st.assistantMessages,
+    toolCalls: st.toolCalls,
+    toolResults: st.toolResults,
+    totalMessages: st.totalMessages,
+    tokens: st.tokens,
+    cost: st.cost,
+    contextUsage: st.contextUsage ?? null,
+  };
 }
 
 function disposeSession(): void {
@@ -281,6 +308,7 @@ async function makeSession(workspace: string, mode: SessionMode): Promise<void> 
     thinkingLevel: s.thinkingLevel,
     tools: s.getActiveToolNames(),
     transcript: transcriptOf(s),
+    stats: statsOf(s),
   });
 }
 
@@ -333,7 +361,14 @@ rl.on("line", (line: string) => {
           await handlePrompt(String(cmd.text ?? ""), cmd.behavior);
           break;
         case "abort":
-          if (session) await session.abort();
+          if (session) {
+            await session.abort();
+            out({ type: "stats", ...statsOf(session) });
+          }
+          break;
+        case "get_stats":
+          if (!session) throw new Error("No active session.");
+          out({ type: "stats", ...statsOf(session) });
           break;
         case "list_sessions": {
           const sessions = await SessionManager.list(expandHome(String(cmd.workspace ?? "~")));

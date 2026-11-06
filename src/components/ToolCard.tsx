@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, ChevronRight, Loader2, X } from "lucide-react";
 import type { UiToolMessage } from "../types";
 import { fullDate, hhmm, toolSummary } from "../utils";
+import Highlighted from "./Highlighted";
 
 /** Recorta a N líneas para que un resultado enorme no reviente el layout. */
 const MAX_COLLAPSED_LINES = 40;
@@ -24,6 +25,8 @@ function argsText(args: unknown): string {
 
 interface Props {
   tool: UiToolMessage;
+  /** Coincidencia de la búsqueda: se marca y obliga a desplegar la tarjeta. */
+  highlight?: string;
 }
 
 /**
@@ -31,7 +34,7 @@ interface Props {
  * visible (estado, nombre, resumen de argumentos, duración); args y resultado
  * se despliegan a demanda.
  */
-export default function ToolCard({ tool }: Props) {
+export default function ToolCard({ tool, highlight = "" }: Props) {
   const [open, setOpen] = useState(false);
   const running = tool.status === "running";
   const error = tool.status === "error";
@@ -40,6 +43,10 @@ export default function ToolCard({ tool }: Props) {
   const result = tool.result ?? "";
   const clipped = clipLines(result, MAX_COLLAPSED_LINES);
   const hasBody = args.length > 0 || result.length > 0;
+  // Con una coincidencia dentro, la tarjeta se abre para que se vea el texto.
+  const searching = highlight.trim().length > 0;
+  const expanded = searching || open;
+  const summary = toolSummary(tool.name, tool.args);
 
   return (
     <div
@@ -60,25 +67,24 @@ export default function ToolCard({ tool }: Props) {
         ) : (
           <Check size={12} className="shrink-0 text-emerald-500" />
         )}
-        <span
-          className={`shrink-0 font-mono text-[11px] tracking-wide ${
+        <span className={`shrink-0 font-mono text-[0.75rem] tracking-wide ${
             error ? "text-red-400" : running ? "text-amber-400" : "text-zinc-300"
           }`}
         >
-          {tool.name || "herramienta"}
+          <Highlighted text={tool.name || "herramienta"} query={highlight} />
         </span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-500">
-          {toolSummary(tool.name, tool.args)}
+        <span className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-zinc-500">
+          <Highlighted text={summary} query={highlight} />
         </span>
         {tool.durationMs != null && (
-          <span className="shrink-0 font-mono text-[10px] text-zinc-600">
+          <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
             {(tool.durationMs / 1000).toFixed(1)}s
           </span>
         )}
         {tool.at != null && (
           <span
             title={fullDate(tool.at)}
-            className="shrink-0 font-mono text-[10px] text-zinc-600"
+            className="shrink-0 font-mono text-[0.6875rem] text-zinc-600"
           >
             {hhmm(tool.at)}
           </span>
@@ -86,37 +92,37 @@ export default function ToolCard({ tool }: Props) {
         {hasBody && (
           <ChevronRight
             size={12}
-            className={`shrink-0 text-zinc-600 transition-transform ${open ? "rotate-90" : ""}`}
+            className={`shrink-0 text-zinc-600 transition-transform ${expanded ? "rotate-90" : ""}`}
           />
         )}
       </button>
 
-      {open && hasBody && (
+      {expanded && hasBody && (
         <div className="space-y-2 border-t border-zinc-800/70 px-3 py-2">
           {args.length > 0 && (
             <div>
-              <div className="mb-1 font-mono text-[10px] uppercase tracking-widest text-zinc-600">
+              <div className="mb-1 font-mono text-[0.6875rem] uppercase tracking-widest text-zinc-600">
                 argumentos
               </div>
-              <pre className="max-h-40 overflow-auto rounded bg-zinc-950/60 p-2 font-mono text-[11px] leading-relaxed text-zinc-400">
-                {args}
+              <pre className="max-h-40 overflow-auto rounded bg-zinc-950/60 p-2 font-mono text-[0.75rem] leading-relaxed text-zinc-400">
+                <Highlighted text={args} query={highlight} />
               </pre>
             </div>
           )}
           {result.length > 0 && (
             <div>
-              <div className="mb-1 font-mono text-[10px] uppercase tracking-widest text-zinc-600">
+              <div className="mb-1 font-mono text-[0.6875rem] uppercase tracking-widest text-zinc-600">
                 resultado
               </div>
               <pre
-                className={`max-h-56 overflow-auto rounded bg-zinc-950/60 p-2 font-mono text-[11px] leading-relaxed ${
+                className={`max-h-56 overflow-auto rounded bg-zinc-950/60 p-2 font-mono text-[0.75rem] leading-relaxed ${
                   error ? "text-red-300" : "text-zinc-400"
                 }`}
               >
-                {clipped.body}
+                <Highlighted text={clipped.body} query={highlight} />
               </pre>
               {(clipped.cut || tool.resultTruncated) && (
-                <div className="mt-1 font-mono text-[10px] text-amber-600/80">
+                <div className="mt-1 font-mono text-[0.6875rem] text-amber-600/80">
                   resultado recortado
                   {tool.resultTruncated ? " (en el sidecar)" : ""}
                   {clipped.cut ? ` — mostrando ${MAX_COLLAPSED_LINES} de ${result.split("\n").length} líneas` : ""}
