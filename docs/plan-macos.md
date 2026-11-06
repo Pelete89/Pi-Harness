@@ -218,6 +218,21 @@ Objetivo: que `cargo check` pase en macOS **sin romper Linux**. No añade nada d
 
 ---
 
+**Resultados de M2 (rama `macos`, sobre `m1-plataforma`; pendiente de prueba en Linux al terminar las fases)**
+
+| Tarea | Estado | Nota |
+|---|---|---|
+| M2.1 | Hecho | `src-tauri/tauri.macos.conf.json`: `targets` `["app","dmg"]`, `icon` completo, `externalBin` `["binaries/node"]`, `minimumSystemVersion` `"11.0"`, `signingIdentity` `"-"`, `hardenedRuntime` `false`, `infoPlist`. Verificado: `tauri dev` copia `node` junto al ejecutable, así que la configuración de plataforma se fusiona. |
+| M2.2 | Hecho | `src-tauri/icons/icon.icns` (todas las resoluciones hasta 512@2x). Maestro de 1024 px generado escalando `scripts/gen-icon.mjs` ×8 en una copia temporal; el script del repo no se ha tocado. Pendiente: ver el icono en el Dock (requiere `.app`, M3). |
+| M2.3 | Hecho | `src-tauri/Info.plist` con `NSDesktopFolderUsageDescription`, `NSDocumentsFolderUsageDescription` y `NSDownloadsFolderUsageDescription` (`plutil -lint` OK). Se aplica al empaquetar (M3). |
+| M2.4 | Hecho | `scripts/macos-fetch-node.mjs`: Node **22.23.4** oficial, SHA-256 verificado contra `SHASUMS256.txt`, `node-aarch64-apple-darwin`, `node-x86_64-apple-darwin` y `node-universal-apple-darwin` (`lipo`). Idempotente (sello `.stamp`). |
+| M2.5 | Hecho | `git ls-files src-tauri/gen` vacío; `src-tauri/gen/` no aparece en `git status`. |
+| M2.6 | Parcial | `tauri dev` arranca con la configuración de macOS: Node empaquetado (`target/debug/node`, v22.23.4), `ready` y sesiones. El icono del Dock solo se ve en el `.app` (M3). |
+
+**Medidas (Node oficial 22.23.4):** arm64 113,0 MB; x86_64 115,5 MB; universal **228,5 MB** (confirma la estimación de D-M8). Las dos slices responden `v22.23.4` (la x64 con Rosetta). `codesign -v` es correcto en las tres. El bundler volverá a firmar al empaquetar.
+
+**Desviaciones:** ninguna respecto al plan. El icono maestro se generó con una copia temporal del script, no con cambios en el script del repo.
+
 ### M3 — Empaquetado universal, sin firma de distribución
 
 - [ ] **M3.1** `npm run tauri-build -- --target universal-apple-darwin` genera `.app` y `.dmg` universales en `src-tauri/target/universal-apple-darwin/release/bundle/`.

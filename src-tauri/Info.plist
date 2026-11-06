@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Pi Harness lee y escribe en los proyectos que eliges, incluido el escritorio, y guarda las sesiones de Pi en ~/.pi/agent.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Pi Harness lee y escribe en los proyectos que eliges, incluidos los de Documentos, y guarda las sesiones de Pi en ~/.pi/agent.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Pi Harness lee y escribe en los proyectos que eliges, incluidos los de Descargas, y guarda las sesiones de Pi en ~/.pi/agent.</string>
+</dict>
+</plist>
