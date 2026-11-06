@@ -1,21 +1,37 @@
 # PI // HARNESS
 
-Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) que proporciona un
-harness gráfico minimalista para el **Pi coding agent**. Integra directamente el core
-nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
-(Rust + WebKitGTK), con UI dark industrial optimizada para GNOME.
+Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) y **macOS 11+**
+(Apple Silicon e Intel) que proporciona un harness gráfico minimalista para el
+**Pi coding agent**. Integra directamente el core nativo
+`@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
+(Rust + WebKitGTK en Linux, WKWebView en macOS), con UI oscura industrial.
 
 ## Características
 
 - **Sidebar de sesiones**: lista el historial real de Pi (`~/.pi/agent/sessions/<workspace>/*.jsonl`),
-  con selector de workspace (directorio) y creación de sesiones nuevas.
-- **Chat con streaming**: texto en vivo del agente (`text_delta`), columna de lectura con ancho máximo, auto-scroll que respeta la lectura y render **Markdown** (GFM: tablas, listas de tareas, citas, bloques de código con cabecera, botón de copiar y resaltado de sintaxis) con `react-markdown` + `highlight.js`.
+  con selector de proyecto (directorio) y creación de sesiones nuevas. El sidebar es
+  **redimensionable** arrastrando su borde.
+- **Chat con streaming**: texto en vivo del agente (`text_delta`), columna de lectura con ancho
+  máximo, auto-scroll que respeta la lectura y render **Markdown** (GFM: tablas, listas de tareas,
+  citas, bloques de código con cabecera, botón de copiar y resaltado de sintaxis) con
+  `react-markdown` + `highlight.js`. El razonamiento del modelo se muestra plegado.
 - **Herramientas en el hilo**: cada ejecución (`read`, `bash`, `edit`, `write`, …) aparece como tarjeta
   plegable en el orden real, con argumentos, resultado (recortado si es enorme), duración y estado.
   El panel inferior queda solo como indicador de lo que se está ejecutando.
+- **Búsqueda en el chat** (`Ctrl+F` / `⌘F`): contador de coincidencias, salto al mensaje y resaltado
+  dentro del texto (también en el razonamiento y en los resultados de herramientas), insensible a
+  mayúsculas y acentos.
+- **Export de la conversación**: copiar como Markdown o guardar `.md` / `.json` con el diálogo nativo.
+- **Menú de opciones** (`⋮` en la cabecera): búsqueda, export, ajustes y conmutador de tema.
+- **Tema** oscuro / claro / sistema, persistido y aplicado antes del primer render, y **tamaño de
+  fuente** global (90–140 %).
+- **Ficha de la sesión**: panel lateral superpuesto y redimensionable con fichero, id, fechas,
+  modelo, thinking y consumo.
+- **Pie de estado** bajo el prompt: contexto usado sobre la ventana del modelo (con barra), tokens
+  de entrada/salida y de caché, y **gasto acumulado** de la sesión en USD.
 - **Control del agente**:
-  - `ENVIAR` → `session.prompt()`
-  - `STEER` (con el agente ocupado) → `session.steer()` — interrumpe el turno actual y redirige
+  - `ENTER` → `session.prompt()`
+  - con el agente ocupado, escribir envía un **STEER** (interrumpe el turno actual y redirige)
   - `ABORTAR` → `session.abort()`
 - **Estado del runtime**: modelo activo, nivel de thinking, ID de sesión, busy/idle.
 
@@ -23,7 +39,7 @@ nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
 
 ```
 ┌────────────────────────────── Tauri v2 (Rust) ──────────────────────────────┐
-│  React 18 + TypeScript + Tailwind (webview WebKitGTK)                       │
+│  React 18 + TypeScript + Tailwind (webview: WebKitGTK / WKWebView)          │
 │                                                                              │
 │  ┌────────────┐  invoke()   ┌─────────────────────────────┐                 │
 │  │ src/App.tsx ├────────────►│ src-tauri/src/lib.rs        │                 │
@@ -53,20 +69,25 @@ nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
 
 | Dirección | Comandos / eventos |
 |-----------|--------------------|
-| stdin → sidecar | `init{workspace,mode}` · `new_session{workspace}` · `open_session{path,cwd}` · `prompt{text,behavior?:"steer"\|"followUp"}` · `abort` · `list_sessions{workspace}` · `shutdown` |
-| sidecar → stdout | `ready{sessionId,sessionFile,model,thinkingLevel,tools,transcript}` · `status{state:"busy"\|"idle"}` · `text_delta` · `thinking_delta` · `message_end` · `tool_start`/`tool_update`/`tool_end` · `sessions{sessions[]}` · `error{message}` |
+| stdin → sidecar | `init{workspace,mode}` · `new_session{workspace}` · `open_session{path,cwd}` · `prompt{text,behavior?:"steer"\|"followUp"}` · `abort` · `list_sessions{workspace}` · `list_models` · `set_model{provider,id}` · `get_thinking` · `set_thinking{level}` · `list_projects` · `get_stats` · `shutdown` |
+| sidecar → stdout | `ready{sessionId,sessionFile,model,thinkingLevel,tools,transcript,stats}` · `status{state:"busy"\|"idle"}` · `text_delta` · `thinking_delta` · `message_end` · `tool_start`/`tool_update`/`tool_end` · `sessions{sessions[]}` · `projects{home,projects[]}` · `models{current,models[]}` · `model_changed` · `thinking_state{level,available[]}` · `stats{tokens,cost,contextUsage}` · `error{message}` |
 | Rust → frontend | `bridge_exited` (además de reemitir cada línea de stdout como `pi://event`) |
 
 ## Requisitos
 
-- **Node** ≥ 22.19 (lo exige Pi). En macOS no hace falta instalarlo: el Node oficial va dentro de la app.
-- **Rust/cargo** (1.95+ verificado)
-- **GTK 3** + **webkit2gtk-4.1** (deps de Tauri v2 en Linux):
-  ```bash
-  sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev build-essential
-  ```
+- **Node** ≥ 22.19 (lo exige Pi).
+- **Rust/cargo** (1.95+ verificado).
 
-**macOS 11+** (rama `macos`): Xcode Command Line Tools y los targets `aarch64-apple-darwin` y `x86_64-apple-darwin` (`rustup target add`).
+**Linux/Ubuntu**: GTK 3 + webkit2gtk-4.1 (deps de Tauri v2) y GTK 3 para el plugin de diálogos:
+
+```bash
+sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev build-essential
+```
+
+**macOS 11+**: Xcode Command Line Tools y los targets `aarch64-apple-darwin` y
+`x86_64-apple-darwin` (`rustup target add …`). No hace falta instalar Node: la app lleva
+dentro el Node oficial 22.23.4 (lo descarga `scripts/macos-fetch-node.mjs`), así arranca
+también desde el Dock, sin el PATH del shell.
 
 ## Desarrollo
 
@@ -75,7 +96,8 @@ npm install                 # deps JS (incluye @earendil-works/pi-coding-agent)
 npm run tauri-dev           # build del sidecar + tauri dev (Vite en :1421)
 ```
 
-En macOS, antes del primer `tauri dev` o build, ejecuta `node scripts/macos-fetch-node.mjs` (descarga el Node que va dentro de la app).
+En macOS, antes del primer `tauri dev` o build, ejecuta `node scripts/macos-fetch-node.mjs`
+(descarga el Node que va dentro de la app).
 
 Otros comandos:
 
@@ -90,45 +112,57 @@ Otros comandos:
 
 ## Producción
 
+Cada plataforma compila sus propios paquetes (no hay compilación cruzada):
+
+**Linux**
+
 ```bash
-npm run tauri-build         # sidecar + tauri build → src-tauri/target/release/
+npm run tauri-build         # sidecar + tauri build → .deb y .AppImage
 ```
 
-Artefactos de bundle: **deb** y **appimage** (configurados en `src-tauri/tauri.conf.json`).
-
-**macOS** (rama `macos`):
+**macOS**
 
 ```bash
 scripts/macos-build.sh                              # universal: .app + .dmg
 TARGET=aarch64-apple-darwin scripts/macos-build.sh  # solo arm64
 ```
 
-El Node oficial (22.23.4) va dentro de la app y se verifica por SHA-256. La firma es ad hoc (uso propio): distribuir a terceros exige Developer ID y notarización (diferido, ver `docs/plan-macos.md`).
+El Node oficial (22.23.4) va dentro de la app y se verifica por SHA-256. La firma es ad hoc
+(uso propio): distribuir a terceros exige Developer ID y notarización (diferido, ver
+`docs/plan-macos.md`).
 
-El sidecar va en `sidecar/` dentro de los recursos de la app. El binario de Node se busca en este orden: `PI_NODE_BIN`, Node empaquetado junto al ejecutable, PATH del shell de login y rutas típicas; se exige Node ≥ 22.19. Overrides por variables de entorno:
+El sidecar va en `sidecar/` dentro de los recursos de la app. El binario de Node se busca en este
+orden: `PI_NODE_BIN`, Node empaquetado junto al ejecutable, PATH del shell de login y rutas
+típicas; se exige Node ≥ 22.19. Overrides por variables de entorno:
 
 - `PI_BRIDGE_PATH` — ruta exacta al `piBridge.mjs`
 - `PI_NODE_BIN` — binario de Node a usar (salta la búsqueda)
 
 ### Releases
 
-Cada plataforma genera y publica sus paquetes desde su propia máquina, sin depender de
-GitHub Actions:
+Una release es única y lleva los paquetes de las dos plataformas: una máquina la crea y la otra
+adjunta los suyos. No depende de GitHub Actions.
 
 ```bash
+# 1) en la máquina que la crea
 scripts/release.sh                  # pregunta la versión (sugiere la siguiente revisión)
 scripts/release.sh --version 0.2.0  # sin preguntar
 scripts/release.sh --dry-run        # muestra qué haría, sin tocar nada
 scripts/release.sh --no-publish     # compila y etiqueta, sin crear la release
+
+# 2) en la otra máquina
+git pull && scripts/release.sh --attach
 ```
 
 El script:
 
 1. Exige rama `main` y árbol limpio, y comprueba que la etiqueta no exista.
-2. Escribe la versión en `src-tauri/tauri.conf.json` (es la que nombra los paquetes) y en `package.json`.
-3. Compila: `.app` + `.dmg` universal en macOS; `.deb` + `.AppImage` en Linux (con el shim de `cp` si hace falta).
-4. Hace commit, crea la etiqueta `vX.Y.Z` y sube ambos.
-5. Publica la release con los paquetes adjuntos.
+2. Escribe la versión en `src-tauri/tauri.conf.json` (es la que nombra los paquetes), `package.json`,
+   `package-lock.json` y `src-tauri/Cargo.toml`.
+3. Compila: `.app` + `.dmg` universal en macOS; `.deb` + `.AppImage` en Linux (con el shim de `cp`
+   si hace falta).
+4. Hace commit, crea la etiqueta `vX.Y.Z` y la sube, y publica la release con sus paquetes;
+   `--attach` solo sube los de esa máquina.
 
 Para publicar necesita `gh` autenticado (`brew install gh` u `apt install gh`, y luego
 `gh auth login`) o, como alternativa, un `GITHUB_TOKEN` con permiso sobre el contenido del repo.
@@ -136,7 +170,8 @@ Sin ninguno de los dos, deja el commit y la etiqueta subidos y explica cómo ter
 
 ### Integración continua
 
-Opcional, y **de pago**: `.github/workflows/build.yml` compila en GitHub Actions, cada paquete en su sistema:
+Opcional, y **de pago**: `.github/workflows/build.yml` compila en GitHub Actions, cada paquete en su
+sistema:
 
 | Runner | Paquetes |
 |---|---|
@@ -155,22 +190,36 @@ como artefactos de la ejecución.
 
 ```
 src/
-  App.tsx               # estado global + layout (sidebar / chat / tools / composer)
+  App.tsx               # estado global + layout (sidebar / chat / ficha / composer)
+  components/           # Sidebar, Chat, Markdown, CodeBlock, Thinking, ToolCard,
+                        # ToolStatus, Dropdown, SearchBar, SessionStats,
+                        # SessionInfoPanel, SettingsDialog, OptionsMenu, Highlighted
   lib/pi.ts             # wrappers de invoke() Tauri + suscripción a eventos
-  components/           # Sidebar, Chat, ToolStatus
+  lib/export.ts         # conversación a Markdown / JSON
+  lib/search.ts         # índice y coincidencias de la búsqueda
+  lib/highlight.ts      # tramos a resaltar (sin acentos) y estilo del <mark>
+  lib/theme.ts          # tema claro/oscuro/sistema
+  lib/prefs.ts          # tamaño de fuente y anchos de panel persistidos
   backend/piBridge.ts   # SOURCE del sidecar (excluido de tsconfig; bundeado con esbuild)
   types.ts, utils.ts, index.css, main.tsx
 pi-bridge/piBridge.mjs  # GENERADO (esbuild) — no editar a mano
 src-tauri/
-  src/lib.rs            # Bridge: spawnea sidecar, protocolo, eventos
-  tauri.conf.json       # devUrl :1421, bundle deb+appimage, tema Dark
+  src/lib.rs            # Bridge: spawnea sidecar, protocolo, eventos, diálogos nativos
+  tauri.conf.json       # devUrl :1421, bundle deb+appimage
+  tauri.macos.conf.json # solo macOS: app+dmg, icns, externalBin node, firma ad hoc
+  Info.plist            # solo macOS: permisos TCC
+scripts/
+  release.sh            # compila y publica la release de la plataforma actual
+  macos-build.sh        # build universal en macOS
+  macos-fetch-node.mjs  # Node oficial empaquetado por arquitectura
 ```
 
 ## Notas
 
 - **API real del core Pi** (usada, sin APIs inventadas): `createAgentSession()`,
   `SessionManager.create/open/continueRecent/list`, `session.prompt()`,
-  `session.subscribe()`, `session.dispose()`, `session.getActiveToolNames()`.
+  `session.subscribe()`, `session.dispose()`, `session.getActiveToolNames()`,
+  `session.getSessionStats()` (contexto, tokens y coste del pie).
 - **Sesiones**: se leen del almacenamiento real de Pi (`~/.pi/agent/sessions/…`);
   el sidebar no fabrica datos.
 - **Shutdown graceful**: `shutdown` o cierre de stdin solo apaga el sidecar cuando no
