@@ -108,7 +108,7 @@ say "Plataforma: $PLATFORM | repositorio: $REPO | versión: $VERSION (etiqueta $
 
 if [ "$DRY_RUN" -eq 1 ]; then
   say "Simulación (no se modifica nada):"
-  printf '  - escribir %s en %s y %s\n' "$VERSION" "$CONF" "$PKG"
+  printf '  - escribir %s en %s, %s y package-lock.json\n' "$VERSION" "$CONF" "$PKG"
   if [ "$PLATFORM" = macos ]; then
     printf '  - node scripts/macos-fetch-node.mjs && bash scripts/macos-build.sh\n'
     printf '  - publicar: .app/…/dmg/*.dmg\n'
@@ -141,13 +141,16 @@ fi
 node -e '
 const fs = require("fs");
 const version = process.argv[1];
-for (const file of [process.argv[2], process.argv[3]]) {
+for (const file of process.argv.slice(2)) {
+  if (!fs.existsSync(file)) continue;
   const json = JSON.parse(fs.readFileSync(file, "utf8"));
   json.version = version;
+  // package-lock.json guarda la versión del proyecto en dos sitios.
+  if (json.packages && json.packages[""]) json.packages[""].version = version;
   fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
 }
-' "$VERSION" "$CONF" "$PKG"
-say "Versión $VERSION escrita en $CONF y $PKG"
+' "$VERSION" "$CONF" "$PKG" package-lock.json
+say "Versión $VERSION escrita en $CONF, $PKG y package-lock.json"
 
 # --- compilación ------------------------------------------------------------
 MARKER=$(mktemp)
@@ -199,7 +202,7 @@ for f in "${FILES[@]}"; do [ "$f" -nt "$MARKER" ] && FRESH+=("$f"); done
 rm -f "$MARKER"
 
 # --- commit, etiqueta y push ------------------------------------------------
-git add "$CONF" "$PKG"
+git add "$CONF" "$PKG" package-lock.json
 git commit -q -m "release: $TAG"
 git tag -a "$TAG" -m "Pi Harness $TAG"
 say "Commit y etiqueta $TAG creados; subiendo…"
