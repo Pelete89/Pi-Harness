@@ -74,14 +74,17 @@ async fn login_path() -> Option<String> {
     LOGIN_PATH
         .get_or_init(|| async {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
+            // `-i` además de `-l`: ~/.zshrc (p. ej. ~/.pi/agent/bin) solo se lee en shells
+            // interactivos. Los marcadores aíslan el PATH de lo que imprima el rc.
             let run = Command::new(&shell)
-                .args(["-lc", "printf %s \"$PATH\""])
+                .args(["-lic", "printf '__PATH__%s__PATH__' \"$PATH\""])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .output();
             match tokio::time::timeout(Duration::from_secs(5), run).await {
                 Ok(Ok(out)) if out.status.success() => {
-                    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    let s = text.split("__PATH__").nth(1).unwrap_or("").trim().to_string();
                     if s.is_empty() {
                         None
                     } else {
