@@ -508,6 +508,20 @@ async function makeSession(workspace: string, mode: SessionMode): Promise<void> 
   if (modelFallbackMessage) out({ type: "warn", message: modelFallbackMessage });
   session = s;
   bindEvents(s);
+
+  // Recursos cargados por el `DefaultResourceLoader` del SDK (skills de usuario,
+  // proyecto, `.agents/skills` y paquetes). Se registran en stderr y viajan en
+  // `ready` para la pestaña «Recursos» de Ajustes.
+  const loaded = s.resourceLoader.getSkills();
+  log(
+    `skills: ${loaded.skills.length}${
+      loaded.skills.length ? ` — ${loaded.skills.map((k) => `${k.name} (${sourceLabel(k)})`).join(", ")}` : ""
+    }`,
+  );
+  for (const d of loaded.diagnostics) {
+    log(`skill ${d.type}: ${d.message}${d.path ? ` · ${d.path}` : ""}`);
+  }
+
   out({
     type: "ready",
     sessionId: s.sessionId,
@@ -517,7 +531,29 @@ async function makeSession(workspace: string, mode: SessionMode): Promise<void> 
     tools: s.getActiveToolNames(),
     transcript: transcriptOf(s),
     stats: statsOf(s),
+    skills: loaded.skills.map((k) => ({
+      name: k.name,
+      description: k.description,
+      path: k.filePath,
+      baseDir: k.baseDir,
+      scope: k.sourceInfo.scope,
+      source: k.sourceInfo.source,
+      origin: k.sourceInfo.origin,
+      disableModelInvocation: k.disableModelInvocation,
+    })),
+    skillDiagnostics: loaded.diagnostics.map((d) => ({
+      type: d.type,
+      message: d.message,
+      path: d.path,
+    })),
   });
+}
+
+/** Etiqueta corta del origen de una skill (paquete, usuario, proyecto…). */
+function sourceLabel(skill: { sourceInfo: { scope: string; origin: string; source: string } }): string {
+  const info = skill.sourceInfo;
+  if (info.origin === "package") return info.source;
+  return info.scope === "user" ? "usuario" : info.scope === "project" ? "proyecto" : "temporal";
 }
 
 async function handlePrompt(text: string, behavior?: "steer" | "followUp"): Promise<void> {

@@ -25,6 +25,7 @@ import type {
   ProjectInfo,
   ReadyPayload,
   SessionInfo,
+  SessionResources,
   SessionStatsPayload,
   ToolState,
   UiMessage,
@@ -67,6 +68,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   /** Contexto usado, tokens y gasto de la sesión (evento `stats` del sidecar). */
   const [stats, setStats] = useState<SessionStatsPayload | null>(null);
+  /** Skills cargadas al abrir la sesión + avisos del cargador (`ready`); `null` = aún sin sesión. */
+  const [resources, setResources] = useState<SessionResources | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Aviso breve de la barra inferior (copiado, fichero guardado…). */
   const [notice, setNotice] = useState<string | null>(null);
@@ -162,6 +165,7 @@ export default function App() {
     setActivePath(r.sessionFile ?? null);
     setModel(r.model ?? null);
     setStats(r.stats ?? null);
+    setResources({ skills: r.skills ?? [], diagnostics: r.skillDiagnostics ?? [] });
     const transcript = r.transcript ?? [];
     setMessages(
       transcript.map((t): UiMessage =>
@@ -667,6 +671,8 @@ export default function App() {
         font={font}
         onFont={setFont}
         auth={auth}
+        resources={resources}
+        workspace={workspace}
         authBlockReason={
           busy
             ? "No se puede iniciar sesión mientras el agente está ocupado."

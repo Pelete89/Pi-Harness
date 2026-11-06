@@ -23,6 +23,9 @@ Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) y **macOS
   mayúsculas y acentos.
 - **Export de la conversación**: copiar como Markdown o guardar `.md` / `.json` con el diálogo nativo.
 - **Menú de opciones** (`⋮` en la cabecera): búsqueda, export, ajustes y conmutador de tema.
+- **Ajustes → Recursos**: skills que el core cargó para la sesión (usuario, proyecto, `.agents/skills`
+  y paquetes) con su descripción, origen y ruta copiable, más los diagnósticos del cargador
+  (`SKILL.md` inválidos, colisiones).
 - **Proveedores y credenciales** (`Ajustes → Proveedores`): lista los 42 proveedores con su estado
   real, permite conectar por **API key** u **OAuth** (flujos del `/login` del CLI: navegador,
   device code y pegar URL), **comprobar la clave antes de guardarla** con una petición mínima

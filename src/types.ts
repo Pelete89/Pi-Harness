@@ -147,6 +147,34 @@ export interface PiEvent {
   [key: string]: unknown;
 }
 
+/** Skill cargada por el `DefaultResourceLoader` del SDK (evento `ready`). */
+export interface SkillInfo {
+  name: string;
+  description: string;
+  /** Ruta del `SKILL.md`. */
+  path: string;
+  baseDir?: string;
+  scope: "user" | "project" | "temporary";
+  /** `npm:<paquete>` para skills de paquete; si no, el scope. */
+  source: string;
+  origin: "package" | "top-level";
+  /** Solo invocable con `/skill:nombre`: no se anuncia al modelo. */
+  disableModelInvocation?: boolean;
+}
+
+/** Aviso del cargador de recursos (`ResourceDiagnostic`). */
+export interface SkillDiagnostic {
+  type: "warning" | "error" | "collision";
+  message: string;
+  path?: string;
+}
+
+/** Recursos de la sesión (hoy: skills cargadas y sus diagnósticos). */
+export interface SessionResources {
+  skills: SkillInfo[];
+  diagnostics: SkillDiagnostic[];
+}
+
 /** Payload del evento `ready` del sidecar (también respuesta de pi_init cía). */
 export type ReadyPayload = {
   sessionId: string;
@@ -157,6 +185,10 @@ export type ReadyPayload = {
   transcript?: TranscriptEntry[];
   /** Estadísticas de la sesión (contexto, tokens, gasto). */
   stats?: SessionStatsPayload;
+  /** Skills cargadas para esta sesión (nombre, descripción, origen, ruta). */
+  skills?: SkillInfo[];
+  /** Avisos del cargador de skills (SKILL.md inválidos, colisiones…). */
+  skillDiagnostics?: SkillDiagnostic[];
   [key: string]: unknown;
 };
 

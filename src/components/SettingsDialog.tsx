@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, RotateCcw, X } from "lucide-react";
 import { DEFAULT_FONT, FONT_STEPS } from "../lib/prefs";
 import type { AuthFlowApi } from "../hooks/useAuthFlow";
+import type { SessionResources } from "../types";
 import LoginDialog from "./LoginDialog";
 import ProvidersPanel from "./ProvidersPanel";
+import ResourcesPanel from "./ResourcesPanel";
 
-type Tab = "general" | "providers";
+type Tab = "general" | "providers" | "resources";
 
 interface Props {
   open: boolean;
@@ -16,6 +18,10 @@ interface Props {
   auth: AuthFlowApi;
   /** Motivo por el que ahora mismo no se puede iniciar sesión (`null` = sí). */
   authBlockReason: string | null;
+  /** Skills cargadas y sus diagnósticos (payload `ready` del sidecar); `null` antes del primer `ready`. */
+  resources: SessionResources | null;
+  /** Workspace de la sesión (para explicar de dónde salen las skills de proyecto). */
+  workspace: string;
 }
 
 /**
@@ -33,6 +39,8 @@ export default function SettingsDialog({
   onFont,
   auth,
   authBlockReason,
+  resources,
+  workspace,
 }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<Tab>("general");
@@ -111,6 +119,9 @@ export default function SettingsDialog({
           <button role="tab" aria-selected={tab === "providers"} onClick={() => setTab("providers")} className={tabClass("providers")}>
             Proveedores
           </button>
+          <button role="tab" aria-selected={tab === "resources"} onClick={() => setTab("resources")} className={tabClass("resources")}>
+            Recursos
+          </button>
         </div>
 
         {tab === "general" ? (
@@ -184,8 +195,10 @@ export default function SettingsDialog({
               opciones.
             </p>
           </div>
-        ) : (
+        ) : tab === "providers" ? (
           <ProvidersPanel auth={auth} blockReason={authBlockReason} />
+        ) : (
+          <ResourcesPanel resources={resources} workspace={workspace} />
         )}
 
         {/* Pie */}
