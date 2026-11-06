@@ -30,8 +30,9 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 ├── scripts/
 │   ├── gen-icon.mjs            # genera src-tauri/icons/icon.png
 │   ├── stage-sidecar.mjs       # copia el sidecar y las deps de Pi a src-tauri/sidecar/ (lo llama build-sidecar)
-│   ├── macos-fetch-node.mjs    # (rama macos) Node oficial 22.23.4 por arquitectura → src-tauri/binaries/ (+ lipo)
-│   └── macos-build.sh          # (rama macos) PATH fijo + Node empaquetado + tauri build universal
+│   ├── macos-fetch-node.mjs    # Node oficial 22.23.4 por arquitectura → src-tauri/binaries/ (+ lipo)
+│   ├── macos-build.sh          # macOS: PATH fijo + Node empaquetado + tauri build universal
+│   └── release.sh              # compila y publica la release en la plataforma actual (ver NOTES)
 ├── src/
 │   ├── main.tsx                # React bootstrap
 │   ├── App.tsx                 # estado global + efectos + layout (sidebar/chat/tools/composer)
@@ -54,11 +55,11 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 └── src-tauri/
     ├── Cargo.toml              # tauri 2, tokio, tauri-plugin-dialog 2.8, tauri-plugin-opener 2.7
     ├── tauri.conf.json         # devUrl :1421, ventana 1280×820, bundle deb+appimage, resources sidecar/
-    ├── tauri.macos.conf.json   # (rama macos) app+dmg, icns, externalBin node, firma ad hoc, macOS 11+
-    ├── Info.plist              # (rama macos) permisos TCC de Escritorio, Documentos y Descargas
+    ├── tauri.macos.conf.json   # solo macOS: app+dmg, icns, externalBin node, firma ad hoc, macOS 11+
+    ├── Info.plist              # solo macOS: permisos TCC de Escritorio, Documentos y Descargas
     ├── build.rs
     ├── capabilities/default.json # core:default para la ventana main
-    ├── icons/                  # icon.png (Linux); icon.icns (macOS, rama macos)
+    ├── icons/                  # icon.png (Linux); icon.icns (macOS)
     ├── binaries/               # GENERADO (ignorado): Node empaquetado, lo prepara macos-fetch-node.mjs
     ├── sidecar/                # GENERADO (ignorado): pi-bridge + node_modules de Pi (stage-sidecar.mjs)
     └── src/
@@ -75,11 +76,14 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 | Run (dev) | `npm run tauri-dev` (build-sidecar + `tauri dev`) |
 | Typecheck | `npx tsc --noEmit` |
 | Build (frontend) | `npm run build` (`tsc && vite build`) |
-| Build (production) | `npm run tauri-build` (sidecar + `tauri build` → deb/appimage). Requiere el shim GNU cp en PATH (ver NOTES) |
+| Build (production, Linux) | `npm run tauri-build` (sidecar + `tauri build` → deb/appimage). Requiere el shim GNU `cp` en PATH (ver NOTES) |
 | Check (Rust) | `cd src-tauri && cargo check` |
 | Regenerate icon | `npm run gen-icon` |
-| Node empaquetado (macOS, rama `macos`) | `node scripts/macos-fetch-node.mjs` (una vez; lo necesitan `tauri dev` y `tauri build`) |
-| Build macOS (rama `macos`) | `scripts/macos-build.sh` (universal, .app + .dmg); `TARGET=aarch64-apple-darwin scripts/macos-build.sh` para arm64 |
+| Node empaquetado (macOS) | `node scripts/macos-fetch-node.mjs` (una vez; lo necesitan `tauri dev` y `tauri build`) |
+| Build (production, macOS) | `scripts/macos-build.sh` (universal, .app + .dmg); `TARGET=aarch64-apple-darwin scripts/macos-build.sh` para arm64 |
+| Release: crear | `scripts/release.sh --version X.Y.Z` (o sin `--version` para que pregunte) |
+| Release: adjuntar en la otra plataforma | `git pull && scripts/release.sh --attach` |
+| Release: simular / sin publicar | `scripts/release.sh --dry-run` · `scripts/release.sh --no-publish` |
 
 No hay suite de tests. Verificación = `npm run build` + `cargo check` + arrancar `npm run tauri-dev` y comprobar el log (ver NOTES).
 
@@ -152,4 +156,18 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **No automatizar el teclado en la app con sesiones reales**: la app restaura la última sesión al arrancar y un Return envía el prompt al modelo de esa sesión. Para pruebas de UI usa una carpeta y una sesión de prueba, o hazlas a mano.
 * **Simular el arranque desde el Dock**: `env -i HOME="$HOME" /usr/bin/open "<ruta>/Pi Harness.app"` lanza la app con el entorno mínimo de launchd; `ps -Ewwo command= -p <pid>` muestra su entorno. Para salir: `osascript -e 'tell application "Pi Harness" to quit'` (⌘Q). Para cerrar la ventana, System Events (`process "pi-harness"`, necesita permiso de accesibilidad); la app no es scriptable para cerrar ventanas.
 * **Rebote elástico en WKWebView**: si el documento se desplaza al hacer scroll al final de un contenedor, el rebote de macOS se propaga a la ventana. Por eso `html, body, #root` tienen `overflow: hidden; overscroll-behavior: none` y los contenedores de scroll (chat, sidebar) llevan `overscroll-contain`. Un contenedor nuevo con scroll debe llevar `overscroll-contain`.
-* **Control de versiones**: repo git local (sin remoto); ramas `main`, `m1-plataforma` (M1, pendiente de prueba en Linux) y `macos` (worktree `../pi-harness-macos`). Copia de seguridad con `git bundle`. Identidad de commit local: `pelete <pelete@localhost>` (ajustar con `git config user.email`).
+* **Entornos de compilación**: hay dos máquinas y cada una compila sus paquetes (no hay compilación cruzada).
+  * **macOS** (arm64, macOS 27): build y releases de `.app`/`.dmg`. Rust vía Homebrew rustup; el Node de la app es el oficial 22.23.4 que descarga `macos-fetch-node.mjs`.
+  * **Linux** (Ubuntu 26.10 x86_64, hostname `pelete-EliteMini-Series`): build y releases de `.deb`/`.AppImage`. Node del sistema (24.19, cumple `>=22.19`), `npm` de apt, Rust por rustup en `~/.cargo`, GTK 3 y webkit2gtk-4.1 por apt. La IP es dinámica: el 2026-11-06 pasó de `192.168.1.138` a `192.168.1.140` al cambiar el adaptador de red. Si deja de responder, comprobar la IP antes de tocar nada de SSH.
+  * El repo clonado en Linux está en `~/Pi-Harness`; las builds dejan `target/` con bundles de versiones anteriores (el script los ignora, ver abajo).
+* **Releases: flujo de dos pasos** (`scripts/release.sh`). Una release es única y lleva los paquetes de las dos plataformas, así que una máquina la crea y la otra adjunta:
+  1. `scripts/release.sh --version X.Y.Z` → valida la versión, la escribe en **cuatro** ficheros (`src-tauri/tauri.conf.json`, `package.json`, `package-lock.json` y la línea `version` de `[package]` en `src-tauri/Cargo.toml`), compila, commitea (`release: vX.Y.Z`), etiqueta y crea la release con sus paquetes.
+  2. En la otra máquina: `git pull && scripts/release.sh --attach` → comprueba que el repo está al día y que la etiqueta existe en el remoto, compila y sube sus paquetes (`gh release upload --clobber`).
+  * Requiere rama `main` limpia. `--attach` no cambia versión ni commitea.
+  * Solo se suben los paquetes **más recientes que un fichero marcador** creado antes de compilar: así no se publican bundles antiguos que quedan en `target/`.
+  * Publicación: usa `gh` si está autenticado; si no, la API de GitHub con `GITHUB_TOKEN`. `gh` está instalado y autenticado en las dos máquinas. La clave SSH sirve para Git, pero **no** para crear releases.
+  * `--dry-run` muestra el plan sin tocar nada; `--no-publish` compila y etiqueta sin crear la release.
+* **Cuidado con `$VAR…` en bash**: los puntos suspensivos pegados al nombre de la variable se leen como parte de él (`$PLATFORM…` → «unbound variable»). Usar `${VAR}…`.
+* **GitHub Actions: solo manual**. `.github/workflows/build.yml` compila en Actions, pero **cuesta dinero** (macOS 0,062 USD/min; GitHub Free incluye 12 USD/mes de cómputo y 500 MB de artefactos). Solo se dispara con `workflow_dispatch`, nunca al etiquetar, a propósito: las releases se hacen con `scripts/release.sh`.
+* **`~/.ssh/known_hosts`: no borrar entradas sin pedir permiso**. Al cambiar de IP una máquina se añade la nueva y se conservan las anteriores; la decisión de limpiar es del usuario.
+* **Control de versiones**: remoto privado `Pelete89/Pi-Harness` (GitHub, por SSH). Ramas `main`, `m1-plataforma` y `macos` apuntan al mismo commit y se mantienen sincronizadas; los worktrees son `../pi-harness-macos` (rama `macos`) y el principal (rama `main`). Identidad de commit: `pelete <g3spelete@gmail.com>` (el historial se reescribió con ella antes del primer push).
