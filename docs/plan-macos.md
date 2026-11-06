@@ -313,13 +313,30 @@ Solo si se decide distribuir a terceros. Requiere Apple Developer Program (99 US
 |---|---|---|
 | M5.1 | Decidido | D-M6 (a): barra de título estándar. `titleBarStyle: Overlay` queda como mejora opcional, sin cambios. |
 | M5.2 | Revisado; visual pendiente | Los scrollbars personalizados (`::-webkit-scrollbar`) también aplican en WKWebView. La fuente cae en `system-ui` (SF) al no existir Inter ni Cantarell en macOS. Falta comprobarlo en una captura. |
-| M5.3 | Pendiente (manual) | Copiar un bloque con un clic real: `navigator.clipboard` exige gesto de usuario y no se puede simular desde aquí. |
+| M5.3 | Pendiente (manual) | Copiar un bloque con un clic real. `navigator.clipboard` exige gesto de usuario. Procedimiento en la sección siguiente. |
 | M5.4 | No aplica | No hay atajos Ctrl/Cmd en el código (solo Enter y Escape en el compositor y los desplegables). |
 | M5.5 | Verificado | Menú por defecto intacto: `Pi Harness, File, Edit, View, Window, Help`. Edit incluye Undo, Cut, Copy, Paste y Select All. ⌘Q cierra la app (M3). |
-| M5.6 | Pendiente (manual) | Capturas de referencia siguiendo el procedimiento de AGENTS.md (ventana, no pantalla completa). |
+| M5.6 | Pendiente (manual) | Capturas de referencia de la ventana, no de la pantalla completa. Hay que usar una sesión de prueba sin datos personales. |
 | M6.1 | Hecho | README: requisitos de macOS, Node ≥ 22.19, `macos-fetch-node.mjs`, `macos-build.sh`, orden de búsqueda de Node y del sidecar. |
 | M6.2 | Hecho | AGENTS.md: estructura (scripts y `src-tauri`), comandos de macOS, notas de Node y PATH, binarios generados, configuración por plataforma, firma ad hoc y simulación del Dock. Corrige las notas que M1 dejó desactualizadas (GTK, `xdg-open`, resolución del sidecar, cierre al cerrar la ventana). |
 | M6.3 | Hecho | Este documento. |
+
+
+**Verificado en esta ronda (macOS):**
+- **M1.5 (diálogo de carpetas):** el selector nativo aparece como hoja de la ventana, con el título «Elegir directorio del proyecto». Comprobado con System Events. La selección y el cambio de proyecto quedan pendientes de prueba manual.
+- **M5.2 (tipografía y layout):** en una captura de la ventana, la barra de título estándar, los semáforos y la fuente se ven bien. Los scrollbars no se han visto porque no hay contenido desplazable en ese momento.
+- **Captura de la ventana:** `screencapture -x -R<x,y,w,h>` con la posición y el tamaño de la ventana leídos por System Events funciona.
+
+**Incidente durante M5 (corregido):** para preparar la prueba de copiar, escribí un prompt con el teclado simulado, y la app tenía abierta una sesión real (`01a19e39`) en vez de una de prueba. El modelo de esa sesión no respondió (timeout y error de conexión) y el prompt quedó registrado. Lo corregí así: se paró la app, se guardó una copia en `~/pi-harness-session-backup/`, se quitaron las 9 líneas que añadió la prueba (la línea 158, un `system` de Pi, y de la 159 a la 166, mi mensaje, los errores del asistente y dos `context_edit`), se comprobó la cadena de `parentId` y la hoja quedó en `baf4d6ac`. Lo que aprendo: no automatizar el teclado en sesiones reales. La app restaura la última sesión al arrancar y un Return envía el prompt.
+
+**Procedimiento manual para M5.3 (copiar un bloque, 2 minutos):**
+1. Abre la app y crea una sesión nueva en una carpeta de prueba (`AÑADIR` → carpeta vacía; `NUEVA SESIÓN`).
+2. Escribe: «Responde solo con un bloque de código Python (fenced) que imprima hola».
+3. Cuando aparezca el bloque, pulsa el botón de copiar de su cabecera.
+4. En Terminal ejecuta `pbpaste`. Debe salir el código sin las marcas ``` ni la cabecera.
+5. Borra la carpeta de prueba y la sesión cuando termines.
+
+**Procedimiento manual para M5.6:** con la app en una sesión de prueba, `screencapture -l $(…id de la ventana…)` o el selector de ventana (`⌘⇧4` y espacio) sobre «PI // HARNESS». Guárdalas en `docs/capturas-macos/`.
 
 ## 6. Riesgos
 
@@ -396,7 +413,7 @@ Después, **M1** en `main`, que es el cambio compartido. Se valida en el Mac y e
 | M5 | Parcial: 4 decididas o verificadas; 2 pendientes de prueba manual (clipboard y capturas). |
 | M6 | Completada |
 
-**Pendiente de prueba manual en macOS:** copiar un bloque de código con clic real (M5.3), revisar la fuente y los scrollbars en una captura (M5.2) y capturas de referencia (M5.6).
+**Pendiente de prueba manual en macOS:** copiar un bloque de código con clic real (M5.3, procedimiento en §Resultados de M5 y M6) y capturas de referencia (M5.6). La fuente y el layout ya están verificados en captura (M5.2); faltan los scrollbars con contenido desplazable.
 
 **Pendiente en Linux, al terminar todas las fases:** `npm ci`, `cargo check`, `tauri dev` (diálogo de carpetas, enlaces, cierre sin sidecar huérfano), `tauri build` con `sidecar/` en los recursos, y las correcciones de M1 posteriores a la prueba previa (`login_path` con `-lic`, `EXE_DIR`, timeout de `node -v`).
 
