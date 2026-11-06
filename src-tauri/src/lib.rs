@@ -18,7 +18,7 @@
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -174,10 +174,8 @@ async fn resolve_node(path_env: &str) -> Result<(PathBuf, String), String> {
     }
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("node"));
-        }
+    if let Some(Some(dir)) = EXE_DIR.get() {
+        candidates.push(dir.join("node"));
     }
     if let (Some(t), Ok(cwd)) = (host_triple(), std::env::current_dir()) {
         candidates.push(cwd.join("src-tauri/binaries").join(format!("node-{t}")));
@@ -649,7 +647,17 @@ fn stop_sidecar(app: &AppHandle) {
     });
 }
 
+/// Directorio absoluto del ejecutable, fijado al arrancar. Si el usuario lanza la app con una
+/// ruta relativa, fijarlo después de que la app pueda cambiar de directorio daría una ruta inválida.
+static EXE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+
 pub fn run() {
+    EXE_DIR.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.canonicalize().ok())
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+    });
     let app = tauri::Builder::default()
         .manage(Arc::new(Mutex::new(Bridge::new())))
         .plugin(tauri_plugin_dialog::init())
