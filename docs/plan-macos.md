@@ -167,6 +167,30 @@ Objetivo: que `cargo check` pase en macOS **sin romper Linux**. No añade nada d
 
 ---
 
+**Resultados de M1 (rama `m1-plataforma`, pendiente de validación en Linux antes de mergear a `main`)**
+
+| Tarea | Estado | Nota |
+|---|---|---|
+| M1.1 | Hecho, con desviación | `gtk` se elimina del todo, no se pone bajo `cfg`: tras M1.5 ya no lo usa código propio. Sigue en `Cargo.lock` solo como dependencia de `rfd` en Linux. |
+| M1.2 | Hecho, con desviación | Orden de D-M3 implementado. Se cachea el PATH de login, no la resolución de Node (son unas pocas ejecuciones de `node -v` por `pi_init`). |
+| M1.3 | Hecho | En `tauri dev`, Tauri copia `sidecar/` a `target/debug/sidecar/` y el bridge se carga desde ahí (visto en el log). |
+| M1.4 | Hecho, con desviación | Plugins solo desde Rust: no hacen falta paquetes npm ni permisos de plugin. La API Rust de `open_url` no pasa por el ámbito de permisos (comprobado en la fuente de `tauri-plugin-opener` 2.7.2). `capabilities/default.json` con `core:default`. |
+| M1.5 | Hecho | `DialogExt` con `set_parent`, `set_directory` y `pick_folder`. Pendiente: prueba manual del diálogo. |
+| M1.6 | Hecho | `OpenerExt::open_url`; se mantiene la validación de esquemas. Pendiente: prueba manual de un enlace. |
+| M1.7 | Hecho, con desviación | Excluye también `*.map` y `*.d.ts` (46 MB que no se ejecutan). Resultado: 123 paquetes, **62,8 MB**. Verificado: el bridge copiado fuera del proyecto arranca y responde `ready`. |
+| M1.8 | Hecho | `bundle.resources: ["sidecar/"]` en el archivo común. |
+| M1.9 | Hecho, verificación parcial | `RunEvent::Exit` → `stop_sidecar`. Verificado: `SIGTERM` a la app → el sidecar termina al cerrarse su stdin (`stdin cerrado, apagando`). Pendiente manual: ⌘Q y cerrar la última ventana (el binario de `tauri dev` no es un `.app` y no responde a AppleScript). |
+| M1.10 | Hecho, verificación parcial | El hijo recibe el PATH del shell de login con fallbacks. Pendiente: que el agente ejecute `git status` lanzado desde el Dock (requiere el `.app` de M3). |
+| M1.11 | Hecho | `src-tauri/gen/` desversionado (`git rm --cached`); `.gitignore` con `gen/`, `sidecar/` y `binaries/`. |
+| M1.12 | Hecho | Comentario de `main.rs` actualizado. |
+
+**Verificación M1 en macOS**
+- `cargo check` correcto (antes fallaba por `gtk`).
+- `npm run build` y `npm run build-sidecar` correctos.
+- `tauri dev` arranca: Node resuelto a `/opt/homebrew/bin/node` (v22.23.4), `ready`, modelos, sesiones y proyectos cargados.
+- Pendiente en Linux: `npm ci`, `cargo check`, `tauri dev`, diálogo de carpetas del plugin (GTK), apertura de enlaces, que no quede ningún sidecar huérfano y que `tauri build` incluya `sidecar/`.
+- Tras mergear, `src-tauri/gen/` desaparece de la copia de Linux al hacer `pull` y se regenera en el build.
+
 ### M2 — Configuración macOS (rama `macos`)
 
 - [ ] **M2.1** Crear `src-tauri/tauri.macos.conf.json` (D-M12). Recordar que **los arrays se reemplazan** (R-8):

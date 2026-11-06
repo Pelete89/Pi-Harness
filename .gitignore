@@ -4,3 +4,7 @@ src-tauri/target
 pi-bridge/*.mjs
 *.log
 .DS_Store
+# Generados (M1.11): esquemas de Tauri, staging del sidecar y binarios empaquetados
+src-tauri/gen/
+src-tauri/sidecar/
+src-tauri/binaries/

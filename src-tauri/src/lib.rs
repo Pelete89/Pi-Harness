@@ -5,9 +5,10 @@
 //!   [React frontend] --invoke()--> [comandos Rust] --JSON/stdio--> [sidecar Node]
 //!   [React frontend] <--emit()--- [Tauri events]  <--JSON/stdio--- [core de Pi]
 //!
-//! El sidecar (`pi-bridge/piBridge.mjs`, compilado desde `src/backend/piBridge.ts`)
-//! aloja el core nativo `@earendil-works/pi-coding-agent`. Este módulo lo gestiona
-//! como proceso hijo y retransmite sus eventos al frontend.
+//! El sidecar (`sidecar/pi-bridge/piBridge.mjs`, compilado desde `src/backend/piBridge.ts`
+//! y empaquetado con sus dependencias por `scripts/stage-sidecar.mjs`) aloja el core nativo
+//! `@earendil-works/pi-coding-agent`. Este módulo lo gestiona como proceso hijo y retransmite
+//! sus eventos al frontend.
 //!
 //! Los comandos que (re)crean la sesión (`pi_init`, `pi_new_session`,
 //! `pi_open_session`) bloquean hasta que el sidecar emite `ready` y devuelven
@@ -15,15 +16,17 @@
 //! eventos se usa solo para el streaming en vivo).
 
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, OnceCell};
 
 pub struct Bridge {
     child: Option<Child>,
@@ -60,26 +63,166 @@ impl Bridge {
     }
 }
 
-fn node_bin() -> Result<String, String> {
-    std::env::var("PI_NODE_BIN").or_else(|_| Ok("node".to_string()))
+/// Versión mínima de Node que exige Pi (`engines`: `>=22.19.0`).
+const MIN_NODE: (u32, u32, u32) = (22, 19, 0);
+
+/// PATH del shell de login del usuario, calculado una vez. Las apps lanzadas desde
+/// el Dock o el Finder no heredan el PATH de la terminal (D-M9).
+static LOGIN_PATH: OnceCell<Option<String>> = OnceCell::const_new();
+
+async fn login_path() -> Option<String> {
+    LOGIN_PATH
+        .get_or_init(|| async {
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
+            let run = Command::new(&shell)
+                .args(["-lc", "printf %s \"$PATH\""])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output();
+            match tokio::time::timeout(Duration::from_secs(5), run).await {
+                Ok(Ok(out)) if out.status.success() => {
+                    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if s.is_empty() {
+                        None
+                    } else {
+                        Some(s)
+                    }
+                }
+                _ => None,
+            }
+        })
+        .await
+        .clone()
 }
 
-fn bridge_script() -> Result<PathBuf, String> {
+/// PATH con el que se lanza el sidecar y, por tanto, el que ven las herramientas del
+/// agente (`git`, `rg`, `npm`…). Parte del PATH de shell de login y añade los
+/// directorios típicos del sistema por si el shell no los trae.
+async fn sidecar_path() -> String {
+    let base = match login_path().await {
+        Some(p) => p,
+        None => std::env::var("PATH").unwrap_or_default(),
+    };
+    let mut parts: Vec<String> = base
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    for extra in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        if !parts.iter().any(|p| p == extra) {
+            parts.push(extra.to_string());
+        }
+    }
+    parts.join(":")
+}
+
+/// Triple del host para localizar el Node empaquetado en desarrollo (`src-tauri/binaries/`).
+fn host_triple() -> Option<&'static str> {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("aarch64-apple-darwin")
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Some("x86_64-apple-darwin")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("x86_64-unknown-linux-gnu")
+    } else {
+        None
+    }
+}
+
+fn parse_node_version(s: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = s.strip_prefix('v')?.split('.').map(|p| p.parse::<u32>().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+/// Ejecuta `<node> -v` con el PATH del sidecar y devuelve la versión si cumple el mínimo.
+async fn node_version(node: &Path, path_env: &str) -> Option<String> {
+    let run = Command::new(node)
+        .arg("-v")
+        .env("PATH", path_env)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    let out = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .ok()?
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let v = parse_node_version(&text)?;
+    (v >= MIN_NODE).then_some(text)
+}
+
+/// Localiza el binario de Node y comprueba que cumple la versión de Pi (D-M3).
+/// Orden: `PI_NODE_BIN` → Node empaquetado junto al ejecutable (`Contents/MacOS/node`) →
+/// `src-tauri/binaries/` (desarrollo) → cada directorio del PATH de sidecar →
+/// rutas típicas. Devuelve la ruta y la versión para el log.
+async fn resolve_node(path_env: &str) -> Result<(PathBuf, String), String> {
+    if let Ok(p) = std::env::var("PI_NODE_BIN") {
+        let p = PathBuf::from(p);
+        return match node_version(&p, path_env).await {
+            Some(v) => Ok((p, v)),
+            None => Err(format!(
+                "PI_NODE_BIN={} no existe o no es Node ≥ 22.19",
+                p.display()
+            )),
+        };
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("node"));
+        }
+    }
+    if let (Some(t), Ok(cwd)) = (host_triple(), std::env::current_dir()) {
+        candidates.push(cwd.join("src-tauri/binaries").join(format!("node-{t}")));
+        candidates.push(cwd.join("binaries").join(format!("node-{t}")));
+    }
+    for dir in path_env.split(':').filter(|s| !s.is_empty()) {
+        candidates.push(PathBuf::from(dir).join("node"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(PathBuf::from(home).join(".local/share/pi-node/current/bin/node"));
+    }
+    candidates.push(PathBuf::from("/opt/homebrew/bin/node"));
+    candidates.push(PathBuf::from("/usr/local/bin/node"));
+
+    for c in candidates {
+        if !c.is_file() {
+            continue;
+        }
+        if let Some(v) = node_version(&c, path_env).await {
+            return Ok((c, v));
+        }
+    }
+    Err("No se encontró Node ≥ 22.19. Instálalo o define PI_NODE_BIN.".to_string())
+}
+
+/// Localiza el `piBridge.mjs` del sidecar: override por entorno, después el staging
+/// dentro de la app (`Contents/Resources/sidecar/`) y, por último, rutas de desarrollo.
+fn bridge_script(app: &AppHandle) -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("PI_BRIDGE_PATH") {
         return Ok(PathBuf::from(p));
     }
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let candidates = [
-        cwd.join("pi-bridge").join("piBridge.mjs"),
-        cwd.join("..").join("pi-bridge").join("piBridge.mjs"),
-    ];
-    for c in &candidates {
-        if c.exists() {
-            return Ok(c.to_path_buf());
-        }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(res) = app.path().resource_dir() {
+        candidates.push(res.join("sidecar/pi-bridge/piBridge.mjs"));
     }
-    Err("piBridge.mjs no encontrado — ejecuta `npm run build-sidecar` o define PI_BRIDGE_PATH"
-        .to_string())
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("src-tauri/sidecar/pi-bridge/piBridge.mjs"));
+        candidates.push(cwd.join("sidecar/pi-bridge/piBridge.mjs"));
+        candidates.push(cwd.join("pi-bridge/piBridge.mjs"));
+        candidates.push(cwd.join("../pi-bridge/piBridge.mjs"));
+    }
+    candidates
+        .into_iter()
+        .find(|c| c.exists())
+        .ok_or_else(|| {
+            "piBridge.mjs no encontrado — ejecuta `npm run build-sidecar` o define PI_BRIDGE_PATH"
+                .to_string()
+        })
 }
 
 async fn send_line(stdin: &mut ChildStdin, value: &Value) -> Result<(), String> {
@@ -179,10 +322,12 @@ async fn pi_init(
     bridge: State<'_, Arc<Mutex<Bridge>>>,
     workspace: String,
 ) -> Result<Value, String> {
-    let node = node_bin()?;
-    let script = bridge_script()?;
+    let path_env = sidecar_path().await;
+    let (node, node_version) = resolve_node(&path_env).await?;
+    let script = bridge_script(&app)?;
     eprintln!(
-        "[bridge] pi_init: workspace={workspace} node={node} script={}",
+        "[bridge] pi_init: workspace={workspace} node={} ({node_version}) script={}",
+        node.display(),
         script.display()
     );
 
@@ -201,11 +346,13 @@ async fn pi_init(
 
     let mut child = Command::new(&node)
         .arg(&script)
+        .env("PATH", &path_env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
+        .kill_on_drop(true)
         .spawn()
-        .map_err(|e| format!("no se pudo lanzar el sidecar node ({node}): {e}"))?;
+        .map_err(|e| format!("no se pudo lanzar el sidecar node ({}): {e}", node.display()))?;
 
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
@@ -238,7 +385,7 @@ async fn pi_init(
 }
 
 /// Envía un prompt a `session.prompt()`. Si la sesión está ocupada,
-/// `behavior` declara "steer" (interrompe) o "followUp" (cola).
+/// `behavior` declara "steer" (interrumpe) o "followUp" (cola).
 #[tauri::command]
 async fn pi_send_prompt(
     bridge: State<'_, Arc<Mutex<Bridge>>>,
@@ -445,41 +592,24 @@ async fn pi_shutdown(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String
     send_line(stdin, &json!({ "cmd": "shutdown" })).await
 }
 
-/// Abre el diálogo nativo (GTK) para elegir una carpeta y devuelve su ruta.
-/// `None` si el usuario cancela. El diálogo tiene que correr en el hilo de GTK.
+/// Abre el diálogo nativo de carpetas (plugin `dialog`: NSOpenPanel en macOS, GTK en Linux)
+/// y devuelve la ruta elegida. `None` si el usuario cancela.
 #[tauri::command]
 async fn pi_pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<String>, String> {
     let (tx, rx) = oneshot::channel::<Option<String>>();
-    // La ventana principal hace de padre: el diálogo sale modal y centrado.
-    let parent = app.get_webview_window("main");
-    app.run_on_main_thread(move || {
-        use gtk::prelude::*;
-        let parent = parent.and_then(|w| w.gtk_window().ok());
-        let dialog = gtk::FileChooserDialog::with_buttons(
-            Some("Elegir directorio del proyecto"),
-            parent.as_ref(),
-            gtk::FileChooserAction::SelectFolder,
-            &[
-                ("Cancelar", gtk::ResponseType::Cancel),
-                ("Elegir", gtk::ResponseType::Accept),
-            ],
-        );
-        dialog.set_modal(true);
-        if let Some(dir) = start.as_ref() {
-            let _ = dialog.set_current_folder(dir);
-        }
-        let accepted = dialog.run() == gtk::ResponseType::Accept;
-        let picked = if accepted {
-            dialog
-                .filename()
-                .map(|p| p.to_string_lossy().to_string())
-        } else {
-            None
-        };
-        dialog.close();
-        let _ = tx.send(picked);
-    })
-    .map_err(|e| format!("no se pudo abrir el diálogo: {e}"))?;
+    let mut dialog = app.dialog().file().set_title("Elegir directorio del proyecto");
+    if let Some(parent) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&parent);
+    }
+    if let Some(dir) = start.as_deref() {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_folder(move |picked| {
+        let path = picked
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().to_string());
+        let _ = tx.send(path);
+    });
 
     match tokio::time::timeout(Duration::from_secs(600), rx).await {
         Ok(Ok(path)) => Ok(path),
@@ -491,22 +621,36 @@ async fn pi_pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<
 /// Abre un enlace en el navegador del sistema (los clics del chat no deben
 /// navegar dentro de la webview). Solo se admiten esquemas de navegación.
 #[tauri::command]
-fn pi_open_url(url: String) -> Result<(), String> {
-    let lower = url.trim().to_lowercase();
+fn pi_open_url(app: AppHandle, url: String) -> Result<(), String> {
+    let trimmed = url.trim().to_string();
+    let lower = trimmed.to_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")) {
         return Err(format!("esquema de URL no permitido: {url}"));
     }
-    eprintln!("[bridge] open_url: {url}");
-    std::process::Command::new("xdg-open")
-        .arg(url.trim())
-        .spawn()
-        .map(|_| ())
+    eprintln!("[bridge] open_url: {trimmed}");
+    app.opener()
+        .open_url(trimmed, None::<String>)
         .map_err(|e| format!("no se pudo abrir el enlace: {e}"))
 }
 
+/// Termina el sidecar al salir de la app (D-M10). Usa `block_on` para esperar el lock
+/// aunque haya un comando en vuelo; `kill_on_drop` cubre el resto.
+fn stop_sidecar(app: &AppHandle) {
+    let bridge = app.state::<Arc<Mutex<Bridge>>>();
+    tauri::async_runtime::block_on(async {
+        let mut g = bridge.lock().await;
+        if let Some(mut child) = g.child.take() {
+            let _ = child.start_kill();
+        }
+        g.stdin = None;
+    });
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(Arc::new(Mutex::new(Bridge::new())))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             pi_init,
             pi_send_prompt,
@@ -523,6 +667,12 @@ pub fn run() {
             pi_open_url,
             pi_pick_folder
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            stop_sidecar(handle);
+        }
+    });
 }

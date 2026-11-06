@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "Capacidades de la ventana principal (eventos y núcleo de Tauri; los comandos propios no requieren permiso)",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
