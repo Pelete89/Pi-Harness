@@ -145,16 +145,25 @@ async fn node_version(node: &Path, path_env: &str) -> Option<String> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();
-    let out = tokio::time::timeout(Duration::from_secs(5), run)
-        .await
-        .ok()?
-        .ok()?;
-    if !out.status.success() {
+    // 20 s: la primera ejecución de un binario recién creado tarda varios segundos
+    // (comprobación de macOS). Con 5 s se descartaba el Node empaquetado en silencio.
+    let out = match tokio::time::timeout(Duration::from_secs(20), run).await {
+        Ok(Ok(out)) if out.status.success() => out,
+        _ => {
+            eprintln!("[bridge] {}: no responde a `-v`, se descarta", node.display());
+            return None;
+        }
+    };
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let Some(v) = parse_node_version(&text) else {
+        eprintln!("[bridge] {}: versión no reconocida ({text}), se descarta", node.display());
+        return None;
+    };
+    if v < MIN_NODE {
+        eprintln!("[bridge] {}: {text} < 22.19, se descarta", node.display());
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let v = parse_node_version(&text)?;
-    (v >= MIN_NODE).then_some(text)
+    Some(text)
 }
 
 /// Localiza el binario de Node y comprueba que cumple la versión de Pi (D-M3).
