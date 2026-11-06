@@ -173,7 +173,7 @@ export default function Sidebar(p: Props) {
         HILOS ({p.sessions.length})
       </div>
 
-      <div className="mt-1 flex-1 overflow-y-auto pb-2">
+      <div className="mt-1 flex-1 overflow-y-auto overscroll-contain pb-2">
         {p.sessions.length === 0 && (
           <div className="px-4 py-2 text-xs text-zinc-600">Sin sesiones en este workspace.</div>
         )}
