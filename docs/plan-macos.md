@@ -188,7 +188,8 @@ Objetivo: que `cargo check` pase en macOS **sin romper Linux**. No añade nada d
 - `cargo check` correcto (antes fallaba por `gtk`).
 - `npm run build` y `npm run build-sidecar` correctos.
 - `tauri dev` arranca: Node resuelto a `/opt/homebrew/bin/node` (v22.23.4), `ready`, modelos, sesiones y proyectos cargados.
-- Pendiente en Linux: `npm ci`, `cargo check`, `tauri dev`, diálogo de carpetas del plugin (GTK), apertura de enlaces, que no quede ningún sidecar huérfano y que `tauri build` incluya `sidecar/`.
+- **Linux (validado el 2026-11-06 en Ubuntu 26.10 x86_64, 192.168.1.138)**: `npm ci` (261 paquetes), `npm run build`, `npm run build-sidecar` (staging de 62,8 MB) y `cargo check` → **rc=0**. Sidecar suelto con `node pi-bridge/piBridge.mjs` → `ready`. `tauri build` → `.deb` correcto (18,5 MB, con `sidecar/` incluido: 85 MB en `/usr/lib/Pi Harness/sidecar`); AppImage falla sin el shim de `cp` de GNU y funciona con él (`~/.local/lib/coreutils-gnu-shim/bin/cp` → `/usr/bin/gnucp`), como ya decía AGENTS.md. La app instalada desde el `.deb` arranca en la sesión Wayland: Node resuelto a `/usr/bin/node` (v24.19.0), sidecar desde `/usr/lib/Pi Harness/sidecar`, `ready` correcto; el sidecar recibe el PATH de login (con `~/.cargo/bin` y `~/.pi/agent/bin`) y el agente ve `git`; `SIGTERM` a la app no deja ningún sidecar huérfano.
+- **Pendiente en Linux (manual, con ratón)**: diálogo de carpetas del plugin (GTK), apertura de enlaces en el navegador y cierre con el botón de la ventana o Ctrl+Q (el resto de rutas de cierre ya están verificadas).
 - Tras mergear, `src-tauri/gen/` desaparece de la copia de Linux al hacer `pull` y se regenera en el build.
 
 ### M2 — Configuración macOS (rama `macos`)
