@@ -144,7 +144,7 @@ api_upload() {        # api_upload <upload_url> <fichero>...
   local f name
   for f in "$@"; do
     name=$(basename "$f" | sed 's/ /%20/g')
-    say "Subiendo $f…"
+    say "Subiendo ${f}…"
     curl -sS -X POST \
       -H "Authorization: Bearer $GITHUB_TOKEN" \
       -H "Content-Type: application/octet-stream" \
@@ -211,7 +211,7 @@ fi
 
 # --- compilación ------------------------------------------------------------
 MARKER=$(mktemp)
-say "Compilando $PLATFORM…"
+say "Compilando ${PLATFORM}…"
 if [ "$PLATFORM" = macos ]; then
   node scripts/macos-fetch-node.mjs
   bash scripts/macos-build.sh
