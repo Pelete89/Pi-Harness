@@ -4,14 +4,15 @@ name: build
 # no hay compilación cruzada (el .deb necesita dpkg y el .dmg necesita hdiutil).
 #
 # - A mano: pestaña Actions → «build» → Run workflow.
-# - Al publicar una versión: crea una etiqueta (`git tag v0.1.0 && git push --tags`)
-#   y se genera además un borrador de release con los dos paquetes adjuntos.
+# - Las releases normales NO pasan por aquí: las hace `scripts/release.sh` en cada
+#   máquina. Este workflow es solo una alternativa para comprobar que el proyecto
+#   compila en limpio en las dos plataformas.
 
 on:
+  # Solo manual, a propósito: las releases se generan en local con
+  # `scripts/release.sh` (gratis). Ejecutar esto consume minutos de Actions,
+  # y los de macOS se facturan a 0,062 USD/min.
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 concurrency:
   group: build-${{ github.ref }}

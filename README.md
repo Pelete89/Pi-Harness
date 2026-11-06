@@ -110,21 +110,42 @@ El sidecar va en `sidecar/` dentro de los recursos de la app. El binario de Node
 - `PI_BRIDGE_PATH` — ruta exacta al `piBridge.mjs`
 - `PI_NODE_BIN` — binario de Node a usar (salta la búsqueda)
 
+### Releases
+
+Cada plataforma genera y publica sus paquetes desde su propia máquina, sin depender de
+GitHub Actions:
+
+```bash
+scripts/release.sh                  # pregunta la versión (sugiere la siguiente revisión)
+scripts/release.sh --version 0.2.0  # sin preguntar
+scripts/release.sh --dry-run        # muestra qué haría, sin tocar nada
+scripts/release.sh --no-publish     # compila y etiqueta, sin crear la release
+```
+
+El script:
+
+1. Exige rama `main` y árbol limpio, y comprueba que la etiqueta no exista.
+2. Escribe la versión en `src-tauri/tauri.conf.json` (es la que nombra los paquetes) y en `package.json`.
+3. Compila: `.app` + `.dmg` universal en macOS; `.deb` + `.AppImage` en Linux (con el shim de `cp` si hace falta).
+4. Hace commit, crea la etiqueta `vX.Y.Z` y sube ambos.
+5. Publica la release con los paquetes adjuntos.
+
+Para publicar necesita `gh` autenticado (`brew install gh` u `apt install gh`, y luego
+`gh auth login`) o, como alternativa, un `GITHUB_TOKEN` con permiso sobre el contenido del repo.
+Sin ninguno de los dos, deja el commit y la etiqueta subidos y explica cómo terminar a mano.
+
 ### Integración continua
 
-`.github/workflows/build.yml` compila en GitHub Actions, cada paquete en su sistema:
+Opcional, y **de pago**: `.github/workflows/build.yml` compila en GitHub Actions, cada paquete en su sistema:
 
 | Runner | Paquetes |
 |---|---|
 | `ubuntu-22.04` | `.deb` y `.AppImage` |
 | `macos-latest` | `.app` y `.dmg` (universal) |
 
-Se lanza a mano desde la pestaña **Actions → build → Run workflow**, o automáticamente al
-publicar una etiqueta de versión, que además crea un borrador de release con los dos paquetes:
-
-```bash
-git tag v0.1.0 && git push --tags
-```
+Se lanza solo a mano, desde la pestaña **Actions → build → Run workflow**. No se dispara
+nunca solo, porque consumiría minutos (macOS a 0,062 USD/min). Las releases normales se hacen
+con `scripts/release.sh`.
 
 El workflow ejecuta `npm run build-sidecar` y, en macOS, `scripts/macos-fetch-node.mjs`, porque
 `tauri.conf.json` solo compila el frontend en `beforeBuildCommand`. Los paquetes también quedan
