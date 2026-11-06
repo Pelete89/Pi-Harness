@@ -6,11 +6,16 @@
   color-scheme: dark;
 }
 
+/* El documento no se desplaza: solo los contenedores de scroll (chat, sidebar).
+   Sin esto, el rebote elástico de macOS (WKWebView) arrastra toda la ventana
+   cuando el chat ya está al final. */
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {

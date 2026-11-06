@@ -64,7 +64,7 @@ export default function Chat({ messages, busy, status, pinRequest = 0 }: Props) 
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto">
+      <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto overscroll-contain">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-zinc-600">
             <span className="font-mono text-5xl text-zinc-800">π</span>
