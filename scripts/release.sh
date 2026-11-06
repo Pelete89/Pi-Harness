@@ -29,6 +29,8 @@ cd "$(dirname "$0")/.."
 CONF=src-tauri/tauri.conf.json
 PKG=package.json
 LOCK=package-lock.json
+CARGO=src-tauri/Cargo.toml
+CARGO_LOCK=src-tauri/Cargo.lock
 
 VERSION=""
 PUBLISH=1
@@ -171,7 +173,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   if [ "$ATTACH" -eq 1 ]; then
     printf '  - adjuntar a la release existente %s\n' "$TAG"
   else
-    printf '  - escribir %s en %s, %s y %s\n' "$VERSION" "$CONF" "$PKG" "$LOCK"
+    printf '  - escribir %s en %s, %s, %s y %s\n' "$VERSION" "$CONF" "$PKG" "$LOCK" "$CARGO"
     printf '  - commit "release: %s" + push + etiqueta %s\n' "$TAG" "$TAG"
     [ "$PUBLISH" -eq 1 ] || printf '  - --no-publish: no se crea la release\n'
   fi
@@ -197,7 +199,10 @@ if [ "$ATTACH" -eq 0 ]; then
   node -e '
   const fs = require("fs");
   const version = process.argv[1];
-  for (const file of process.argv.slice(2)) {
+  const jsons = process.argv.slice(2, 5);
+  const cargo = process.argv[5];
+
+  for (const file of jsons) {
     if (!fs.existsSync(file)) continue;
     const json = JSON.parse(fs.readFileSync(file, "utf8"));
     json.version = version;
@@ -205,8 +210,25 @@ if [ "$ATTACH" -eq 0 ]; then
     if (json.packages && json.packages[""]) json.packages[""].version = version;
     fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
   }
-  ' "$VERSION" "$CONF" "$PKG" "$LOCK"
-  say "Versión $VERSION escrita en $CONF, $PKG y $LOCK"
+
+  // Cargo.toml: solo la línea `version` dentro de [package], no las de dependencias.
+  if (cargo && fs.existsSync(cargo)) {
+    const lines = fs.readFileSync(cargo, "utf8").split("\n");
+    let inPackage = false;
+    let done = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s*\[/.test(lines[i])) inPackage = lines[i].trim() === "[package]";
+      if (inPackage && /^version\s*=\s*"/.test(lines[i])) {
+        lines[i] = `version = "${version}"`;
+        done = true;
+        break;
+      }
+    }
+    if (!done) throw new Error("no se encontró la versión de [package] en " + cargo);
+    fs.writeFileSync(cargo, lines.join("\n"));
+  }
+  ' "$VERSION" "$CONF" "$PKG" "$LOCK" "$CARGO"
+  say "Versión $VERSION escrita en $CONF, $PKG, $LOCK y $CARGO"
 fi
 
 # --- compilación ------------------------------------------------------------
@@ -258,7 +280,7 @@ rm -f "$MARKER"
 
 # --- commit, etiqueta y push (solo al crear la release) ---------------------
 if [ "$ATTACH" -eq 0 ]; then
-  git add "$CONF" "$PKG" "$LOCK"
+  git add "$CONF" "$PKG" "$LOCK" "$CARGO" "$CARGO_LOCK"
   git commit -q -m "release: $TAG"
   git tag -a "$TAG" -m "Pi Harness $TAG"
   say "Commit y etiqueta $TAG creados; subiendo…"
