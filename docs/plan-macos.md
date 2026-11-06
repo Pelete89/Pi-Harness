@@ -249,6 +249,24 @@ Objetivo: que `cargo check` pase en macOS **sin romper Linux**. No añade nada d
 
 ---
 
+**Resultados de M3 (rama `macos`; pendiente de prueba en Linux al terminar las fases)**
+
+| Tarea | Estado | Nota |
+|---|---|---|
+| M3.1 | Hecho | `scripts/macos-build.sh` (universal por defecto; `TARGET=aarch64-apple-darwin` para arm64). Resultado: `Pi Harness.app` y `Pi Harness_0.1.0_universal.dmg`. |
+| M3.2 | Hecho | `lipo -archs` → `x86_64 arm64` en el binario de la app y en el Node empaquetado. `node -v` → v22.23.4 nativo y con `arch -x86_64` (Rosetta). `codesign --verify --deep --strict` correcto. |
+| M3.3 | Hecho | Slice x86_64 de la app: `arch -x86_64 …/pi-harness` arranca, usa `Contents/MacOS/node` y responde `ready`. |
+| M3.4 | Hecho (simulado) | Arranque con entorno mínimo de launchd (`env -i … /usr/bin/open`): la app tiene PATH `/usr/bin:/bin:/usr/sbin:/sbin`; el sidecar encuentra `git`, `rg` y `npm`. Cerrar con ⌘Q (Apple Event) y con el botón de cerrar la última ventana termina la app **y** el sidecar. |
+| M3.5 | Hecho | `.app` 323 MB en disco (Node universal 217 MB; sidecar Pi 81 MB). `.dmg` 96 MB. El `.dmg` monta y su `.app` está firmado. |
+| M3.6 | Hecho | `scripts/macos-build.sh`: PATH fijo, comprueba `cargo` y `node`, ejecuta `macos-fetch-node.mjs` y `tauri build`. |
+
+**Correcciones encontradas en M3** (en `m1-plataforma`, incorporadas a `macos`):
+1. **Rutas del PATH de login** (`67b7cd9`): `zsh -lc` no lee `~/.zshrc`, donde se añade `~/.pi/agent/bin` (con `rg`). Ahora `-lic` con marcadores. Verificado: `rg` aparece en el PATH del sidecar.
+2. **Directorio del ejecutable** (`cfa73e1`): se fija al arrancar `run()`, de forma absoluta, para que una ruta relativa no rompa la búsqueda del Node empaquetado.
+3. **Tiempo de espera de `node -v`** (`97dc466`): 5 s descartaba en silencio el Node empaquetado en el primer lanzamiento tras compilar (una copia nueva tarda ~2,5 s en su primera ejecución). Ahora 20 s y un log `se descarta` por cada candidato rechazado. Verificado: el primer lanzamiento tras compilar elige el Node del bundle sin descartes.
+
+**Medidas:** Node oficial universal 228,5 MB (confirma D-M8).
+
 ### M4 — Firma de distribución y notarización (**diferida**)
 
 Solo si se decide distribuir a terceros. Requiere Apple Developer Program (99 USD/año) y certificado *Developer ID Application*.
