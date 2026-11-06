@@ -159,3 +159,105 @@ export type ReadyPayload = {
   stats?: SessionStatsPayload;
   [key: string]: unknown;
 };
+
+// ---------------------------------------------------------------------------
+// Proveedores y credenciales (`/login` del CLI): protocolo `auth_*`
+// ---------------------------------------------------------------------------
+
+/** Vía por la que el core considera configurado un proveedor (`AuthStatus.source`). */
+export type AuthSource =
+  | "stored"
+  | "runtime"
+  | "environment"
+  | "fallback"
+  | "models_json_key"
+  | "models_json_command";
+
+export interface AuthStatusPayload {
+  configured: boolean;
+  source?: AuthSource;
+  /** Etiqueta del core (p. ej. `OPENCODE_API_KEY`) para explicar la vía. */
+  label?: string;
+}
+
+export type AuthType = "api_key" | "oauth";
+
+/** Un proveedor con su estado de credenciales (evento `auth_providers`). */
+export interface AuthProviderInfo {
+  id: string;
+  name: string;
+  oauth?: { name: string; subscription?: boolean; loginLabel?: string };
+  /** Ausente = el proveedor no admite API key (p. ej. `openai-codex`). */
+  apiKey?: { name: string };
+  status: AuthStatusPayload;
+  /** Tipo de credencial guardada en `auth.json`, si hay alguna. */
+  credentialType?: AuthType;
+}
+
+/** Respuesta de `pi_auth_list`. */
+export interface AuthProvidersPayload {
+  providers: AuthProviderInfo[];
+  error?: string;
+}
+
+/** Tipos de pregunta que puede hacer un flujo de login. */
+export type AuthPromptKind = "text" | "secret" | "select" | "manual_code";
+
+/** Evento `auth_prompt`: la UI responde con `pi_auth_answer`. */
+export interface AuthPromptPayload {
+  authId: number;
+  promptId: number;
+  provider: string;
+  kind: AuthPromptKind;
+  message: string;
+  placeholder?: string;
+  options?: { id: string; label: string; description?: string }[];
+}
+
+/** Evento `auth_event`: avisos del flujo que no piden respuesta. */
+export type AuthEventPayload =
+  | { type: "info"; message: string; links?: { url: string; label?: string }[] }
+  | { type: "auth_url"; url: string; instructions?: string }
+  | {
+      type: "device_code";
+      userCode: string;
+      verificationUri: string;
+      openBrowserOnConfirm?: boolean;
+      copyCodeOnConfirm?: boolean;
+      intervalSeconds?: number;
+      expiresInSeconds?: number;
+    }
+  | { type: "progress"; message: string };
+
+/** Evento `auth_done`: final de un inicio de sesión. */
+export interface AuthDonePayload {
+  authId: number;
+  provider: string;
+  ok: boolean;
+  /** Cierre voluntario: no es un error. */
+  cancelled?: boolean;
+  /** La credencial se guardó, pero el catálogo no se pudo sincronizar. */
+  saved?: boolean;
+  error?: string;
+  credentialType?: AuthType;
+  status?: AuthStatusPayload;
+}
+
+/**
+ * Evento `auth_key_checked`: resultado de comprobar la clave **antes de
+guardarla**
+ * (D-L10 b). La petición mínima (1 token) lleva la clave como override y no
+ * escribe en `auth.json`.
+ */
+export interface AuthKeyCheckedPayload {
+  authId: number;
+  /** Pregunta a la que corresponde la comprobación. */
+  promptId: number;
+  provider: string;
+  ok: boolean;
+  error?: string;
+  /** Modelo usado en la petición de comprobación. */
+  model?: string;
+  /** Latencia de la petición en ms. */
+  latencyMs?: number;
+}

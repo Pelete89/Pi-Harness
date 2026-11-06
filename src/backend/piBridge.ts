@@ -13,10 +13,14 @@
  */
 import {
   createAgentSession,
+  CredentialSynchronizationError,
   SessionManager,
   type AgentSession,
   type AgentSessionEvent,
+  type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
+// Solo tipos: esbuild los borra, así que `pi-ai` no entra en el bundle.
+import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import { homedir } from "node:os";
@@ -31,6 +35,35 @@ let unsubscribe: (() => void) | null = null;
 let busy = false;
 let inFlight = 0;
 let shuttingDown = false;
+
+/**
+ * Estado de los flujos de autenticación (equivalente a `/login` del CLI).
+ *
+ * Hay dos identificadores que no se mezclan: `authId` es un inicio de sesión
+ * (solo uno activo a la vez) y `promptId` una pregunta dentro de él. Ambos
+ * salen del mismo contador monótono.
+ */
+let authSeq = 0;
+
+type PendingPrompt = {
+  authId: number;
+  kind: string;
+  resolve: (value: string) => void;
+  reject: (error: Error) => void;
+};
+
+/** Preguntas vivas por `promptId`. */
+const pendingPrompts = new Map<number, PendingPrompt>();
+
+type ActiveLogin = {
+  authId: number;
+  provider: string;
+  controller: AbortController;
+  /** Respuestas `secret` ya dadas, para redactarlas si aparecen en un error. */
+  secrets: string[];
+};
+
+let activeLogin: ActiveLogin | null = null;
 
 function maybeExit(): void {
   if (shuttingDown && inFlight === 0) process.exit(0);
@@ -268,6 +301,181 @@ function statsOf(s: AgentSession): Record<string, unknown> {
   };
 }
 
+/**
+ * Modelo por defecto de cada proveedor (D-L13 i).
+ *
+ * COPIA de `defaultModelPerProvider` de pi-coding-agent 1.5.0
+ * (`dist/core/model-resolver.js:10`): no se reexporta desde el índice del
+ * paquete y su `exports` solo permite `.` y `./rpc-entry`, así que no se puede
+ * importar. Revisar al subir la versión del SDK.
+ */
+const DEFAULT_MODEL: Record<string, string> = {
+  "amazon-bedrock": "us.anthropic.claude-opus-4-6-v1",
+  "ant-ling": "Ring-2.6-1T",
+  anthropic: "claude-opus-4-8",
+  openai: "gpt-6.1-sol",
+  azure: "gpt-5.4",
+  "openai-codex": "gpt-6.1-sol",
+  radius: "balanced",
+  nvidia: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  deepseek: "deepseek-v4-pro",
+  google: "gemini-3.1-pro-preview",
+  "google-vertex": "gemini-3.1-pro-preview",
+  "github-copilot": "gpt-6.1-sol",
+  openrouter: "moonshotai/kimi-k2.6",
+  "vercel-ai-gateway": "zai/glm-5.1",
+  xai: "grok-4.7",
+  groq: "openai/gpt-oss-120b",
+  cerebras: "gpt-oss-120b",
+  zai: "glm-5.3",
+  "zai-coding-cn": "glm-5.3",
+  mistral: "devstral-medium-latest",
+  minimax: "MiniMax-M2.7",
+  "minimax-cn": "MiniMax-M2.7",
+  moonshotai: "kimi-k2.6",
+  "moonshotai-cn": "kimi-k2.6",
+  huggingface: "moonshotai/Kimi-K2.6",
+  fireworks: "accounts/fireworks/models/kimi-k3",
+  together: "moonshotai/Kimi-K3",
+  baseten: "zai-org/GLM-5.2",
+  opencode: "kimi-k2.6",
+  "opencode-go": "kimi-k3",
+  "kimi-coding": "kimi-for-coding",
+  meta: "muse-spark-1.3",
+  "cloudflare-workers-ai": "@cf/moonshotai/kimi-k2.6",
+  "cloudflare-ai-gateway": "workers-ai/@cf/moonshotai/kimi-k2.6",
+  "qwen-token-plan": "qwen3.7-max",
+  "qwen-token-plan-cn": "qwen3.7-max",
+  "qwen-token-plan-individual": "qwen3.8-max",
+  xiaomi: "mimo-v2.6-pro",
+  "xiaomi-token-plan-cn": "mimo-v2.6-pro",
+  "xiaomi-token-plan-ams": "mimo-v2.6-pro",
+  "xiaomi-token-plan-sgp": "mimo-v2.6-pro",
+};
+
+/** Sustituye los secretos ya introducidos por `•••` en un texto de error. */
+const redact = (text: string, secrets: string[]): string =>
+  secrets.reduce((t, s) => (s ? t.split(s).join("•••") : t), text);
+
+/**
+ * Proveedores cuyo flujo de API key pide **varios** datos (o ninguno): comprobar
+ * la clave antes de guardarla daría un falso negativo (p. ej. Cloudflare pide
+ * además el account ID). Lista **negra** a propósito: un proveedor nuevo entra
+ * por el camino normal y, si falla la comprobación, siempre se puede guardar sin
+ * comprobar. Medido con pi-coding-agent 1.5.0 (anexo A del plan de login).
+ */
+const CANNOT_PREVALIDATE = new Set([
+  "amazon-bedrock",
+  "google-vertex",
+  "cloudflare-workers-ai",
+  "cloudflare-ai-gateway",
+]);
+
+/**
+ * Puente entre `AuthInteraction` del SDK (prompts + eventos) y el protocolo
+ * JSON del sidecar. Cada prompt espera a un `auth_answer` de la UI.
+ *
+ * Un prompt puede cerrarse solo: el propio flujo aborta su `signal` cuando el
+ * callback del navegador gana la carrera (`waitForCallbackOrManualInput`), y la
+ * cancelación del login aborta todos los que estén vivos.
+ */
+function authInteraction(login: ActiveLogin): AuthInteraction {
+  const { signal } = login.controller;
+  return {
+    signal,
+    prompt(p: AuthPrompt): Promise<string> {
+      // `addEventListener("abort")` no dispara si la señal YA estaba abortada.
+      if (signal.aborted) return Promise.reject(new Error("Inicio de sesión cancelado"));
+      if (p.signal?.aborted) return Promise.reject(new Error("Paso cancelado"));
+
+      const promptId = ++authSeq;
+      return new Promise<string>((resolve, reject) => {
+        const cleanup = () => {
+          p.signal?.removeEventListener("abort", onPromptAbort);
+          signal.removeEventListener("abort", onLoginAbort);
+        };
+        const settle = (fn: () => void) => {
+          if (!pendingPrompts.delete(promptId)) return;
+          cleanup();
+          fn();
+        };
+        const close = (reason: string) => {
+          settle(() => {
+            out({ type: "auth_prompt_closed", authId: login.authId, promptId });
+            reject(new Error(reason));
+          });
+        };
+        const onPromptAbort = () => close("Paso cancelado");
+        const onLoginAbort = () => close("Inicio de sesión cancelado");
+
+        pendingPrompts.set(promptId, {
+          authId: login.authId,
+          kind: p.type,
+          resolve: (value) => settle(() => resolve(value)),
+          reject: (error) => settle(() => reject(error)),
+        });
+
+        out({
+          type: "auth_prompt",
+          authId: login.authId,
+          promptId,
+          provider: login.provider,
+          kind: p.type,
+          message: p.message,
+          placeholder: "placeholder" in p ? p.placeholder : undefined,
+          options:
+            p.type === "select"
+              ? p.options.map((o) => ({ id: o.id, label: o.label, description: o.description }))
+              : undefined,
+        });
+
+        p.signal?.addEventListener("abort", onPromptAbort, { once: true });
+        signal.addEventListener("abort", onLoginAbort, { once: true });
+      });
+    },
+    notify(event: AuthEvent): void {
+      out({ type: "auth_event", authId: login.authId, provider: login.provider, event });
+    },
+  };
+}
+
+/**
+ * Tras conectar: conserva el modelo actual si sigue disponible y, si no, elige
+ * el del proveedor recién conectado (D-L6 b: solo la sesión, nunca los defaults
+ * persistidos de la app).
+ */
+async function chooseModel(
+  s: AgentSession,
+  runtime: ModelRuntime,
+  login: ActiveLogin,
+): Promise<void> {
+  const current = s.model;
+  const usable = runtime.getAvailableSnapshot();
+  if (current && usable.some((m) => m.provider === current.provider && m.id === current.id)) {
+    return;
+  }
+
+  const candidates = usable.filter((m) => m.provider === login.provider);
+  const preferred = DEFAULT_MODEL[login.provider];
+  const pick = candidates.find((m) => m.id === preferred) ?? candidates[0];
+  if (!pick) {
+    out({
+      type: "auth_event",
+      authId: login.authId,
+      provider: login.provider,
+      event: { type: "info", message: "Sin modelos disponibles para este proveedor." },
+    });
+    return;
+  }
+  await s.setModel(pick);
+  out({
+    type: "model_changed",
+    provider: pick.provider,
+    id: pick.id,
+    thinkingLevel: s.thinkingLevel,
+  });
+}
+
 function disposeSession(): void {
   if (unsubscribe) {
     unsubscribe();
@@ -345,11 +553,14 @@ rl.on("line", (line: string) => {
       switch (cmd.cmd) {
         case "init":
         case "new_session": {
+          // D-L14: con un login activo el runtime y el modelo capturados deben seguir siendo válidos.
+          if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
           disposeSession();
           await makeSession(String(cmd.workspace ?? "~"), { kind: "new" });
           break;
         }
         case "open_session": {
+          if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
           disposeSession();
           await makeSession(String(cmd.cwd || cmd.workspace || "~"), {
             kind: "open",
@@ -358,6 +569,7 @@ rl.on("line", (line: string) => {
           break;
         }
         case "prompt":
+          if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
           await handlePrompt(String(cmd.text ?? ""), cmd.behavior);
           break;
         case "abort":
@@ -410,6 +622,7 @@ rl.on("line", (line: string) => {
         }
         case "set_model": {
           if (!session) throw new Error("No active session.");
+          if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
           if (busy) throw new Error("No se puede cambiar de modelo mientras el agente está ocupado.");
           const m = session.modelRuntime.getModel(String(cmd.provider), String(cmd.id));
           if (!m) throw new Error(`Modelo no encontrado: ${cmd.provider}/${cmd.id}`);
@@ -426,6 +639,7 @@ rl.on("line", (line: string) => {
         case "set_thinking": {
           if (!session) throw new Error("No active session.");
           if (cmd.cmd === "set_thinking") {
+            if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
             if (busy) throw new Error("No se puede cambiar el nivel de thinking mientras el agente está ocupado.");
             session.setThinkingLevel(cmd.level);
           }
@@ -434,6 +648,290 @@ rl.on("line", (line: string) => {
             level: session.thinkingLevel,
             available: session.getAvailableThinkingLevels(),
           });
+          break;
+        }
+        case "auth_list": {
+          // Nunca emite `error` (robaría el oneshot de otro comando): el fallo
+          // viaja en el propio `auth_providers`.
+          if (!session) {
+            out({
+              type: "auth_providers",
+              providers: [],
+              error: "La sesión todavía no está lista.",
+            });
+            break;
+          }
+          const rt = session.modelRuntime;
+          try {
+            // El estado sale de la instantánea de disponibilidad: sin este pase,
+            // `getProviderAuthStatus` puede decir «sin configurar» aunque haya
+            // credencial guardada. No usa red y no ejecuta logins.
+            try {
+              await rt.getAvailable();
+            } catch {
+              /* seguimos con la instantánea que haya */
+            }
+            const creds = new Map(
+              (await rt.listCredentials()).map((c) => [c.providerId, c.type]),
+            );
+            out({
+              type: "auth_providers",
+              providers: rt.getProviders().map((p) => ({
+                id: p.id,
+                name: p.name,
+                oauth: p.auth?.oauth
+                  ? {
+                      name: p.auth.oauth.name,
+                      subscription: rt.isUsingSubscription(p.id),
+                      loginLabel: p.auth.oauth.loginLabel,
+                    }
+                  : undefined,
+                apiKey: p.auth?.apiKey ? { name: p.auth.apiKey.name } : undefined,
+                // Síncrono y sin red: quién tiene credencial y por qué vía.
+                status: rt.getProviderAuthStatus(p.id),
+                credentialType: creds.get(p.id),
+              })),
+            });
+          } catch (err) {
+            out({
+              type: "auth_providers",
+              providers: [],
+              error: String((err as Error)?.message ?? err),
+            });
+          }
+          break;
+        }
+        case "auth_login": {
+          const provider = String(cmd.provider ?? "");
+          const authType: "oauth" | "api_key" =
+            cmd.authType === "oauth" ? "oauth" : "api_key";
+          const rejected = (error: string) =>
+            out({ type: "auth_rejected", provider, error });
+
+          if (!session) return rejected("La sesión todavía no está lista.");
+          if (busy) return rejected("No se puede iniciar sesión mientras el agente está ocupado.");
+          if (activeLogin) return rejected("Ya hay un inicio de sesión en curso.");
+
+          // Runtime y ajustes capturados AHORA: el login dura minutos y no se
+          // debe volver a leer la variable global después de un `await`.
+          const s = session;
+          const runtime = s.modelRuntime;
+          const settings = s.settingsManager;
+          const info = runtime.getProvider(provider);
+          const supported =
+            authType === "oauth" ? !!info?.auth?.oauth : !!info?.auth?.apiKey?.login;
+          if (!info || !supported) return rejected("Este proveedor no admite ese método de acceso.");
+
+          const login: ActiveLogin = {
+            authId: ++authSeq,
+            provider,
+            controller: new AbortController(),
+            secrets: [],
+          };
+          activeLogin = login;
+          out({
+            type: "auth_started",
+            authId: login.authId,
+            provider,
+            providerName: info.name,
+            authType,
+            // La UI puede ofrecer «Probar y guardar» en los `secret` del flujo.
+            canCheckKey: authType === "api_key" && !CANNOT_PREVALIDATE.has(provider),
+          });
+
+          try {
+            const cred = await runtime.login(provider, authType, authInteraction(login), {
+              // D-L9: el mismo id de dispositivo que el CLI.
+              getDeviceId: () => settings.getOrCreateDeviceId(),
+              // D-L11: `agentName` omitido a propósito (identidad de Pi por defecto).
+            });
+            log(`auth: credencial guardada (${provider}, ${cred.type})`);
+
+            // D-L13 b: esperar el catálogo dinámico (máx. 15 s, cancelable).
+            const refreshed = await runtime.refresh({
+              providers: [provider],
+              signal: AbortSignal.any([
+                login.controller.signal,
+                AbortSignal.timeout(15_000),
+              ]),
+            });
+            log(
+              `auth: catálogo refrescado (${provider}, errores=${refreshed.errors.size}, aborted=${refreshed.aborted})`,
+            );
+            if (login.controller.signal.aborted) throw new Error("Inicio de sesión cancelado");
+
+            await chooseModel(s, runtime, login);
+            log(`auth: modelo tras conectar = ${s.model?.provider ?? "-"}/${s.model?.id ?? "-"}`);
+            out({
+              type: "auth_done",
+              authId: login.authId,
+              provider,
+              ok: true,
+              credentialType: cred.type,
+              status: runtime.getProviderAuthStatus(provider),
+            });
+          } catch (err) {
+            const message = redact(String((err as Error)?.message ?? err), login.secrets);
+            if (login.controller.signal.aborted) {
+              out({ type: "auth_done", authId: login.authId, provider, ok: false, cancelled: true });
+            } else if (err instanceof CredentialSynchronizationError) {
+              // La credencial SÍ quedó guardada: solo falló la sincronización del catálogo.
+              out({
+                type: "auth_done",
+                authId: login.authId,
+                provider,
+                ok: false,
+                saved: true,
+                error: message,
+              });
+            } else {
+              out({
+                type: "auth_done",
+                authId: login.authId,
+                provider,
+                ok: false,
+                error: message,
+              });
+            }
+          } finally {
+            activeLogin = null;
+            for (const [id, p] of pendingPrompts) {
+              if (p.authId === login.authId) pendingPrompts.delete(id);
+            }
+          }
+          break;
+        }
+        case "auth_answer": {
+          // El valor de un secreto no se registra nunca (ni aquí ni en Rust).
+          const promptId = Number(cmd.promptId);
+          const authId = Number(cmd.authId);
+          const p = pendingPrompts.get(promptId);
+          if (!p || p.authId !== authId) break;
+          // El borrado del mapa lo hace `settle()` dentro de `resolve` (si se
+          // borrara aquí, `settle` no encontraría la entrada y no resolvería).
+          const value = String(cmd.value ?? "");
+          if (p.kind === "secret" && value) activeLogin?.secrets.push(value);
+          p.resolve(value);
+          break;
+        }
+        case "auth_cancel": {
+          // Solo hay un login activo, así que el `authId` es opcional: si no
+          // viene (o viene `null`), se cancela el que haya. Si viene, tiene que
+          // casar. (El comando Rust no lo enviaba y la comparación con NaN hacía
+          // que cancelar desde la ✕ y con Esc se ignorara.)
+          const id = cmd.authId == null ? null : Number(cmd.authId);
+          if (activeLogin && (id === null || activeLogin.authId === id)) {
+            activeLogin.controller.abort();
+          }
+          break;
+        }
+        case "auth_logout": {
+          const provider = String(cmd.provider ?? "");
+          const rejected = (error: string) =>
+            out({ type: "auth_rejected", provider, error });
+
+          if (!session) return rejected("La sesión todavía no está lista.");
+          if (busy) return rejected("No se puede desconectar mientras el agente está ocupado.");
+          if (activeLogin) return rejected("Hay un inicio de sesión en curso.");
+
+          const s = session;
+          // D-L12 c: sin cambios silenciosos de modelo; hay que cambiar antes.
+          if (s.model?.provider === provider) {
+            const name = s.modelRuntime.getProvider(provider)?.name ?? provider;
+            return rejected(`Cambia de modelo antes de desconectar ${name}.`);
+          }
+          try {
+            await s.modelRuntime.logout(provider);
+            out({
+              type: "auth_logged_out",
+              provider,
+              status: s.modelRuntime.getProviderAuthStatus(provider),
+            });
+          } catch (err) {
+            rejected(String((err as Error)?.message ?? err));
+          }
+          break;
+        }
+        case "auth_check_key": {
+          // D-L10 (b) revisado: la clave se comprueba **antes de guardarla**. Es una
+          // petición mínima (1 token) que lleva la clave como `apiKey` de ESA
+          // petición (override): el runtime no toca `auth.json` ni la cola de
+          // credenciales del login, que está esperando este mismo prompt. Si la
+          // comprobación falla, no se guarda nada.
+          const provider = String(cmd.provider ?? "");
+          const authId = Number(cmd.authId ?? 0);
+          const promptId = Number(cmd.promptId ?? 0);
+          const key = String(cmd.key ?? "");
+          const done = (ok: boolean, error?: string, extra: Record<string, unknown> = {}) =>
+            out({ type: "auth_key_checked", authId, promptId, provider, ok, error, ...extra });
+
+          if (!session) return done(false, "La sesión todavía no está lista.");
+          const login = activeLogin;
+          if (!login || login.authId !== authId) {
+            return done(false, "No hay un inicio de sesión en curso.");
+          }
+          if (login.provider !== provider) {
+            return done(false, "El proveedor no coincide con el inicio de sesión.");
+          }
+          // La pregunta tiene que seguir abierta: si el flujo la cerró, no se
+          // comprueba nada (el resultado ya no se podría usar).
+          const prompt = pendingPrompts.get(promptId);
+          if (!prompt || prompt.authId !== login.authId) {
+            return done(false, "La pregunta ya no está abierta.");
+          }
+          if (CANNOT_PREVALIDATE.has(provider)) {
+            return done(false, "Este proveedor pide más datos; la clave se guarda sin comprobar.");
+          }
+          // Se recuerda para redactarla si el proveedor la repite en un error.
+          if (key && !login.secrets.includes(key)) login.secrets.push(key);
+
+          const s = session;
+          const rt = s.modelRuntime;
+          try {
+            // Catálogo en caché: no depende de credenciales ni hace red.
+            const models = rt.getModels(provider);
+            const pick = models.find((m) => m.id === DEFAULT_MODEL[provider]) ?? models[0];
+            if (!pick) return done(false, "No hay modelos en caché para este proveedor.");
+
+            const signal = AbortSignal.timeout(30_000);
+            const start = Date.now();
+            log(`auth_check_key: petición mínima a ${pick.provider}/${pick.id}`);
+            try {
+              // `completeSimple` NO rechaza en errores del proveedor: los devuelve
+              // como `AssistantMessage` con `stopReason: "error"`. Hay que mirar el
+              // resultado, o una clave inválida (401) pasaría por buena.
+              // `maxTokens: 1` y `stopReason: "length"` = éxito (respuesta recortada).
+              const reply = await rt.completeSimple(
+                pick,
+                { messages: [{ role: "user", content: "ping", timestamp: Date.now() }] },
+                // `sessionId`: algunos proveedores (opencode-go) enrutan por sesión
+                // (`x-opencode-session`) y rechazan la petición sin la cabecera.
+                { maxTokens: 1, signal, apiKey: key, sessionId: s.sessionId },
+              );
+              const extra = { model: pick.id, latencyMs: Date.now() - start };
+              if (reply.stopReason === "error") {
+                done(false, redact(reply.errorMessage || "El proveedor rechazó la clave.", login.secrets), extra);
+              } else if (reply.stopReason === "aborted") {
+                done(
+                  false,
+                  signal.aborted ? "La comprobación agotó el tiempo (30 s)." : "Comprobación cancelada.",
+                  extra,
+                );
+              } else {
+                done(true, undefined, extra);
+              }
+            } catch (err) {
+              const message = signal.aborted
+                ? "La comprobación agotó el tiempo (30 s)."
+                : String((err as Error)?.message ?? err);
+              done(false, redact(message, login.secrets), {
+                model: pick.id,
+                latencyMs: Date.now() - start,
+              });
+            }
+          } catch (err) {
+            done(false, redact(String((err as Error)?.message ?? err), login.secrets));
+          }
           break;
         }
         case "list_projects": {
@@ -456,6 +954,8 @@ rl.on("line", (line: string) => {
         }
         case "shutdown":
           shuttingDown = true;
+          // Un login colgado impediría que `maybeExit()` llegue a inFlight === 0.
+          activeLogin?.controller.abort();
           disposeSession();
           maybeExit();
           break;
@@ -474,6 +974,8 @@ rl.on("line", (line: string) => {
 rl.on("close", () => {
   log("stdin cerrado, apagando (graceful)");
   shuttingDown = true;
+  // Cancela el login activo para que `maybeExit()` no espere a `inFlight`.
+  activeLogin?.controller.abort();
   disposeSession();
   maybeExit();
 });

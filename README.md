@@ -23,6 +23,11 @@ Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) y **macOS
   mayúsculas y acentos.
 - **Export de la conversación**: copiar como Markdown o guardar `.md` / `.json` con el diálogo nativo.
 - **Menú de opciones** (`⋮` en la cabecera): búsqueda, export, ajustes y conmutador de tema.
+- **Proveedores y credenciales** (`Ajustes → Proveedores`): lista los 42 proveedores con su estado
+  real, permite conectar por **API key** u **OAuth** (flujos del `/login` del CLI: navegador,
+  device code y pegar URL), **comprobar la clave antes de guardarla** con una petición mínima
+  (1 token; si falla, no se guarda) y desconectar. Escribe en el mismo
+  `~/.pi/agent/auth.json` que el CLI.
 - **Tema** oscuro / claro / sistema, persistido y aplicado antes del primer render, y **tamaño de
   fuente** global (90–140 %).
 - **Ficha de la sesión**: panel lateral superpuesto y redimensionable con fichero, id, fechas,
@@ -193,7 +198,9 @@ src/
   App.tsx               # estado global + layout (sidebar / chat / ficha / composer)
   components/           # Sidebar, Chat, Markdown, CodeBlock, Thinking, ToolCard,
                         # ToolStatus, Dropdown, SearchBar, SessionStats,
-                        # SessionInfoPanel, SettingsDialog, OptionsMenu, Highlighted
+                        # SessionInfoPanel, SettingsDialog, OptionsMenu, Highlighted,
+                        # ProvidersPanel, LoginDialog
+  hooks/useAuthFlow.ts  # estado de los flujos de /login (prompts, eventos, resultado)
   lib/pi.ts             # wrappers de invoke() Tauri + suscripción a eventos
   lib/export.ts         # conversación a Markdown / JSON
   lib/search.ts         # índice y coincidencias de la búsqueda
@@ -222,6 +229,9 @@ scripts/
   `session.getSessionStats()` (contexto, tokens y coste del pie).
 - **Sesiones**: se leen del almacenamiento real de Pi (`~/.pi/agent/sessions/…`);
   el sidebar no fabrica datos.
+- **Credenciales**: `Ajustes → Proveedores` usa `ModelRuntime.login/logout` del core y escribe
+  en `~/.pi/agent/auth.json` (el mismo fichero que el CLI, con bloqueo entre procesos). El login
+  **no valida** la API key: el error aparece en el primer uso del modelo.
 - **Shutdown graceful**: `shutdown` o cierre de stdin solo apaga el sidecar cuando no
   hay comandos en vuelo (`inFlight === 0`).
 - **Debug**: `nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 &` — el log trae

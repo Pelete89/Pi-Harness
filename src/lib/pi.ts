@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AuthProvidersPayload,
+  AuthType,
   ModelChangedPayload,
   ModelsPayload,
   PiEvent,
@@ -44,6 +46,29 @@ export const pi = {
   /** Guarda texto con el diálogo nativo; devuelve la ruta escrita o `null` si se cancela. */
   saveText: (suggested: string, contents: string) =>
     invoke<string | null>("pi_save_text", { suggested, contents }),
+
+  // ---- Proveedores y credenciales (`/login`) ----
+  /** Proveedores con su estado de credenciales (respuesta directa del invoke). */
+  authList: () => invoke<AuthProvidersPayload>("pi_auth_list"),
+  /**
+   * Inicia sesión. No devuelve el resultado: el flujo habla por eventos
+   * `auth_started` / `auth_prompt` / `auth_event` / `auth_done`.
+   */
+  authLogin: (provider: string, authType: AuthType) =>
+    invoke("pi_auth_login", { provider, authType }),
+  /** Responde a una pregunta del flujo (el valor de un secreto no se registra). */
+  authAnswer: (authId: number, promptId: number, value: string) =>
+    invoke("pi_auth_answer", { authId, promptId, value }),
+  /** Cancela el inicio de sesión activo (con `authId` si se conoce). */
+  authCancel: (authId?: number) => invoke("pi_auth_cancel", { authId: authId ?? null }),
+  /** Borra la credencial guardada de un proveedor. */
+  authLogout: (provider: string) => invoke("pi_auth_logout", { provider }),
+  /**
+   * Comprueba la clave **antes de guardarla** con una petición mínima (1 token).
+   * El resultado llega como evento `auth_key_checked`.
+   */
+  authCheckKey: (authId: number, promptId: number, provider: string, key: string) =>
+    invoke("pi_auth_check_key", { authId, promptId, provider, key }),
 };
 
 /** Suscripción a los eventos retransmitidos por el backend Rust. */

@@ -45,6 +45,8 @@ pub struct Bridge {
     pending_projects: Option<oneshot::Sender<Result<Value, String>>>,
     /// Respuesta pendiente de `list_sessions` (evento `sessions`).
     pending_sessions: Option<oneshot::Sender<Result<Value, String>>>,
+    /// Respuesta pendiente de `auth_list` (evento `auth_providers`).
+    pending_auth: Option<oneshot::Sender<Result<Value, String>>>,
 }
 
 impl Bridge {
@@ -59,6 +61,7 @@ impl Bridge {
             pending_thinking: None,
             pending_projects: None,
             pending_sessions: None,
+            pending_auth: None,
         }
     }
 }
@@ -256,7 +259,7 @@ fn spawn_reader(bridge: Arc<Mutex<Bridge>>, stdout: ChildStdout, app: AppHandle)
                 Ok(Some(line)) => match serde_json::from_str::<Value>(&line) {
                     Ok(v) => {
                         let t = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                        if matches!(t, "ready" | "error" | "models" | "model_changed" | "thinking_state" | "projects" | "sessions") {
+                        if matches!(t, "ready" | "error" | "models" | "model_changed" | "thinking_state" | "projects" | "sessions" | "auth_providers") {
                             let tx = take_pending(&bridge, t).await;
                             if let Some(tx) = tx {
                                 let payload = if t != "error" {
@@ -305,6 +308,7 @@ async fn take_pending(
         "thinking_state" => g.pending_thinking.take(),
         "projects" => g.pending_projects.take(),
         "sessions" => g.pending_sessions.take(),
+        "auth_providers" => g.pending_auth.take(),
         "error" => g
             .pending_ready
             .take()
@@ -312,7 +316,8 @@ async fn take_pending(
             .or_else(|| g.pending_models.take())
             .or_else(|| g.pending_thinking.take())
             .or_else(|| g.pending_projects.take())
-            .or_else(|| g.pending_sessions.take()),
+            .or_else(|| g.pending_sessions.take())
+            .or_else(|| g.pending_auth.take()),
         _ => g.pending_ready.take(),
     }
 }
@@ -590,6 +595,132 @@ async fn pi_new_session(
     wait_ready(rx).await
 }
 
+/// Lista los proveedores de modelos con su estado de autenticación (`auth_list`).
+///
+/// El sidecar responde siempre con `auth_providers` (también cuando falla, con
+/// `error` dentro del payload): un `error` suelto robaría el `oneshot` de otro comando.
+#[tauri::command]
+async fn pi_auth_list(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut g = bridge.lock().await;
+        g.pending_auth = Some(tx);
+        let stdin = g
+            .stdin
+            .as_mut()
+            .ok_or("bridge no inicializado (llama pi_init primero)")?;
+        send_line(stdin, &json!({ "cmd": "auth_list" })).await?;
+    }
+    wait_ready(rx).await
+}
+
+/// Inicia sesión en un proveedor (`/login`). Es una conversación larga: la
+/// respuesta llega como eventos `auth_*` por `pi://event`, no por este invoke.
+#[tauri::command]
+async fn pi_auth_login(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    provider: String,
+    auth_type: String,
+) -> Result<(), String> {
+    let kind = if auth_type == "oauth" { "oauth" } else { "api_key" };
+    eprintln!("[bridge] auth_login: {provider} ({kind})");
+    let mut g = bridge.lock().await;
+    let stdin = g
+        .stdin
+        .as_mut()
+        .ok_or("bridge no inicializado (llama pi_init primero)")?;
+    send_line(
+        stdin,
+        &json!({ "cmd": "auth_login", "provider": provider, "authType": kind }),
+    )
+    .await
+}
+
+/// Responde a una pregunta del flujo de login. **Nunca se registra el valor**:
+/// solo su longitud, igual que `pi_send_prompt`.
+#[tauri::command]
+async fn pi_auth_answer(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    auth_id: u64,
+    prompt_id: u64,
+    value: String,
+) -> Result<(), String> {
+    eprintln!("[bridge] auth_answer: prompt {prompt_id} ({} chars)", value.len());
+    let mut g = bridge.lock().await;
+    let stdin = g
+        .stdin
+        .as_mut()
+        .ok_or("bridge no inicializado (llama pi_init primero)")?;
+    send_line(
+        stdin,
+        &json!({ "cmd": "auth_answer", "authId": auth_id, "promptId": prompt_id, "value": value }),
+    )
+    .await
+}
+
+/// Cancela el inicio de sesión activo (el sidecar responde `auth_done{cancelled}`).
+#[tauri::command]
+async fn pi_auth_cancel(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    auth_id: Option<u64>,
+) -> Result<(), String> {
+    eprintln!("[bridge] auth_cancel enviado (authId={auth_id:?})");
+    let mut cmd = json!({ "cmd": "auth_cancel" });
+    if let Some(id) = auth_id {
+        cmd["authId"] = json!(id);
+    }
+    let mut g = bridge.lock().await;
+    let stdin = g
+        .stdin
+        .as_mut()
+        .ok_or("bridge no inicializado (llama pi_init primero)")?;
+    send_line(stdin, &cmd).await
+}
+
+/// Borra la credencial guardada de un proveedor (`/logout`). La respuesta llega
+/// como eventos `auth_logged_out` o `auth_rejected`.
+#[tauri::command]
+async fn pi_auth_logout(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    provider: String,
+) -> Result<(), String> {
+    eprintln!("[bridge] auth_logout: {provider}");
+    let mut g = bridge.lock().await;
+    let stdin = g
+        .stdin
+        .as_mut()
+        .ok_or("bridge no inicializado (llama pi_init primero)")?;
+    send_line(stdin, &json!({ "cmd": "auth_logout", "provider": provider })).await
+}
+
+/// Comprueba la clave **antes de guardarla** (D-L10 b) con una petición mínima
+/// al proveedor. El resultado llega como evento
+/// `auth_key_checked{authId,provider,ok,error?,model?,latencyMs?}`. La clave solo
+/// se registra por su longitud, nunca su valor.
+#[tauri::command]
+async fn pi_auth_check_key(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    auth_id: u64,
+    prompt_id: u64,
+    provider: String,
+    key: String,
+) -> Result<(), String> {
+    eprintln!(
+        "[bridge] auth_check_key: {provider} ({} chars)",
+        key.len()
+    );
+    let mut g = bridge.lock().await;
+    let stdin = g
+        .stdin
+        .as_mut()
+        .ok_or("bridge no inicializado (llama pi_init primero)")?;
+    send_line(
+        stdin,
+        &json!({ "cmd": "auth_check_key", "authId": auth_id, "promptId": prompt_id, "provider": provider, "key": key }),
+    )
+    .await
+}
+
 /// Apaga el sidecar.
 #[tauri::command]
 async fn pi_shutdown(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String> {
@@ -757,7 +888,13 @@ pub fn run() {
             pi_shutdown,
             pi_open_url,
             pi_pick_folder,
-            pi_save_text
+            pi_save_text,
+            pi_auth_list,
+            pi_auth_login,
+            pi_auth_answer,
+            pi_auth_cancel,
+            pi_auth_logout,
+            pi_auth_check_key
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -5,6 +5,7 @@ import OptionsMenu from "./components/OptionsMenu";
 import SessionInfoPanel from "./components/SessionInfoPanel";
 import SessionStats from "./components/SessionStats";
 import SettingsDialog from "./components/SettingsDialog";
+import { useAuthFlow } from "./hooks/useAuthFlow";
 import Sidebar from "./components/Sidebar";
 import ToolStatusPanel from "./components/ToolStatus";
 import { exportJson, exportMarkdown, suggestedFileName } from "./lib/export";
@@ -198,6 +199,8 @@ export default function App() {
   const loadModels = () =>
     pi.listModels().then((r) => {
       setModelKey(r.current ? `${r.current.provider}/${r.current.id}` : null);
+      // También el id suelto: tras un login el sidecar puede cambiar de modelo.
+      if (r.current) setModel(r.current.id);
       setModels(r.models ?? []);
     });
 
@@ -208,6 +211,15 @@ export default function App() {
       setThinkingLevel(r.level);
       setThinkingOptions(r.available ?? []);
     });
+
+  /**
+   * Credenciales de proveedores (`/login`). El estado del flujo vive en el hook
+   * (D-L16 b); aquí solo se recargan modelos y thinking cuando cambian.
+   */
+  const auth = useAuthFlow(() => {
+    void loadModels().catch(() => undefined);
+    void loadThinking().catch(() => undefined);
+  });
 
   /** Lista las sesiones del workspace (respuesta directa del invoke, sin eventos). */
   const loadSessions = (ws: string) =>
@@ -228,6 +240,8 @@ export default function App() {
     Promise.all([loadModels(), loadThinking()]).catch((err) =>
       setError(`modelos: ${String((err as Error)?.message ?? err)}`),
     );
+    // Proveedores en segundo plano: al abrir Ajustes la lista ya está lista.
+    auth.refresh();
   };
 
   // ---- Suscripción a los eventos del bridge (emitidos por Rust) ----
@@ -480,7 +494,7 @@ export default function App() {
 
   const send = async (asSteer = false) => {
     const text = input.trim();
-    if (!text || status === "starting" || status === "error") return;
+    if (!text || status === "starting" || status === "error" || auth.flow) return;
     setInput("");
     setMessages((prev) => [
       ...prev,
@@ -543,9 +557,15 @@ export default function App() {
         }
       />
 
-      {/* Columna del chat. Las dos barras van superpuestas, así que la columna
-          de lectura se centra en la ventana y nada se mueve al redimensionarlas. */}
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      {/* Columna del chat. El sidebar sigue superpuesto (`absolute`), pero aquí se
+          reserva su ancho a la izquierda para que la columna de lectura y el
+          cuadro del prompt se centren en el hueco libre y no se metan debajo de
+          él: así se aprovecha el espacio derecho y la barra no se mueve. La ficha
+          de sesión sigue sin reservar espacio (va pegada al borde derecho). */}
+      <div
+        className="relative flex min-w-0 flex-1 flex-col"
+        style={{ paddingLeft: `min(${sidebarWidth}px, 40vw)` }}
+      >
         <div className="relative flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <Chat
@@ -565,6 +585,7 @@ export default function App() {
               <textarea
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                disabled={auth.flow !== null}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -573,11 +594,13 @@ export default function App() {
                 }}
                 rows={3}
                 placeholder={
-                  busy
-                    ? "Escribe para STEER (interrompe la ejecución actual)…"
-                    : "Escribe un prompt para Pi…"
+                  auth.flow
+                    ? "Inicio de sesión en curso: termínalo o cancélalo en Ajustes → Proveedores…"
+                    : busy
+                      ? "Escribe para STEER (interrompe la ejecución actual)…"
+                      : "Escribe un prompt para Pi…"
                 }
-                className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-10 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60"
+                className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-10 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
               />
               <button
                 onClick={() => setSessionInfoOpen((v) => !v)}
@@ -595,11 +618,13 @@ export default function App() {
               </button>
             </div>
           </div>
-          {(busy || notice || error) && (
+          {(busy || notice || error || auth.flow) && (
             <div
               className={`mx-auto mt-1 flex w-full items-center justify-between gap-3 font-mono text-[0.6875rem] text-zinc-600 ${READ_COLUMN}`}
             >
-              <span className="shrink-0">{notice}</span>
+              <span className={`shrink-0 ${auth.flow ? "text-amber-400" : ""}`}>
+                {auth.flow ? "LOGIN EN CURSO" : notice}
+              </span>
               <div className="flex min-w-0 items-center justify-end gap-3">
                 {busy && (
                   <button
@@ -641,6 +666,16 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         font={font}
         onFont={setFont}
+        auth={auth}
+        authBlockReason={
+          busy
+            ? "No se puede iniciar sesión mientras el agente está ocupado."
+            : status === "starting"
+              ? "Esperando al motor…"
+              : status === "error"
+                ? "El motor no está disponible; reinicia la app."
+                : null
+        }
       />
     </div>
   );
