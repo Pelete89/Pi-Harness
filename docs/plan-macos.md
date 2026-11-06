@@ -99,7 +99,23 @@ El worktree no trae lo ignorado por Git (`node_modules`, `pi-bridge/*.mjs`, `dis
 - [ ] Copia de seguridad: `git bundle create ../pi-harness-backup.bundle --all`.
 - [ ] Crear la rama y el worktree.
 
-**Criterio de salida:** tabla de rutas de `node`, `cargo` y sidecar anotada en este documento y en `AGENTS.md`.
+**Resultados de M0 (completada)**
+
+| Comprobación | Resultado |
+|---|---|
+| Copia de seguridad | `../pi-harness-backup.bundle` creado y verificado (`git bundle verify`: okay). |
+| Commit del plan | `9b1572a` en `main` (`docs/plan-macos.md`), para que la rama lo herede. |
+| Rama y worktree | `macos` creada desde `main`; worktree en `../pi-harness-macos` con `npm ci` y `build-sidecar` ejecutados. Git limpio. |
+| Targets Rust | `aarch64-apple-darwin` y `x86_64-apple-darwin` instalados. Host: `aarch64-apple-darwin`. |
+| Versiones | rustc/cargo 1.99.1; Node 22.23.4 (ambos binarios); `tauri` crate 2.12.5, `tauri-build` 2.7.4, `@tauri-apps/api` y `@tauri-apps/cli` 2.12.4. `tauri info` no avisa de incompatibilidad (R-14 cerrado). |
+| `npm ci` | Instala `@tauri-apps/cli-darwin-arm64`. `npm audit`: 2 vulnerabilidades preexistentes (1 moderada, 1 alta); no se tocan en M0. |
+| `npm run build` (tsc + vite) | Correcto. |
+| Sidecar | `pi-bridge/piBridge.mjs` generado. `import("@earendil-works/pi-coding-agent")` correcto y el `.node` de `pi-tui` darwin existe. |
+| Protocolo | `init` → `ready` correcto (modelo `deepseek-v4.1-flash`) y `shutdown` limpio. Sesión de prueba borrada. |
+| `cargo check` | **Falla como se esperaba**: `gtk` 0.18.2 es dependencia directa y `glib-sys`, `gio-sys`, `gobject-sys` necesitan `pkg-config` y GTK (`no pkg-config`). Línea base de M1.1. |
+| Node por shell | `zsh -c` → `~/.local/share/pi-node/…/node` (v22.23.4); `zsh -lc` → `/opt/homebrew/bin/node` (v22.23.4). **Confirma que D-M3 debe ser explícito**: la app no debe depender del `PATH` del shell. |
+
+**Criterio de salida:** tabla de rutas anotada en este documento. `AGENTS.md` se actualiza en M6, no en M0.
 
 ---
 
