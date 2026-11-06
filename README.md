@@ -110,6 +110,26 @@ El sidecar va en `sidecar/` dentro de los recursos de la app. El binario de Node
 - `PI_BRIDGE_PATH` — ruta exacta al `piBridge.mjs`
 - `PI_NODE_BIN` — binario de Node a usar (salta la búsqueda)
 
+### Integración continua
+
+`.github/workflows/build.yml` compila en GitHub Actions, cada paquete en su sistema:
+
+| Runner | Paquetes |
+|---|---|
+| `ubuntu-22.04` | `.deb` y `.AppImage` |
+| `macos-latest` | `.app` y `.dmg` (universal) |
+
+Se lanza a mano desde la pestaña **Actions → build → Run workflow**, o automáticamente al
+publicar una etiqueta de versión, que además crea un borrador de release con los dos paquetes:
+
+```bash
+git tag v0.1.0 && git push --tags
+```
+
+El workflow ejecuta `npm run build-sidecar` y, en macOS, `scripts/macos-fetch-node.mjs`, porque
+`tauri.conf.json` solo compila el frontend en `beforeBuildCommand`. Los paquetes también quedan
+como artefactos de la ejecución.
+
 ## Estructura
 
 ```

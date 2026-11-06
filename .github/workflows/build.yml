@@ -1,0 +1,96 @@
+name: build
+
+# Compila los paquetes de cada plataforma en su propio sistema operativo:
+# no hay compilación cruzada (el .deb necesita dpkg y el .dmg necesita hdiutil).
+#
+# - A mano: pestaña Actions → «build» → Run workflow.
+# - Al publicar una versión: crea una etiqueta (`git tag v0.1.0 && git push --tags`)
+#   y se genera además un borrador de release con los dos paquetes adjuntos.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            args: ""
+            bundles: "deb,appimage"
+          - platform: macos-latest
+            args: "--target universal-apple-darwin"
+            bundles: "app,dmg"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # En macOS hacen falta las dos arquitecturas para el binario universal.
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Dependencias de Linux
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libfuse2
+
+      - name: Dependencias JS
+        run: npm ci
+
+      # El beforeBuildCommand de tauri.conf.json solo compila el frontend:
+      # el sidecar (esbuild + staging de Pi) se prepara aquí.
+      - name: Sidecar
+        run: npm run build-sidecar
+
+      # tauri.macos.conf.json declara externalBin: ["binaries/node"], así que el
+      # binario tiene que existir antes de compilar (lo verifica por SHA-256).
+      - name: Node empaquetado
+        if: matrix.platform == 'macos-latest'
+        run: node scripts/macos-fetch-node.mjs
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          # Solo crea release cuando el disparador es una etiqueta.
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: ${{ startsWith(github.ref, 'refs/tags/') && format('Pi Harness {0}', github.ref_name) || '' }}
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }} --bundles ${{ matrix.bundles }}
+
+      - name: Artefactos
+        uses: actions/upload-artifact@v4
+        with:
+          name: paquetes-${{ matrix.platform }}
+          if-no-files-found: warn
+          path: |
+            src-tauri/target/**/release/bundle/deb/*.deb
+            src-tauri/target/**/release/bundle/appimage/*.AppImage
+            src-tauri/target/**/release/bundle/dmg/*.dmg
