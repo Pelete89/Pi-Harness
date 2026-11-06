@@ -59,12 +59,14 @@ nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
 
 ## Requisitos
 
-- **Node** ≥ 22
+- **Node** ≥ 22.19 (lo exige Pi). En macOS no hace falta instalarlo: el Node oficial va dentro de la app.
 - **Rust/cargo** (1.95+ verificado)
 - **GTK 3** + **webkit2gtk-4.1** (deps de Tauri v2 en Linux):
   ```bash
   sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev build-essential
   ```
+
+**macOS 11+** (rama `macos`): Xcode Command Line Tools y los targets `aarch64-apple-darwin` y `x86_64-apple-darwin` (`rustup target add`).
 
 ## Desarrollo
 
@@ -72,6 +74,8 @@ nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
 npm install                 # deps JS (incluye @earendil-works/pi-coding-agent)
 npm run tauri-dev           # build del sidecar + tauri dev (Vite en :1421)
 ```
+
+En macOS, antes del primer `tauri dev` o build, ejecuta `node scripts/macos-fetch-node.mjs` (descarga el Node que va dentro de la app).
 
 Otros comandos:
 
@@ -92,11 +96,19 @@ npm run tauri-build         # sidecar + tauri build → src-tauri/target/release
 
 Artefactos de bundle: **deb** y **appimage** (configurados en `src-tauri/tauri.conf.json`).
 
-El binario busca el sidecar en `pi-bridge/piBridge.mjs` relativo al directorio de
-ejecución (o `../pi-bridge/piBridge.mjs`). Overrides por variables de entorno:
+**macOS** (rama `macos`):
+
+```bash
+scripts/macos-build.sh                              # universal: .app + .dmg
+TARGET=aarch64-apple-darwin scripts/macos-build.sh  # solo arm64
+```
+
+El Node oficial (22.23.4) va dentro de la app y se verifica por SHA-256. La firma es ad hoc (uso propio): distribuir a terceros exige Developer ID y notarización (diferido, ver `docs/plan-macos.md`).
+
+El sidecar va en `sidecar/` dentro de los recursos de la app. El binario de Node se busca en este orden: `PI_NODE_BIN`, Node empaquetado junto al ejecutable, PATH del shell de login y rutas típicas; se exige Node ≥ 22.19. Overrides por variables de entorno:
 
 - `PI_BRIDGE_PATH` — ruta exacta al `piBridge.mjs`
-- `PI_NODE_BIN` — binario de Node a usar (por defecto `node` del PATH)
+- `PI_NODE_BIN` — binario de Node a usar (salta la búsqueda)
 
 ## Estructura
 

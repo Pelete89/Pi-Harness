@@ -307,6 +307,20 @@ Solo si se decide distribuir a terceros. Requiere Apple Developer Program (99 US
 
 ---
 
+**Resultados de M5 y M6** (rama `macos`)
+
+| Tarea | Estado | Nota |
+|---|---|---|
+| M5.1 | Decidido | D-M6 (a): barra de título estándar. `titleBarStyle: Overlay` queda como mejora opcional, sin cambios. |
+| M5.2 | Revisado; visual pendiente | Los scrollbars personalizados (`::-webkit-scrollbar`) también aplican en WKWebView. La fuente cae en `system-ui` (SF) al no existir Inter ni Cantarell en macOS. Falta comprobarlo en una captura. |
+| M5.3 | Pendiente (manual) | Copiar un bloque con un clic real: `navigator.clipboard` exige gesto de usuario y no se puede simular desde aquí. |
+| M5.4 | No aplica | No hay atajos Ctrl/Cmd en el código (solo Enter y Escape en el compositor y los desplegables). |
+| M5.5 | Verificado | Menú por defecto intacto: `Pi Harness, File, Edit, View, Window, Help`. Edit incluye Undo, Cut, Copy, Paste y Select All. ⌘Q cierra la app (M3). |
+| M5.6 | Pendiente (manual) | Capturas de referencia siguiendo el procedimiento de AGENTS.md (ventana, no pantalla completa). |
+| M6.1 | Hecho | README: requisitos de macOS, Node ≥ 22.19, `macos-fetch-node.mjs`, `macos-build.sh`, orden de búsqueda de Node y del sidecar. |
+| M6.2 | Hecho | AGENTS.md: estructura (scripts y `src-tauri`), comandos de macOS, notas de Node y PATH, binarios generados, configuración por plataforma, firma ad hoc y simulación del Dock. Corrige las notas que M1 dejó desactualizadas (GTK, `xdg-open`, resolución del sidecar, cierre al cerrar la ventana). |
+| M6.3 | Hecho | Este documento. |
+
 ## 6. Riesgos
 
 | Riesgo | Prob. | Impacto | Mitigación |
@@ -367,3 +381,23 @@ Solo si se decide distribuir a terceros. Requiere Apple Developer Program (99 US
 **M0** sin cambios de código: `npm ci`, `rustup target add` de los dos targets, comprobaciones de `cargo`, `node` y sidecar, compatibilidad CLI/crate, copia de seguridad con `git bundle` y creación de la rama `macos` con worktree (con el comando de §2).
 
 Después, **M1** en `main`, que es el cambio compartido. Se valida en el Mac y en la máquina Linux antes de mergear. Las decisiones de §7 ya están cerradas, así que no bloquean nada.
+
+---
+
+## 10. Estado global
+
+| Fase | Estado |
+|---|---|
+| M0 | Completada |
+| M1 | Completada en `m1-plataforma`. Pendiente la prueba en Linux antes de mergear a `main`. |
+| M2 | Completada |
+| M3 | Completada: build universal, arranque desde el Dock simulado, cierre con ⌘Q y con la ventana. |
+| M4 | Diferida (uso propio) |
+| M5 | Parcial: 4 decididas o verificadas; 2 pendientes de prueba manual (clipboard y capturas). |
+| M6 | Completada |
+
+**Pendiente de prueba manual en macOS:** copiar un bloque de código con clic real (M5.3), revisar la fuente y los scrollbars en una captura (M5.2) y capturas de referencia (M5.6).
+
+**Pendiente en Linux, al terminar todas las fases:** `npm ci`, `cargo check`, `tauri dev` (diálogo de carpetas, enlaces, cierre sin sidecar huérfano), `tauri build` con `sidecar/` en los recursos, y las correcciones de M1 posteriores a la prueba previa (`login_path` con `-lic`, `EXE_DIR`, timeout de `node -v`).
+
+**Ramas:** `main` (sin cambios desde M0) ← `m1-plataforma` (M1 y sus correcciones) ← `macos` (M2 a M6, incorpora `m1-plataforma` con merges). Para cerrar: validar en Linux, mergear `m1-plataforma` y `macos` en `main`.
