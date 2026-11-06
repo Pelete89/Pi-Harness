@@ -1,6 +1,6 @@
 [package]
 name = "pi-harness"
-version = "0.1.0"
+version = "0.0.2"
 description = "Native desktop harness for the Pi coding agent"
 authors = ["pi-harness"]
 edition = "2021"
