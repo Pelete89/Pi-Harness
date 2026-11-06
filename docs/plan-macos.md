@@ -407,15 +407,15 @@ Después, **M1** en `main`, que es el cambio compartido. Se valida en el Mac y e
 | Fase | Estado |
 |---|---|
 | M0 | Completada |
-| M1 | Completada en `m1-plataforma`. Pendiente la prueba en Linux antes de mergear a `main`. |
+| M1 | Completada y validada en macOS y Linux (diálogo, enlaces y cierre). |
 | M2 | Completada |
 | M3 | Completada: build universal, arranque desde el Dock simulado, cierre con ⌘Q y con la ventana. |
 | M4 | Diferida (uso propio) |
-| M5 | Parcial: 4 decididas o verificadas; 2 pendientes de prueba manual (clipboard y capturas). |
+| M5 | Copia de bloque verificada por el usuario; pendientes solo las capturas de referencia (M5.6). |
 | M6 | Completada |
 
 **Pendiente de prueba manual en macOS:** copiar un bloque de código con clic real (M5.3, procedimiento en §Resultados de M5 y M6) y capturas de referencia (M5.6). La fuente y el layout ya están verificados en captura (M5.2); faltan los scrollbars con contenido desplazable.
 
 **Pendiente en Linux, al terminar todas las fases:** `npm ci`, `cargo check`, `tauri dev` (diálogo de carpetas, enlaces, cierre sin sidecar huérfano), `tauri build` con `sidecar/` en los recursos, y las correcciones de M1 posteriores a la prueba previa (`login_path` con `-lic`, `EXE_DIR`, timeout de `node -v`).
 
-**Ramas:** `main` (sin cambios desde M0) ← `m1-plataforma` (M1 y sus correcciones) ← `macos` (M2 a M6, incorpora `m1-plataforma` con merges). Para cerrar: validar en Linux, mergear `m1-plataforma` y `macos` en `main`.
+**Ramas:** las tres (`main`, `m1-plataforma`, `macos`) apuntan al mismo commit; el trabajo de macOS ya está en `main`. Para un cambio de UI nuevo: commit en `main` y `git merge main` en `macos` (o trabajar solo en `main`, porque los archivos de macOS son inertes en Linux).
