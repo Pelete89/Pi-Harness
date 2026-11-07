@@ -36,9 +36,13 @@
     "resources": [
       "sidecar/"
     ],
+    "externalBin": [
+      "binaries/node"
+    ],
     "linux": {
       "deb": {
-        "depends": [
+        "depends": [],
+        "conflicts": [
           "nodejs"
         ]
       }

@@ -27,5 +27,11 @@ if cp --version 2>/dev/null | head -1 | grep -qi uutils; then
   fi
 fi
 
+# Node empaquetado: genera src-tauri/binaries/ (idempotente; solo descarga si
+# falta o cambió el sello). Sin esto, el .deb/.AppImage no llevan Node y dependen
+# del sistema, que en Ubuntu 22.04/24.04/24.10 es < 22.19 (Pi lo rechaza).
+echo "[build] preparando Node empaquetado"
+npm run build-node
+
 echo "[build] tauri build $*"
 npm run tauri-build -- "$@"
