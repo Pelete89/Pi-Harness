@@ -78,7 +78,10 @@ function ModelDetails({ m }: { m: ModelInfo }) {
         <>
           <div className="text-zinc-400 text-[0.65rem] mt-2 mb-1 font-sans">Coste por millón de tokens</div>
           {row("Entrada", fmtCostPerMillion(m.cost.input))}
-          {row("Salida", fmtCostPerMillion(m.cost.output))}
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Salida</span>
+            <span className="text-right font-semibold text-amber-400">{fmtCostPerMillion(m.cost.output)}</span>
+          </div>
           {m.cost.cacheRead != null && m.cost.cacheRead > 0 && row("Caché lectura", fmtCostPerMillion(m.cost.cacheRead))}
           {m.cost.cacheWrite != null && m.cost.cacheWrite > 0 && row("Caché escritura", fmtCostPerMillion(m.cost.cacheWrite))}
           <div className="my-1.5 border-t border-zinc-800" />
