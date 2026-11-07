@@ -35,6 +35,13 @@
     ],
     "resources": [
       "sidecar/"
-    ]
+    ],
+    "linux": {
+      "deb": {
+        "depends": [
+          "nodejs"
+        ]
+      }
+    }
   }
 }
