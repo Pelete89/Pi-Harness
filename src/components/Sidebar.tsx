@@ -301,7 +301,7 @@ export default function Sidebar(p: Props) {
         <Dropdown
           items={p.models.map((m) => ({
             key: `${m.provider}/${m.id}`,
-            label: `${m.provider}/${m.name ?? m.id}`,
+            label: `${m.provider} / ${m.name ?? m.id}`,
             tooltip: <ModelDetails m={m} />,
             hint: m.input?.includes("image") ? (
               <ImageIcon size={12} className="shrink-0 text-amber-500" aria-label="acepta imagen" />
@@ -311,6 +311,8 @@ export default function Sidebar(p: Props) {
           placeholder={p.model ? `model: ${p.model}` : "model: —"}
           title="Cambiar modelo (no disponible mientras el agente trabaja)"
           disabled={busy || p.models.length === 0}
+          searchable
+          searchPlaceholder="buscar modelo…"
           onChange={p.onModelChange}
         />
 
