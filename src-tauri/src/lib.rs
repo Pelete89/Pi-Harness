@@ -420,6 +420,23 @@ async fn pi_send_prompt(
     send_line(stdin, &cmd).await
 }
 
+/// Ejecución directa de un comando de shell (`! comando`), como en el CLI de Pi.
+/// No pasa por el modelo: el sidecar llama a `session.executeBash`.
+#[tauri::command]
+async fn pi_run_command(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    text: String,
+) -> Result<(), String> {
+    let cmd = json!({ "cmd": "run_command", "text": text });
+    eprintln!("[bridge] run_command enviado ({} chars)", text.len());
+    let mut g = bridge.lock().await;
+    let stdin = g
+        .stdin
+        .as_mut()
+        .ok_or("bridge no inicializado (llama pi_init primero)")?;
+    send_line(stdin, &cmd).await
+}
+
 /// `session.abort()` — detiene la ejecución activa.
 #[tauri::command]
 async fn pi_abort(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String> {
@@ -876,6 +893,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pi_init,
             pi_send_prompt,
+            pi_run_command,
             pi_abort,
             pi_list_sessions,
             pi_list_models,

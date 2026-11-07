@@ -25,6 +25,8 @@ export const pi = {
   init: (workspace: string) => invoke<ReadyPayload>("pi_init", { workspace }),
   prompt: (text: string, behavior?: "steer" | "followUp") =>
     invoke("pi_send_prompt", { text, behavior }),
+  /** Ejecuta un comando de shell directo (`! comando`), como en el CLI de Pi. */
+  runCommand: (text: string) => invoke("pi_run_command", { text }),
   abort: () => invoke("pi_abort"),
   listSessions: (workspace: string) =>
     invoke<{ sessions: SessionInfo[] }>("pi_list_sessions", { workspace }),

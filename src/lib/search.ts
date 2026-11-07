@@ -11,10 +11,13 @@ export function normalizeText(s: string): string {
     .toLowerCase();
 }
 
-/** Todo el texto buscable de un mensaje: cuerpo, razonamiento y herramientas. */
+/** Todo el texto buscable de un mensaje: cuerpo, razonamiento, herramientas y comandos. */
 export function haystackOf(m: UiMessage): string {
   if (m.kind === "tool") {
     return [m.name, safeJson(m.args), m.result ?? ""].join("\n");
+  }
+  if (m.kind === "command") {
+    return [m.command, m.output ?? ""].join("\n");
   }
   return [m.text, m.thinking ?? ""].join("\n");
 }

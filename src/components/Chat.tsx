@@ -6,6 +6,7 @@ import Markdown from "./Markdown";
 import SearchBar from "./SearchBar";
 import ThinkingBlock from "./Thinking";
 import ToolCard from "./ToolCard";
+import CommandBlock from "./CommandBlock";
 import { fullDate, hhmm, READ_COLUMN } from "../utils";
 
 /** Margen (px) por debajo del cual se considera que el usuario está al final. */
@@ -183,6 +184,21 @@ export default function Chat({
         {messages.length > 0 && (
           <div className={`mx-auto flex w-full flex-col gap-6 px-6 py-6 ${READ_COLUMN}`}>
             {messages.map((m) => {
+              if (m.kind === "command") {
+                return (
+                  <div
+                    key={m.id}
+                    data-msg-id={m.id}
+                    className={`border-l-2 pl-4 pr-3 transition-shadow ${
+                      flashId === m.id
+                        ? "rounded-sm border-amber-500 ring-1 ring-amber-500/60"
+                        : "border-amber-500/30"
+                    }`}
+                  >
+                    <CommandBlock command={m} highlight={m.id === focusId ? query : ""} />
+                  </div>
+                );
+              }
               if (m.kind === "tool") {
                 return (
                   <div

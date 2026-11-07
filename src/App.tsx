@@ -21,6 +21,8 @@ import {
 import { copyToClipboard, READ_COLUMN } from "./utils";
 import type {
   BridgeStatus,
+  CommandDonePayload,
+  CommandUpdatePayload,
   ModelInfo,
   ProjectInfo,
   ReadyPayload,
@@ -28,6 +30,7 @@ import type {
   SessionResources,
   SessionStatsPayload,
   ToolState,
+  UiCommandMessage,
   UiMessage,
   UiTextMessage,
 } from "./types";
@@ -96,6 +99,8 @@ export default function App() {
   const flushTimer = useRef<number | null>(null);
   /** id del mensaje de texto del asistente que se está escribiendo (si lo hay). */
   const streamMsgId = useRef<string | null>(null);
+  /** Comando de shell en curso (`! comando`): su id en el hilo y su texto. */
+  const currentCommand = useRef<{ id: string; command: string } | null>(null);
 
   /** Vuelca ya lo acumulado (texto y pensamiento) y cancela el volcado programado. */
   const flushStream = () => {
@@ -181,14 +186,26 @@ export default function App() {
               resultTruncated: t.resultTruncated,
               at: t.at,
             }
-          : {
-              kind: "text",
-              id: uid(),
-              role: t.role as "user" | "assistant",
-              text: t.text,
-              thinking: t.thinking || undefined,
-              at: t.at,
-            },
+          : "command" in t
+            ? {
+                kind: "command",
+                id: uid(),
+                command: t.command,
+                status: t.exitCode === 0 ? "done" : "error",
+                output: t.output,
+                exitCode: t.exitCode,
+                cancelled: t.cancelled,
+                truncated: t.truncated,
+                at: t.timestamp,
+              }
+            : {
+                kind: "text",
+                id: uid(),
+                role: t.role as "user" | "assistant",
+                text: t.text,
+                thinking: t.thinking || undefined,
+                at: t.at,
+              },
       ),
     );
     setTools([]);
@@ -341,6 +358,45 @@ export default function App() {
             prev.map((m) =>
               m.kind === "tool" && m.toolId === toolId
                 ? { ...m, status: isError ? "error" : "done", durationMs, result, resultTruncated }
+                : m,
+            ),
+          );
+          break;
+        }
+        case "command_update": {
+          const evt = e as unknown as CommandUpdatePayload;
+          const cur = currentCommand.current;
+          if (!cur) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.kind === "command" && m.id === cur.id
+                ? { ...m, output: (m.output ?? "") + evt.output }
+                : m,
+            ),
+          );
+          break;
+        }
+        case "command_done": {
+          const evt = e as unknown as CommandDonePayload;
+          const cur = currentCommand.current;
+          currentCommand.current = null;
+          if (!cur) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.kind === "command" && m.id === cur.id
+                ? {
+                    ...m,
+                    status:
+                      evt.cancelled || evt.exitCode === undefined
+                        ? "error"
+                        : evt.exitCode === 0
+                          ? "done"
+                          : "error",
+                    output: evt.output ?? m.output,
+                    exitCode: evt.exitCode,
+                    cancelled: evt.cancelled,
+                    truncated: evt.truncated,
+                  }
                 : m,
             ),
           );
@@ -500,6 +556,41 @@ export default function App() {
     const text = input.trim();
     if (!text || status === "starting" || status === "error" || auth.flow) return;
     setInput("");
+    // Un comando directo (`! comando`), como en el CLI de Pi: no pasa por el
+    // modelo, se ejecuta y se muestra en su propio bloque del hilo.
+    if (text.startsWith("!")) {
+      const command = text.slice(1).trim();
+      if (!command) return;
+      setError(null);
+      const id = uid();
+      currentCommand.current = { id, command };
+      setMessages((prev) => [
+        ...prev,
+        {
+          kind: "command",
+          id,
+          command,
+          status: "running" as const,
+          output: "",
+          at: Date.now(),
+        },
+      ]);
+      setPinRequest((n) => n + 1);
+      try {
+        await pi.runCommand(command);
+      } catch (err) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.kind === "command" && m.id === id
+              ? { ...m, status: "error", output: String((err as Error)?.message ?? err) }
+              : m,
+          ),
+        );
+        currentCommand.current = null;
+        setError(String((err as Error)?.message ?? err));
+      }
+      return;
+    }
     setMessages((prev) => [
       ...prev,
       { kind: "text", id: uid(), role: "user", text, at: Date.now() },

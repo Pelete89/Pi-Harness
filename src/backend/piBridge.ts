@@ -570,6 +570,43 @@ async function handlePrompt(text: string, behavior?: "steer" | "followUp"): Prom
   }
 }
 
+/**
+ * Ejecución directa de un comando de shell (`! comando`), como en el CLI de Pi.
+ * No pasa por el modelo: llama a `session.executeBash`, que además guarda la
+ * salida en el transcript (`recordBashResult`) para que entre en el contexto.
+ * La UI detecta el prefijo `!` y lo envía por `pi_run_command` en vez de `prompt`.
+ */
+async function handleRunCommand(text: string): Promise<void> {
+  if (!session) {
+    out({ type: "error", message: "No active session. Call init first." });
+    return;
+  }
+  const command = text.trim();
+  if (!command) return;
+  try {
+    const result = await session.executeBash(command, (chunk) => {
+      out({ type: "command_update", command, output: String(chunk ?? "") });
+    });
+    out({
+      type: "command_done",
+      command,
+      exitCode: typeof result.exitCode === "number" ? result.exitCode : undefined,
+      cancelled: Boolean(result.cancelled),
+      truncated: Boolean(result.truncated),
+      output: typeof result.output === "string" ? result.output : undefined,
+    });
+  } catch (err) {
+    out({
+      type: "command_done",
+      command,
+      exitCode: undefined,
+      cancelled: false,
+      truncated: false,
+      output: String((err as Error)?.message ?? err),
+    });
+  }
+}
+
 const rl = createInterface({ input: process.stdin });
 
 rl.on("line", (line: string) => {
@@ -607,6 +644,10 @@ rl.on("line", (line: string) => {
         case "prompt":
           if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
           await handlePrompt(String(cmd.text ?? ""), cmd.behavior);
+          break;
+        case "run_command":
+          if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
+          await handleRunCommand(String(cmd.text ?? ""));
           break;
         case "abort":
           if (session) {

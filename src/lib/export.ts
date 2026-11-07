@@ -1,4 +1,4 @@
-import type { UiMessage, UiTextMessage, UiToolMessage } from "../types";
+import type { UiCommandMessage, UiMessage, UiTextMessage, UiToolMessage } from "../types";
 import { fullDate, hhmm } from "../utils";
 
 /** Datos de contexto que acompañan a cualquier export. */
@@ -50,6 +50,23 @@ function textSection(m: UiTextMessage): string {
   return parts.join("\n");
 }
 
+function commandSection(m: UiCommandMessage): string {
+  const tag = m.cancelled ? "cancelado" : m.status === "error" ? "error" : `exit ${m.exitCode ?? "?"}`;
+  const parts: string[] = [`### 🖥️ shell — ${tag}`, ""];
+  if (m.command.trim()) {
+    parts.push(fence(m.command, "bash"), "");
+  }
+  if (m.output?.trim()) {
+    if (m.truncated) {
+      parts.push("_Salida recortada por el harness._", "");
+    }
+    parts.push(fence(m.output, "text"));
+  } else {
+    parts.push(m.status === "running" ? "_(en ejecución)_" : "_(sin salida)_");
+  }
+  return parts.join("\n");
+}
+
 function toolSection(m: UiToolMessage): string {
   const ok = m.status === "error" ? "✗ error" : "✓";
   const parts: string[] = [`### 🔧 ${m.name} ${ok}${duration(m.durationMs)}`, ""];
@@ -82,11 +99,14 @@ export function exportMarkdown(messages: UiMessage[], meta: ExportMeta): string 
 ${meta.sessionId ? `- **Sesión:** ${meta.sessionId}\n` : ""}- **Exportado:** ${fullDate(at)}
 - **Mensajes:** ${messages.length}
 - **Herramientas:** ${messages.filter((m) => m.kind === "tool").length}
+- **Comandos:** ${messages.filter((m) => m.kind === "command").length}
 
 ---
 `;
   const body = messages
-    .map((m) => (m.kind === "tool" ? toolSection(m) : textSection(m)))
+    .map((m) =>
+      m.kind === "tool" ? toolSection(m) : m.kind === "command" ? commandSection(m) : textSection(m),
+    )
     .join("\n\n---\n\n");
   return `${head}\n${body}\n`;
 }

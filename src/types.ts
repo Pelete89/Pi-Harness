@@ -154,7 +154,25 @@ export interface UiToolMessage {
   at?: number;
 }
 
-export type UiMessage = UiTextMessage | UiToolMessage;
+/** Ejecución de un comando de shell directo (`! comando`), como en el CLI de Pi. */
+export interface UiCommandMessage {
+  kind: "command";
+  id: string;
+  /** Comando tal cual, sin el prefijo `!`. */
+  command: string;
+  status: "running" | "done" | "error";
+  /** Salida ya acumulada (streaming + final). */
+  output?: string;
+  /** Código de salida del proceso (`0` = OK). */
+  exitCode?: number;
+  /** `true` si el usuario canceló el comando con Esc. */
+  cancelled?: boolean;
+  /** `true` si el sidecar recortó la salida. */
+  truncated?: boolean;
+  at?: number;
+}
+
+export type UiMessage = UiTextMessage | UiToolMessage | UiCommandMessage;
 
 /** Entrada del transcript: mensaje de texto o herramienta ya ejecutada. */
 export type TranscriptEntry =
@@ -168,11 +186,36 @@ export type TranscriptEntry =
       result?: string;
       resultTruncated?: boolean;
       at?: number;
+    }
+  | {
+      // Entrada de `! comando` escrita por `session.recordBashResult()`.
+      kind?: "bashExecution"; role: "bashExecution";
+      command: string; output?: string; exitCode?: number;
+      cancelled?: boolean; truncated?: boolean; timestamp?: number;
     };
 
 export interface PiEvent {
   type: string;
   [key: string]: unknown;
+}
+
+/** Evento `command_update`: un trozo de la salida de un `! comando` en curso. */
+export interface CommandUpdatePayload {
+  command: string;
+  output: string;
+  /** `id` del mensaje de comando en el hilo (para casar `command_done`). */
+  id: string;
+}
+
+/** Evento `command_done`: final de un `! comando`. */
+export interface CommandDonePayload {
+  command: string;
+  exitCode: number;
+  cancelled?: boolean;
+  truncated?: boolean;
+  output?: string;
+  /** `id` del mensaje de comando en el hilo (para casar `command_done`). */
+  id: string;
 }
 
 /** Skill cargada por el `DefaultResourceLoader` del SDK (evento `ready`). */
