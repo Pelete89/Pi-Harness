@@ -1,4 +1,5 @@
 import type { SessionStatsPayload } from "../types";
+import { fmtSessionCost } from "../utils";
 
 interface Props {
   stats: SessionStatsPayload | null;
@@ -14,13 +15,7 @@ function fmtCount(n: number | null | undefined): string {
   return String(n);
 }
 
-/** Gasto en dólares con precisión útil (los turnos suelen costar céntimos). */
-function fmtCost(usd: number): string {
-  if (usd === 0) return "$0";
-  if (usd < 0.01) return `$${usd.toFixed(4)}`;
-  if (usd < 1) return `$${usd.toFixed(3)}`;
-  return `$${usd.toFixed(2)}`;
-}
+
 
 function Dot() {
   return <span className="text-zinc-600">·</span>;
@@ -87,7 +82,7 @@ export default function SessionStats({ stats, busy }: Props) {
           className="shrink-0 text-[0.8125rem] font-semibold tabular-nums text-amber-400"
           title="Gasto acumulado de la sesión (precios del modelo)"
         >
-          {fmtCost(stats?.cost ?? 0)}
+          {fmtSessionCost(stats?.cost ?? 0)}
         </span>
 
         <span className="ml-auto flex shrink-0 items-center gap-2.5">

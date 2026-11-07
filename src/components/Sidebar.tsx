@@ -2,7 +2,7 @@ import { FolderPlus, GripVertical, ImageIcon, MessagesSquare, Plus } from "lucid
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { clampSidebarWidth } from "../lib/prefs";
 import type { BridgeStatus, ModelInfo, ProjectInfo, SessionInfo } from "../types";
-import { timeAgo } from "../utils";
+import { timeAgo, fmtCostPerMillion, totalCost } from "../utils";
 import Dropdown, { type DropdownItem } from "./Dropdown";
 
 interface Props {
@@ -74,7 +74,17 @@ function ModelDetails({ m }: { m: ModelInfo }) {
       {row("Thinking", m.reasoning ? "sí" : "no")}
       {row("Contexto", fmtTokens(m.contextWindow))}
       {row("Salida máx.", fmtTokens(m.maxTokens))}
-      {m.cost && row("$/M in · out", `${m.cost.input} · ${m.cost.output}`)}
+      {m.cost && (
+        <>
+          <div className="text-zinc-400 text-[0.65rem] mt-2 mb-1 font-sans">Coste por millón de tokens</div>
+          {row("Entrada", fmtCostPerMillion(m.cost.input))}
+          {row("Salida", fmtCostPerMillion(m.cost.output))}
+          {m.cost.cacheRead != null && m.cost.cacheRead > 0 && row("Caché lectura", fmtCostPerMillion(m.cost.cacheRead))}
+          {m.cost.cacheWrite != null && m.cost.cacheWrite > 0 && row("Caché escritura", fmtCostPerMillion(m.cost.cacheWrite))}
+          <div className="my-1.5 border-t border-zinc-800" />
+          {row("Total", fmtCostPerMillion(totalCost(m.cost)))}
+        </>
+      )}
     </div>
   );
 }

@@ -125,8 +125,14 @@ Cada plataforma compila sus propios paquetes (no hay compilación cruzada):
 **Linux**
 
 ```bash
-npm run tauri-build         # sidecar + tauri build → .deb y .AppImage
+scripts/linux-build.sh                    # .deb + .AppImage (PATH de cargo + shim de cp)
+scripts/linux-build.sh --bundles deb      # solo .deb (argumentos para `tauri build`)
 ```
+
+Equivale a `npm run tauri-build`, pero sin las dos trampas de Ubuntu: añade `~/.cargo/bin`
+al PATH (en shells no interactivas `cargo` no está) y, si `/usr/bin/cp` es el de uutils, pone
+delante el shim de GNU (`~/.local/lib/coreutils-gnu-shim/bin/cp`), sin el que el AppImage falla
+en linuxdeploy.
 
 **macOS**
 
@@ -167,8 +173,8 @@ El script:
 1. Exige rama `main` y árbol limpio, y comprueba que la etiqueta no exista.
 2. Escribe la versión en `src-tauri/tauri.conf.json` (es la que nombra los paquetes), `package.json`,
    `package-lock.json` y `src-tauri/Cargo.toml`.
-3. Compila: `.app` + `.dmg` universal en macOS; `.deb` + `.AppImage` en Linux (con el shim de `cp`
-   si hace falta).
+3. Compila con `scripts/linux-build.sh` o `scripts/macos-build.sh` según la plataforma
+   (`.deb` + `.AppImage`, o `.app` + `.dmg` universal).
 4. Hace commit, crea la etiqueta `vX.Y.Z` y la sube, y publica la release con sus paquetes;
    `--attach` solo sube los de esa máquina.
 
@@ -220,6 +226,7 @@ src-tauri/
   Info.plist            # solo macOS: permisos TCC
 scripts/
   release.sh            # compila y publica la release de la plataforma actual
+  linux-build.sh        # build .deb/.AppImage en Ubuntu (PATH de cargo + shim de cp)
   macos-build.sh        # build universal en macOS
   macos-fetch-node.mjs  # Node oficial empaquetado por arquitectura
 ```

@@ -78,3 +78,37 @@ export function toolSummary(name: string, args: unknown): string {
       return JSON.stringify(a).slice(0, 80);
   }
 }
+
+/**
+ * Formatea un coste en USD por millón de tokens.
+ * Los valores del SDK están en USD/M (ej: 15.0 = $15/M).
+ */
+export function fmtCostPerMillion(usdPerMillion: number): string {
+  if (usdPerMillion === 0) return "—";
+  if (usdPerMillion < 0.01) return `$${usdPerMillion.toFixed(4)}`;
+  if (usdPerMillion >= 1000)
+    return `$${usdPerMillion.toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  return `$${usdPerMillion.toFixed(2)}`;
+}
+
+/** Suma los costes base + caché de un modelo (para el total del bocadillo). */
+export function totalCost(cost: { input: number; output: number; cacheRead?: number; cacheWrite?: number }): number {
+  let total = cost.input + cost.output;
+  if (cost.cacheRead != null && cost.cacheRead > 0) total += cost.cacheRead;
+  if (cost.cacheWrite != null && cost.cacheWrite > 0) total += cost.cacheWrite;
+  return total;
+}
+
+/**
+ * Gasto acumulado de la sesión en USD, con precisión útil.
+ * Los turnos suelen costar céntimos o menos.
+ */
+export function fmtSessionCost(usd: number): string {
+  if (usd === 0) return "$0";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 1) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
+}

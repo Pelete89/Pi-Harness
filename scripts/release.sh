@@ -163,11 +163,10 @@ sin_medio() {
 # --- simulación -------------------------------------------------------------
 if [ "$DRY_RUN" -eq 1 ]; then
   say "Simulación (no se modifica nada):"
+  printf '  - bash scripts/%s-build.sh\n' "$PLATFORM"
   if [ "$PLATFORM" = macos ]; then
-    printf '  - node scripts/macos-fetch-node.mjs && bash scripts/macos-build.sh\n'
     printf '  - paquetes: …/dmg/*.dmg\n'
   else
-    printf '  - npm run tauri-build\n'
     printf '  - paquetes: …/deb/*.deb y …/appimage/*.AppImage\n'
   fi
   if [ "$ATTACH" -eq 1 ]; then
@@ -234,26 +233,9 @@ fi
 # --- compilación ------------------------------------------------------------
 MARKER=$(mktemp)
 say "Compilando ${PLATFORM}…"
-if [ "$PLATFORM" = macos ]; then
-  node scripts/macos-fetch-node.mjs
-  bash scripts/macos-build.sh
-else
-  # AppImage necesita un `cp` de GNU; Ubuntu 26.10 trae el de uutils, que está roto.
-  if cp --version 2>/dev/null | grep -qi uutils; then
-    SHIM="$HOME/.local/lib/coreutils-gnu-shim/bin"
-    if [ -x "$SHIM/cp" ]; then
-      export PATH="$SHIM:$PATH"
-      say "Usando el cp de GNU de $SHIM"
-    elif [ -x /usr/bin/gnucp ]; then
-      mkdir -p "$SHIM" && ln -sf /usr/bin/gnucp "$SHIM/cp"
-      export PATH="$SHIM:$PATH"
-      say "Creado el shim de cp en $SHIM"
-    else
-      printf '[release] Aviso: `cp` es el de uutils y no hay gnucp; el AppImage puede fallar\n'
-    fi
-  fi
-  npm run tauri-build
-fi
+# Cada plataforma resuelve sus particularidades (PATH de cargo, Node empaquetado
+# en macOS, shim de `cp` de GNU en Ubuntu): ver scripts/<plataforma>-build.sh.
+bash "scripts/${PLATFORM}-build.sh"
 
 # --- paquetes generados -----------------------------------------------------
 shopt -s nullglob

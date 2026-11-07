@@ -27,11 +27,7 @@ function fmt(n: number | null | undefined): string {
   return n.toLocaleString("es-ES");
 }
 
-function fmtCost(usd: number | undefined): string {
-  if (usd == null) return "—";
-  if (usd === 0) return "$0";
-  return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(3)}`;
-}
+import { fmtSessionCost } from "../utils";
 
 /** Fila etiqueta/valor del panel; el valor puede ocupar varias líneas (rutas). */
 function Row({ label, value, title }: { label: string; value: string; title?: string }) {
@@ -209,7 +205,7 @@ export default function SessionInfoPanel({
           <Row label="tokens salida" value={fmt(tokens?.output)} />
           <Row label="caché lectura" value={fmt(tokens?.cacheRead)} />
           <Row label="caché escritura" value={fmt(tokens?.cacheWrite)} />
-          <Row label="coste" value={fmtCost(stats?.cost)} />
+          <Row label="coste" value={stats?.cost != null ? fmtSessionCost(stats.cost) : "—"} />
         </Section>
       </div>
     </aside>

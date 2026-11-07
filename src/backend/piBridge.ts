@@ -651,7 +651,13 @@ rl.on("line", (line: string) => {
               input: m.input,
               contextWindow: m.contextWindow,
               maxTokens: m.maxTokens,
-              cost: m.cost ? { input: m.cost.input, output: m.cost.output } : undefined,
+              cost: m.cost ? {
+                input: m.cost.input,
+                output: m.cost.output,
+                cacheRead: m.cost.cacheRead,
+                cacheWrite: m.cost.cacheWrite,
+                tiers: m.cost.tiers,
+              } : undefined,
             })),
           });
           break;

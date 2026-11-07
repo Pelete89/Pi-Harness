@@ -19,7 +19,35 @@ export interface ModelInfo {
   contextWindow?: number;
   maxTokens?: number;
   /** Precio en USD por millón de tokens. */
-  cost?: { input: number; output: number };
+  cost?: ModelCost;
+}
+
+/**
+ * Coste por millón de tokens, tal como lo define el SDK.
+ * Los valores están en USD por millón (ej: 15.0 = $15/M).
+ */
+export interface ModelCost {
+  /** Entrada (input) en USD por millón de tokens. */
+  input: number;
+  /** Salida (output) en USD por millón de tokens. */
+  output: number;
+  /** Lectura de caché, si el proveedor lo reporta. */
+  cacheRead?: number;
+  /** Escritura de caché, si el proveedor lo reporta. */
+  cacheWrite?: number;
+  /** Pricing por rangos (thresholds). Si existe, se usa el tier cuyo
+   *  `inputTokensAbove` sea el mayor que no supere el tamaño del prompt. */
+  tiers?: ModelCostTier[];
+}
+
+/** Un nivel de pricing por rango de tokens. */
+export interface ModelCostTier {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  /** Umbral de tokens de entrada a partir del cual aplica este tier. */
+  inputTokensAbove: number;
 }
 
 /** Respuesta de `pi_list_models`. */

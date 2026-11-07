@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Build de Linux/Ubuntu: PATH fijo, shim de `cp` de GNU y `tauri build`.
+# Uso: scripts/linux-build.sh                    → .deb + .AppImage (targets de tauri.conf.json)
+#      scripts/linux-build.sh --bundles deb      → solo .deb (argumentos para `tauri build`)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# PATH explícito: en shells no interactivas cargo (rustup) no está en PATH.
+export PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+
+command -v cargo >/dev/null || { echo "[build] cargo no encontrado (¿rustup?)"; exit 1; }
+command -v node  >/dev/null || { echo "[build] node no encontrado"; exit 1; }
+
+# AppImage necesita un `cp` de GNU: el bundle lo usa vía linuxdeploy con
+# `cp --parents --target-directory`, que en el `cp` de uutils está roto.
+if cp --version 2>/dev/null | head -1 | grep -qi uutils; then
+  SHIM="$HOME/.local/lib/coreutils-gnu-shim/bin"
+  if [ -x "$SHIM/cp" ]; then
+    export PATH="$SHIM:$PATH"
+    echo "[build] Usando el cp de GNU de $SHIM"
+  elif [ -x /usr/bin/gnucp ]; then
+    mkdir -p "$SHIM" && ln -sf /usr/bin/gnucp "$SHIM/cp"
+    export PATH="$SHIM:$PATH"
+    echo "[build] Creado el shim de cp en $SHIM"
+  else
+    echo "[build] Aviso: cp es el de uutils y no hay gnucp; el AppImage puede fallar" >&2
+  fi
+fi
+
+echo "[build] tauri build $*"
+npm run tauri-build -- "$@"

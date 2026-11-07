@@ -32,6 +32,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   ├── stage-sidecar.mjs       # copia el sidecar y las deps de Pi a src-tauri/sidecar/ (lo llama build-sidecar)
 │   ├── macos-fetch-node.mjs    # Node oficial 22.23.4 por arquitectura → src-tauri/binaries/ (+ lipo)
 │   ├── macos-build.sh          # macOS: PATH fijo + Node empaquetado + tauri build universal
+│   ├── linux-build.sh          # Ubuntu: PATH de cargo + shim GNU de cp + tauri build
 │   └── release.sh              # compila y publica la release en la plataforma actual (ver NOTES)
 ├── src/
 │   ├── main.tsx                # React bootstrap
@@ -81,7 +82,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 | Run (dev) | `npm run tauri-dev` (build-sidecar + `tauri dev`) |
 | Typecheck | `npx tsc --noEmit` |
 | Build (frontend) | `npm run build` (`tsc && vite build`) |
-| Build (production, Linux) | `npm run tauri-build` (sidecar + `tauri build` → deb/appimage). Requiere el shim GNU `cp` en PATH (ver NOTES) |
+| Build (production, Linux) | `scripts/linux-build.sh` (PATH de cargo + shim GNU `cp` + `tauri build` → deb/appimage); `--bundles deb` para solo el .deb. `npm run tauri-build` equivalente, pero sin los arreglos (ver NOTES) |
 | Check (Rust) | `cd src-tauri && cargo check` |
 | Regenerate icon | `npm run gen-icon` |
 | Node empaquetado (macOS) | `node scripts/macos-fetch-node.mjs` (una vez; lo necesitan `tauri dev` y `tauri build`) |
@@ -163,7 +164,8 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Sesiones de Pi**: se leen de `~/.pi/agent/sessions/<encoded-cwd>/*.jsonl` (historial real del agente; el sidebar no inventa datos).
 * **Debug en vivo**: lanzar con `nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 &`; el log trae líneas `[bridge] <- …` (cada línea del protocolo) y `[pi-bridge] …` (stderr del sidecar). `tauri dev` hace watch de `src-tauri/` y recompila/relanza al editar Rust.
 * **Build de producción** ejecutado: `npm run tauri-build` genera `src-tauri/target/release/bundle/deb/Pi Harness_0.1.0_amd64.deb` y `bundle/appimage/Pi Harness_0.1.0_amd64.AppImage` (incluye el fix de la race del reader). El flujo dev está verificado end-to-end (ready con modelo `deepseek-v4.1-flash`, lista de sesiones, streaming).
-* **Bug del sistema — `cp` de uutils (Ubuntu 26.10)**: el sistema usa `coreutils-from-uutils` 0.12.0 como `/usr/bin/cp`, y su `cp --parents --target-directory` está roto (copia cada archivo sobre sí mismo → "same file"). El plugin gtk de linuxdeploy (bundle AppImage) lo usa y falla con `failed to run linuxdeploy`. **Fix**: el shim `~/.local/lib/coreutils-gnu-shim/bin/cp` (symlink a `/usr/bin/gnucp`, GNU coreutils 9.10 ya instalado). Para builds: `export PATH="$HOME/.local/lib/coreutils-gnu-shim/bin:$HOME/.cargo/bin:$PATH" && npm run tauri-build`. No afecta al flujo dev (`tauri dev` no usa linuxdeploy).
+* **Bug del sistema — `cp` de uutils (Ubuntu 26.10)**: el sistema usa `coreutils-from-uutils` 0.12.0 como `/usr/bin/cp`, y su `cp --parents --target-directory` está roto (copia cada archivo sobre sí mismo → "same file"). El plugin gtk de linuxdeploy (bundle AppImage) lo usa y falla con `failed to run linuxdeploy`. **Fix**: el shim `~/.local/lib/coreutils-gnu-shim/bin/cp` (symlink a `/usr/bin/gnucp`, GNU coreutils 9.10 ya instalado). Para builds usa `scripts/linux-build.sh`, que exporta `~/.cargo/bin` al PATH y crea/activa ese shim si hace falta; a mano sería `export PATH="$HOME/.local/lib/coreutils-gnu-shim/bin:$HOME/.cargo/bin:$PATH" && npm run tauri-build`. No afecta al flujo dev (`tauri dev` no usa linuxdeploy).
+* **Scripts de build por plataforma**: `scripts/linux-build.sh` y `scripts/macos-build.sh` encapsulan lo que cambia en cada máquina (PATH de cargo, shim de `cp`, Node empaquetado y target universal) y terminan en `npm run tauri-build -- "$@"`. Los argumentos se pasan a `tauri build` (`--bundles deb`). `scripts/release.sh` **delega** en ellos (`bash scripts/${PLATFORM}-build.sh`): no dupliques aquí la lógica de plataforma.
 * **Selector de modelo y thinking**: `session.setModel()` y `session.setThinkingLevel()` solo afectan a la sesión actual (no cambian los defaults). Ambos se rechazan si el agente está ocupado. Los niveles admitidos dependen del modelo (`getAvailableThinkingLevels()`), por eso se recargan tras cada cambio de modelo. La lista de modelos viene de `session.modelRuntime.getAvailable()` (solo modelos con credenciales). Las modalidades de entrada de `pi-ai` 1.5.0 son solo `"text"` e `"image"`; no hay audio ni vídeo.
 * **Desplegables**: el `<select>` nativo no abre su popup de forma fiable en WebKitGTK dentro de Tauri. Usa `components/Dropdown.tsx` (botón + lista, con bocadillo opcional por elemento, posicionado con `fixed` porque la lista tiene `overflow-y-auto`).
 * **Cambios en el sidecar**: `npm run build-sidecar` regenera `pi-bridge/piBridge.mjs`, pero el proceso en marcha sigue con el código anterior hasta reiniciar la app o cambiar de workspace (`pi_init` relanza el sidecar). `tauri dev` no recompila el sidecar.
