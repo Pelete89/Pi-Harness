@@ -947,7 +947,9 @@ export default function OpenCodeApp() {
     }
   }, []);
 
+  const [switchingEngine, setSwitchingEngine] = useState(false);
   const switchToPi = useCallback(async () => {
+    setSwitchingEngine(true);
     try {
       await stopServerProcess();
     } catch {
@@ -1377,8 +1379,6 @@ export default function OpenCodeApp() {
         onSaveMarkdown={() => saveExport("md")}
         onSaveJson={() => saveExport("json")}
         onSettings={() => setSettingsOpen(true)}
-        onSwitchEngine={() => void switchToPi()}
-        engineLabel="Volver a Pi"
       />
     </div>
   );
@@ -1436,6 +1436,11 @@ export default function OpenCodeApp() {
         }}
         headerAction={headerAction}
         onWorktrees={() => setWorktreeOpen(true)}
+        engine="opencode"
+        onSwitchEngine={(next) => {
+          if (next === "pi") void switchToPi();
+        }}
+        switchingEngine={switchingEngine}
         worktreeBase={isWorktreeOf(directory, worktreeBase) ? worktreeBase : null}
         onLeaveWorktree={leaveWorktree}
       />

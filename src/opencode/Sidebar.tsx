@@ -12,6 +12,8 @@ import { FolderPlus, GitBranch, GripVertical, MessagesSquare, Plus, Search } fro
 import { clampSidebarWidth } from "../lib/prefs";
 import type { EngineStatus } from "../types";
 import Dropdown, { type DropdownItem } from "../components/Dropdown";
+import EngineSwitch from "../components/EngineSwitch";
+import type { Engine } from "../lib/engine";
 import { ago, fmtCost, shortPath } from "./lib/format";
 import { fmtLimit, modelKey, type OcModel } from "./lib/models";
 import { sessionLabel, type OcProject, type OcSession } from "./lib/sessions";
@@ -64,6 +66,10 @@ interface Props {
   width: number;
   onWidthChange: (width: number) => void;
   headerAction?: ReactNode;
+  /** Motor activo del conmutador de la cabecera (aquí siempre `opencode`). */
+  engine: Engine;
+  onSwitchEngine: (next: Engine) => void;
+  switchingEngine?: boolean;
 }
 
 function Led({ status }: { status: EngineStatus }) {
@@ -211,6 +217,7 @@ export default function Sidebar(p: Props) {
         <div className="mt-0.5 font-mono text-[0.6875rem] tracking-wider text-zinc-600">
           OPENCODE
         </div>
+        <EngineSwitch engine={p.engine} onSwitch={p.onSwitchEngine} busy={p.switchingEngine} />
       </div>
 
       <div className="border-b border-zinc-800 px-4 py-3">

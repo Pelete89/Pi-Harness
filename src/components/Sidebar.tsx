@@ -4,6 +4,8 @@ import { clampSidebarWidth } from "../lib/prefs";
 import type { BridgeStatus, ModelInfo, ProjectInfo, SessionInfo } from "../types";
 import { timeAgo, fmtCostPerMillion, totalCost } from "../utils";
 import Dropdown, { type DropdownItem } from "./Dropdown";
+import EngineSwitch from "./EngineSwitch";
+import type { Engine } from "../lib/engine";
 
 interface Props {
   workspace: string;
@@ -27,6 +29,10 @@ interface Props {
   onAddProject: () => void;
   /** Acción de la cabecera (el menú de opciones lo monta `App`). */
   headerAction?: ReactNode;
+  /** Motor activo del conmutador de la cabecera. */
+  engine: Engine;
+  onSwitchEngine: (next: Engine) => void;
+  switchingEngine?: boolean;
   /** Ancho actual del sidebar (px) y cambio al arrastrar el borde derecho. */
   width: number;
   onWidthChange: (width: number) => void;
@@ -209,6 +215,7 @@ export default function Sidebar(p: Props) {
         <div className="mt-0.5 font-mono text-[0.6875rem] tracking-wider text-zinc-600">
           CODING AGENT
         </div>
+        <EngineSwitch engine={p.engine} onSwitch={p.onSwitchEngine} busy={p.switchingEngine} />
       </div>
 
       {/* Proyecto (workspace) */}

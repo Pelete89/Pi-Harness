@@ -56,7 +56,7 @@ Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
 6. Cambiar de modelo (gratis) con sesión abierta → `POST …/model` 204 y el pie cambia.
 7. Exportar a Markdown y JSON; buscar en el hilo (`Ctrl+F`, acentos, herramienta colapsada).
 8. Permisos: crear una petición a mano (`read` de un `*.env`) con `curl` y comprobar el diálogo, los tres botones y las reglas guardadas.
-9. Menú `⋮` → «Volver a Pi» y volver con el menú de Pi → sin ciclos de `stop/start` y sin dos motores vivos.
+9. Conmutador **`pi | opencode`** de la cabecera (antes en el menú `⋮`, ya retirado): volver y cambiar otra vez sin ciclos de `stop/start` y sin dos motores vivos.
 10. Matar el servidor a mano (`kill`) → aviso de salida y «reintentar» funciona; recargar el webview no lanza un segundo servidor.
 
 **Criterio de salida:** los 10 puntos en verde o con incidencia documentada en `docs/plan-opencode.md` §14.
@@ -359,7 +359,7 @@ La prueba de turno completo **funcionó** por opencode (`26 eventos`, sin fallo)
 3. Chip «en cola» + ✕, y `Esc` para interrumpir.
 4. Diálogo de permisos en pantalla (el flujo API está validado; falta ver el modal real).
 5. Export con diálogo nativo y pegado del Markdown.
-6. Menú `⋮` → «Volver a Pi» y vuelta por el menú de Pi (sin ciclos).
+6. Conmutador de la cabecera → «Volver a Pi» y vuelta (sin ciclos).
 7. Con la app en estado de error tras matar el servidor: pulsar **REINTENTAR**.
 
 ---
@@ -585,3 +585,15 @@ Se hizo en el orden recomendado por el plan (subagentes → agentes → MCP) y s
 3. El AppImage también responde: `--appimage-extract` + `squashfs-root/usr/bin/opencode --version` → `opencode v2.2.5`.
 
 **Publicación**: sigue sin hacerse desde esta rama (`release.sh` exige `main` limpia). Cuando la rama se integre, el `.deb`/`.dmg` crecerán a ~170/240 MB; conviene avisarlo en las notas de la release.
+
+---
+
+## 21. Cambio de motor: del menú a un conmutador en la cabecera (2026-11-08)
+
+Petición del usuario antes de integrar en `main`.
+
+- **Nuevo** `components/EngineSwitch.tsx`: control segmentado `pi | opencode` (dos botones, el activo resaltado con ámbar, `role="switch"` + `aria-checked`), con los dos deshabilitados mientras se apaga el otro motor.
+- Se pinta en **los dos sidebars**, justo debajo del título `PI//HARNESS` y de su subtítulo (`CODING AGENT` / `OPENCODE`). Los sidebars reciben `engine`, `onSwitchEngine` y `switchingEngine`.
+- **Retirada** la entrada del menú `⋮`: `OptionsMenu` ya no acepta `onSwitchEngine` ni `engineLabel` (y se fue el icono `Cpu`). El menú queda con búsqueda, exportar, ajustes y tema.
+- Los handlers no cambian de sitio: Pi hace `pi.shutdown()` → `saveEngine("opencode")` → recarga; opencode hace `oc_stop` → `saveEngine("pi")` → recarga. El botón «volver a pi» de la pantalla de error del shell de opencode se mantiene (es otra ruta).
+- El atajo de dev `Ctrl+Shift+E` sigue existiendo.

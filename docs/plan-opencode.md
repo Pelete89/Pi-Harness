@@ -855,7 +855,7 @@ Con esto la rama cubre el ciclo completo de v1 salvo O5 (selector de modelo, sol
 
 ### O7 (reducida) — Export, búsqueda, tema y fuente: hecha
 
-- **Menú `⋮` propio** del shell de opencode: reutiliza `components/OptionsMenu.tsx`, al que se le añadió `engineLabel` para que la entrada de motor diga «Volver a Pi» (en el shell de Pi sigue siendo «Motor opencode»).
+- **Menú `⋮` propio** del shell de opencode: reutiliza `components/OptionsMenu.tsx` (el cambio de motor **salió del menú** en V8: ahora es el control segmentado de la cabecera, ver `components/EngineSwitch.tsx`).
 - **Export**: `lib/export.ts` tal cual (`exportMarkdown`/`exportJson`/`suggestedFileName`) + `copyToClipboard` y `saveText` (diálogo nativo de Rust). El hilo se exporta completo, con herramientas y razonamiento.
 - **Búsqueda**: el `Chat` compartido ya trae la barra (`Ctrl+F`/`⌘F`); el menú solo incrementa `searchRequest`.
 - **Tema**: conmutador de tres estados del propio `OptionsMenu` (comparte `lib/theme.ts` con Pi).

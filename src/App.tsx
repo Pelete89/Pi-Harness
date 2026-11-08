@@ -549,7 +549,9 @@ export default function App() {
    * si no, los dos motores convivirían. La recarga de la webview es instantánea;
    * la elección vive en `sessionStorage` (ver `lib/engine.ts`).
    */
+  const [switchingEngine, setSwitchingEngine] = useState(false);
   const switchToOpenCode = () => {
+    setSwitchingEngine(true);
     pi.shutdown()
       .catch(() => {
         // Si el sidecar ya no está, da igual: lo importante es no dejarlo vivo.
@@ -667,9 +669,11 @@ export default function App() {
             onSettings={() => setSettingsOpen(true)}
             onSaveMarkdown={() => saveExport("md")}
             onSaveJson={() => saveExport("json")}
-            onSwitchEngine={switchToOpenCode}
           />
         }
+        engine="pi"
+        onSwitchEngine={switchToOpenCode}
+        switchingEngine={switchingEngine}
       />
 
       {/* Columna del chat. El sidebar sigue superpuesto (`absolute`), pero aquí se
