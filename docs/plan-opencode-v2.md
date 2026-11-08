@@ -1,0 +1,299 @@
+# Plan: opencode en PI // HARNESS — lo que queda fuera de v1
+
+**Estado:** **plan, nada implementado**. La v1 del motor opencode está cerrada (rama `opencode`, commits `6583475`…`9667ef5`).
+**Fecha:** 2026-11-08
+**Origen:** `docs/plan-opencode.md` (fases O0a–O7; §10 y §13–§14) y la revisión rev. 5, que dejó fuera O6 y la mayor parte de O7.
+**Ámbito previsto:** `src/opencode/**` (shell nuevo, casi todo aditivo), algunos retoques en `src/components/` compartidos, `src-tauri/src/opencode.rs` y los scripts de empaquetado.
+
+---
+
+## 1. Qué queda y por qué
+
+La v1 cubre el ciclo completo: arrancar el servidor, proyectos/sesiones, chat con razonamiento y herramientas, permisos, composer con steer/cola, selector de modelo gratis, export, búsqueda, tema y fuente.
+
+Lo que falta se puede agrupar en tres bloques:
+
+| Bloque | Qué | Por qué quedó fuera |
+|---|---|---|
+| **Producto** | ficha de sesión ampliada, diff/revert, skills y comandos `/`, compactación, terminal | rev. 5 recortó O7 a lo reutilizable de Pi |
+| **Ecosistema** | proveedores y login (O6), worktrees, MCP, subagentes | v1 solo necesita los gratis, que no piden credenciales |
+| **Entrega** | empaquetar el binario en releases, `--service` compartido, versionado | la rama no publica y el binario pesa 241 MiB |
+
+---
+
+## 2. Fases
+
+Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
+
+### V0 — QA de v1 (S) · hacer antes de tocar nada
+
+**Objetivo:** cerrar la v1 con una pasada guiada, sin añadir código.
+
+**Guion (manual, con la app abierta)**
+1. Abrir 3 sesiones distintas (una con tools, una con razonamiento, una vacía) → hilo completo y sin duplicados al reabrir.
+2. Recargar el hilo con el botón `⟳` dos veces seguidas → sin mensajes duplicados.
+3. Escribir un prompt y esperar; si el gateway devuelve `429`, comprobar que el error aparece en el hilo (`⚠️ …`) y que la app sigue usable.
+4. `STEER` durante un turno y `COLA` durante un turno: chip «en cola», cancelar con ✕, y que el mensaje no se pierda.
+5. `Esc` durante un turno → `session.execution.interrupted` y estado vuelve a reposo.
+6. Cambiar de modelo (gratis) con sesión abierta → `POST …/model` 204 y el pie cambia.
+7. Exportar a Markdown y JSON; buscar en el hilo (`Ctrl+F`, acentos, herramienta colapsada).
+8. Permisos: crear una petición a mano (`read` de un `*.env`) con `curl` y comprobar el diálogo, los tres botones y las reglas guardadas.
+9. Menú `⋮` → «Volver a Pi» y volver con el menú de Pi → sin ciclos de `stop/start` y sin dos motores vivos.
+10. Matar el servidor a mano (`kill`) → aviso de salida y «reintentar» funciona; recargar el webview no lanza un segundo servidor.
+
+**Criterio de salida:** los 10 puntos en verde o con incidencia documentada en `docs/plan-opencode.md` §14.
+
+**Riesgo:** la cuota gratis puede estar agotada justo cuando se prueba el envío; el punto 3 cubre ese caso como comportamiento esperado.
+
+---
+
+### V1 — Ficha de sesión y panel de contexto (S)
+
+**Objetivo:** lo que en Pi es `SessionInfoPanel`, adaptado al modelo de opencode.
+
+**UX:** botón `PanelRight` dentro del compositor (misma posición que Pi) → panel flotante a la derecha, redimensionable (`clampInfoWidth`, `pi-harness:infoWidth` ya existen y se comparten).
+
+**Datos que puede enseñar sin endpoints nuevos**
+- título, `id`, `slug`, `parentID`, directorio (`location.directory`), `projectID`;
+- `time.created` / `time.updated` / `archived`;
+- modelo (`provider/id`, variante), agente;
+- coste y tokens de la sesión (`session.cost`, `session.tokens`), nº de mensajes y de tools (del hilo en memoria);
+- `version` del registro de sesión.
+
+**Endpoints opcionales para enriquecer**
+| Endpoint | Para qué |
+|---|---|
+| `GET /api/session/:id/context` | mensajes activos tras la última compactación (contexto real) |
+| `GET /api/experimental/session/stats?from&to&project&tools=detail` | agregados por rango (turnos, tokens, tools con p50) |
+| `GET /api/experimental/session/:id/log` | log de eventos de la sesión (depuración) |
+
+**Cambios:** `src/opencode/SessionInfoPanel.tsx` (nuevo), `src/opencode/App.tsx` (estado y montaje), `src/opencode/Composer.tsx` (botón).
+
+**Criterios:** el panel no estrecha el hilo (flotante), recuerda el ancho y no inventa datos (campo ausente → `—`).
+
+**Riesgos:** `session.stats` es **experimental** y puede cambiar; usarlo solo si falla con gracia (`catch` → ocultar bloque).
+
+---
+
+### V2 — Diff y revert por turno (M)
+
+**Objetivo:** ver y deshacer los cambios de archivos que hizo un turno.
+
+**Endpoints (formas verificadas en el esquema)**
+```
+GET    /api/session/:id/diff?from=<userMsgID>&to=<userMsgID>&context=<n>
+       → { data: FileDiff.Info[] }   // {file, patch, additions, deletions, status, more?}
+POST   /api/session/:id/revert/stage  { messageID, files?: boolean }
+       → { data: Session.Revert }     // {messageID, partID?, snapshot?, files?: FileDiff.Info[]}
+POST   /api/session/:id/revert/commit → 204
+DELETE /api/session/:id/revert        → 204
+```
+
+**UX propuesta**
+- En cada turno con cambios, un chip `N archivos` sobre la primera tarjeta del turno (los turnos se localizan por `assistant.step`/mensaje de usuario).
+- Clic → panel de diff: lista de archivos con `+n/−n`, `patch` en mono con color por línea.
+- Acciones: `PREPARAR REVERT` (stage con `files: true` → aplica en disco) y `DESHACER PREPARACIÓN` (`DELETE`). `commit` deja el estado aplicado.
+- Confirmación obligatoria antes de `stage` con `files: true`: **escribe en el proyecto**.
+
+**Cambios:** `src/opencode/lib/diff.ts`, `src/opencode/DiffPanel.tsx`, `TurnChip` en `App`, y un renderizador de patch (sin librería nueva; `highlight.js` no aplica a diffs).
+
+**Criterios:** un turno sin cambios no muestra chip; el panel cierra con `Esc`; tras `stage` la lista de archivos coincide con `GET …/diff`; con la sesión `busy` los botones están deshabilitados (`SessionBusyError`).
+
+**Riesgos:** `stage` aplica cambios reales en disco; hay que probarlo **solo** en un repo de prueba (`/tmp/…`) hasta que la UI esté estable. `patch` puede ser enorme → truncar a 200 KB con aviso.
+
+---
+
+### V3 — Skills y comandos `/` (S–M)
+
+**Objetivo:** descubrir y ejecutar comandos y skills del servidor.
+
+**Endpoints**
+```
+GET  /api/command          → { location, data: [{name, description?}] }
+GET  /api/skill            → { location, data: [{id, name, description?, autoinvoke?, path, content}] }
+POST /api/session/:id/command { name, text, delivery? }  → 204
+POST /api/session/:id/skill   { id, resume? }            → 204
+```
+
+**UX**
+- Al escribir `/` en el compositor aparece una paleta (filtro difuso) con comandos **y** skills; `↑/↓` mueven, `Tab`/`Enter` insertan.
+- Comando → `POST …/command` (no pasa por el modelo, como en el TUI).
+- Skill → `POST …/skill` (inyecta el texto de la skill); el servidor emite `session.skill.activated`, que ya renderizamos como `synthetic`.
+
+**Cambios:** `src/opencode/lib/commands.ts`, `src/opencode/CommandPalette.tsx`, integración en `Composer`.
+
+**Criterios:** la paleta no roba el foco al escribir texto normal; `/` con sesión `busy` sigue enviando (la API admite `delivery`); una skill inexistente muestra el error del servidor.
+
+**Riesgo:** `Skill.Info.content` puede ser grande; la paleta solo usa nombre/descripción.
+
+---
+
+### V4 — Compactación (S)
+
+**Objetivo:** compactar a mano cuando el contexto se acerca al límite.
+
+**Endpoint:** `POST /api/session/:id/compact { id?, delivery? }` → admite la petición y corre en el siguiente límite de paso (`steer` por defecto).
+
+**UX:** botón `COMPACTAR` en el pie de la sesión, con aviso a partir del 70 % y rojo ≥ 90 % (mismo criterio que Pi). Eventos `session.compaction.started/delta/ended/failed` → aviso y refresco del hilo al terminar.
+
+**Cambios:** `lib/sessions.ts` (`compact()`), `Composer`/pie, y manejo de `session.compaction.*` en el SSE (hoy se ignoran).
+
+**Criterios:** tras compactar, `GET /api/session/:id/context` devuelve menos mensajes y el hilo sigue completo (la compactación no borra el historial, solo el contexto del modelo).
+
+**Riesgo:** compactar cuesta un turno del modelo (consume cuota); el botón debe pedir confirmación.
+
+---
+
+### V5 — Shell del agente y terminal PTY (L)
+
+**Objetivo:** ejecutar comandos sueltos y (opcional) una terminal embebida.
+
+**Parte A — shell del agente (S):** `POST /api/session/:id/shell { id?, command }` + eventos `session.shell.started/ended` (ya mapeados a `UiCommandMessage`). Añadir al compositor el prefijo `!` como en Pi: no pasa por el modelo.
+
+**Parte B — PTY (L):** la API es distinta: `GET/POST /api/pty` y un **WebSocket** en `/api/pty/:ptyID/connect` con ticket (`?ticket=` + cabecera `x-opencode-ticket: 1`). Requiere dependencia nueva (`@xterm/xterm`), un panel propio y gestionar resize/kill.
+
+**Cambios:** `lib/shell.ts` (A); `PtyPanel.tsx` + `lib/pty.ts` (B).
+
+**Criterios:** A — `!ls` muestra la tarjeta de comando y el `exitCode`; B — abrir/cerrar terminal no deja procesos, y el `ResizeObserver` ajusta filas/columnas.
+
+**Riesgos:** el WebSocket desde la webview necesita `--cors`/origen permitido (ya lo está) y **un ticket por conexión**; si el servidor muere, el WS se cierra y hay que recrearlo. B se puede posponer sin afectar a A.
+
+---
+
+### V6 — Proveedores y login (O6) (L)
+
+**Objetivo:** conectar proveedores de pago sin salir de la app (hoy solo gratis; la clave `opencode-go` vive en Pi).
+
+**Endpoints**
+```
+GET  /api/integration                          → [{id, name, methods[], connections[]}]
+POST /api/integration/:id/connect/key          { methodID?, answer: Form.Answer }
+POST /api/integration/:id/connect/oauth        { methodID, answer?, label? } → Attempt
+GET  /api/integration/:id/connect/oauth/:aid   → pending|complete|failed|expired
+POST /api/integration/:id/connect/oauth/:aid/complete { code? }
+DELETE /api/integration/:id/connect/oauth/:aid
+POST /api/integration/:id/connect/command      → CommandAttempt + polling
+GET  /api/credential                           ⚠️ devuelve el secreto en claro
+```
+
+**UX:** pestaña `PROVEEDORES` en el `SettingsDialog` propio (hoy solo tiene fuente): tarjetas por integración con sus métodos; formularios (`Form.Fields` → inputs); OAuth con URL, código y polling; nunca pintar credenciales (`D-O13`).
+
+**Cambios:** `src/opencode/lib/integrations.ts`, `src/opencode/ProvidersPanel.tsx`, `src/opencode/LoginDialog.tsx`, `FormDialog.tsx`, y una pestaña en `SettingsDialog`.
+
+**Criterios:** clave inválida no deja credencial a medias; cancelar un OAuth (`DELETE …/:attemptID`) no escribe credencial; tras conectar se recargan modelos (`GET /api/model`) y el selector muestra los de pago (el filtro por coste de v1 se convierte en un ajuste `solo gratis`, apagado por defecto).
+
+**Riesgos:** es la fase con más incógnitas (métodos, formularios, intentos). Presupuestar margen y probar con una integración de clave (la más simple) antes de OAuth.
+
+---
+
+### V7 — Worktrees, MCP y subagentes (opcional, L)
+
+- **Worktrees** (`GET/POST/DELETE /api/worktree`): espacios de trabajo aislados por rama; un selector en el sidebar y creación desde la UI.
+- **MCP** (`/api/mcp/*`): gestionar servidores (añadir/editar/estado) — hoy se leen del `opencode.json` y el usuario ya tiene `engram`.
+- **Subagentes**: `parentID` + sesiones hijas; hoy la lista no filtra `parentID === null`, así que las hijas aparecen mezcladas.
+
+**Recomendación:** subagentes primero (es un `parentID` y un filtro, y ya hay `parentID` en el modelo), worktrees después, MCP al final.
+
+---
+
+### V8 — Empaquetado y publicación (M)
+
+**Problema medido:** el binario de opencode pesa **241 MiB** (116 MB zstd-3, 104 MB xz-1) y el `.deb` actual son 57 MB → con `--opencode` pasaría a **~160–190 MB**.
+
+**Opciones**
+| # | Idea | Coste | Efecto |
+|---|---|---|---|
+| a | Publicar una sola release con el binario solo cuando opencode sea el motor por defecto | bajo | hoy no cambia nada; el día que se cambie, el paquete engorda |
+| b | Dos sabores de paquete (`pi-harness` y `pi-harness+opencode`) | medio | duplica artefactos y confunde |
+| c | Descargar el binario en el primer arranque | medio | rompe el uso offline y añade superficie de fallo |
+| **d** | **Artefacto de prueba no publicado** (`--opencode` + `gh release upload` manual a una pre-release) | bajo | la rama no publica; sirve para probar en otras máquinas |
+
+**Recomendación: (d) ahora y (a) cuando se decida el cambio de motor.** También hay que añadir el **SHA-256 del binario** al `fetch-opencode.mjs` en los logs del build (ya se verifica) y documentar la versión pineada (`OPENCODE_VERSION`) en el README.
+
+**Riesgos:** firma/notarización en macOS con un binario de 241 MiB (D-M11 sigue vigente: ad hoc, sin hardened runtime); el `.AppImage` crece igual; hay que medir el arranque en frío con el binario dentro del paquete.
+
+---
+
+## 3. Decisiones
+
+| ID | Decisión | Opciones | Recomendación |
+|----|----------|----------|---------------|
+| **D-V1** | Ficha de sesión | (a) panel flotante propio; (b) reutilizar `components/SessionInfoPanel.tsx` | **(a)**: el modelo de datos no coincide (no hay fichero JSONL) |
+| **D-V2** | Vista de diff | (a) render propio en mono con colores; (b) `@pierre/diffs` (lo que usa opencode) | **(a)** para v1 del diff; (b) si se quiere paridad visual |
+| **D-V3** | `revert/stage` con `files: true` | (a) directo; (b) con confirmación explícita | **(b)**: escribe en el proyecto |
+| **D-V4** | Comandos vs skills en la paleta | (a) una sola paleta mezclada; (b) dos secciones | **(a)** con etiqueta `cmd`/`skill` |
+| **D-V5** | Terminal | (a) `@xterm/xterm`; (b) `<pre>` con la salida de `session.shell` | **(a)** solo si se pide terminal real; (b) cubre «ejecutar y ver» |
+| **D-V6** | Login de proveedores | (a) solo API key; (b) key + OAuth; (c) todo (key/oauth/command/external/env) | **(b)** primero; (c) después |
+| **D-V7** | Credenciales en UI | (a) nunca; (b) con «revelar» | **(a)**: `GET /api/credential` devuelve el secreto (D-O13) |
+| **D-V8** | Subagentes | (a) filtrar `parentID !== null` por defecto; (b) mostrarlos indentados | **(a)** y (b) como ajuste |
+| **D-V9** | Empaquetado | (a) binario en la release; (b) sabores; (c) descarga diferida; (d) pre-release manual | **(d)** ahora → (a) al cambiar el motor por defecto |
+| **D-V10** | `--service` compartido | (a) no (proceso propio); (b) sí (convive con la TUI) | **(a)** hasta que se pida compartir sesiones; (b) implica leer un password ajeno (`service.json`) |
+| **D-V11** | Versionado | pin exacto `2.2.5` + verificación del adaptador al subir | **pin exacto** y checklist de eventos nuevos/renombrados (`docs/plan-opencode.md` §14) |
+| **D-V12** | Migrar sesiones de Pi | (a) no; (b) export/import puntual | **(a)**; si se pide, usar `POST /api/experimental/session/import` con un mapeo explícito |
+
+---
+
+## 4. Orden y esfuerzo
+
+| Orden | Fase | Esfuerzo | Depende de | Por qué |
+|---|---|---|---|---|
+| 1 | **V0 QA de v1** | S | — | cerrar lo hecho antes de añadir superficie |
+| 2 | **V1 ficha + contexto** | S | V0 | barato, visible, y valida `context`/`stats` |
+| 3 | **V3 skills y comandos** | S–M | V0 | reutiliza el compositor; muy usado en el día a día |
+| 4 | **V4 compactación** | S | V1 (barra de contexto) | evita bloqueos por contexto |
+| 5 | **V5A shell `!`** | S | V0 | `session.shell` ya está mapeado en el hilo |
+| 6 | **V2 diff y revert** | M | V0 | la más delicada (escribe en disco); mejor con la v1 rodada |
+| 7 | **V6 proveedores/login** | L | V0, V5A | desbloquea modelos de pago |
+| 8 | **V5B PTY** | L | V5A | dependencia nueva y WebSocket |
+| 9 | **V7 subagentes/worktrees/MCP** | L | V1 | opcional según uso |
+| 10 | **V8 empaquetado** | M | — | decisión de producto, no técnica |
+
+Total orientativo: **2–3 semanas** hasta V6 incluida; PTY y V7 aparte.
+
+---
+
+## 5. Verificación transversal
+
+- `npx tsc --noEmit`, `npm run build`, `cd src-tauri && cargo check`.
+- **Pruebas contra un servidor desechable**: `XDG_DATA_HOME`/`XDG_STATE_HOME`/`OPENCODE_DB` en `/tmp` y `opencode serve --port <libre>`; los smoke con `node --experimental-transform-types` funcionaron bien para validar la capa `lib/*` sin UI.
+- **Nunca** probar `revert/stage` con `files: true` en un repo real hasta tener el diálogo de confirmación.
+- Capturas **de ventana** por el portal de GNOME y borrarlas al terminar.
+- Añadir a `docs/plan-opencode.md` §14 cualquier trampa nueva (contrato de eventos, errores del gateway).
+
+---
+
+## 6. Riesgos y límites que siguen ahí
+
+1. **Cuota gratis**: anónima por IP, se agota y tarda horas en resetear; los errores 429 son esperables en pruebas de envío.
+2. **API volátil**: los nombres de eventos y sus campos son el contrato real del adaptador. Subir `OPENCODE_VERSION` exige revisar `session-event.ts` del repo de opencode y probar el turno completo.
+3. **Binario de 241 MiB**: cualquier decisión de publicación pasa por medir el paquete y el arranque en frío.
+4. **BD compartida con la TUI**: el shell escribe en la misma base salvo `OPENCODE_DB`; un `revert` desde la app afecta a las sesiones que ve el TUI (es el mismo estado, no una copia).
+5. **Rama vs `main`**: `release.sh` exige `main` limpio; mientras dure la rama, las releases de Pi no llevan nada de esto.
+6. **Permisos poco frecuentes por defecto**: los agentes permiten `*`; el diálogo se probará con reglas explícitas o `read *.env`, no con `bash` normal.
+
+---
+
+## 7. Fuera de alcance definitivo
+
+- Paridad visual con la app oficial de opencode (Solid + Tailwind 4).
+- Pairing remoto (`/api/pair`), multi-ventana, sincronización entre máquinas, voz.
+- Migración automática de sesiones de Pi → opencode.
+- Sustituir el motor de Pi: la app mantiene los dos shells; el cambio de defecto es una decisión de producto posterior.
+
+---
+
+## 8. Anexo: endpoints por fase (contrato comprobado)
+
+| Fase | Endpoint | Forma |
+|---|---|---|
+| V1 | `GET /api/session/:id/context` | `{data: PublicSessionMessage[]}` |
+| V1 | `GET /api/experimental/session/stats` | `{data: SessionStats.Info}` (`activity`, `modelUsage`, `tools`) |
+| V2 | `GET /api/session/:id/diff` | `{data: FileDiff.Info[]}` |
+| V2 | `POST /api/session/:id/revert/stage` | `{data: Session.Revert}` |
+| V3 | `GET /api/command` · `GET /api/skill` | `{location, data: […]}` |
+| V3 | `POST /api/session/:id/command` · `POST …/skill` | 204 |
+| V4 | `POST /api/session/:id/compact` | `{data: SessionInbox.Compaction}` |
+| V5A | `POST /api/session/:id/shell` | 204 + eventos `session.shell.*` |
+| V5B | `GET/POST /api/pty` · `GET /api/pty/:id/connect` | `{location, data: Pty.Info}` · WebSocket con ticket |
+| V6 | `GET /api/integration` · `POST …/connect/{key,oauth,command}` | `Integration.Info`, `Integration.Attempt` |
+| V7 | `GET/POST/DELETE /api/worktree` · `/api/mcp/*` | — |

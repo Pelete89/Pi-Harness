@@ -3,7 +3,7 @@
 **Generated:** 2026-11-05
 **Actualizado:** 2026-11-08 — **segundo motor opencode (rama `opencode`)**: andamiaje O0a (selector de motor, split de tipos, `lib/platform.ts`, `ToolCard` con estado `streaming`, módulo Rust vacío). Antes: login de proveedores (H1), render del chat (fases 0–7), export (N1), búsqueda (N2), tema (N4), tamaño de fuente; N3 (editar/reenviar) pendiente.
 
-Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-login.md` (proveedores/credenciales), `docs/plan-opencode.md` (segundo motor opencode; **leer antes de tocar `src/opencode/`**), `docs/plan-modelos-opencode.md` (por qué los modelos gratis de Zen solo funcionan desde opencode), `docs/plan-nuevas-funciones.md` (lo siguiente de Pi, sin implementar) y este archivo (arquitectura y trampas).
+Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-login.md` (proveedores/credenciales), `docs/plan-opencode.md` (segundo motor opencode; **leer antes de tocar `src/opencode/`**), `docs/plan-opencode-v2.md` (lo que queda fuera de v1: ficha, diff/revert, skills/comandos, compactación, PTY, proveedores, empaquetado), `docs/plan-modelos-opencode.md` (por qué los modelos gratis de Zen solo funcionan desde opencode), `docs/plan-nuevas-funciones.md` (lo siguiente de Pi, sin implementar) y este archivo (arquitectura y trampas).
 
 ## OVERVIEW
 Project: **PI // HARNESS** (`pi-harness`)

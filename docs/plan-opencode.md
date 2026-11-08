@@ -639,6 +639,8 @@ Total orientativo del plan completo: **3–4 semanas** de trabajo enfocado para 
 - Publicar en GitHub Releases desde la rama: `scripts/release.sh` exige `main` limpio, escribe la versión en 4 ficheros y etiqueta. La rama no publica; se publica desde `main` cuando el motor esté tras bandera o sea el de defecto.
 - Migrar Pi Harness a opencode: son motores distintos, con almacenamiento distinto; no hay importación de sesiones prevista (opencode tiene `experimental/session/import`, se estudiaría aparte).
 
+> **Lo que queda fuera de v1** (ficha ampliada, diff/revert, skills y comandos, compactación, PTY, O6, worktrees/MCP, empaquetado y publicación) está planificado en **`docs/plan-opencode-v2.md`** (fases V0–V8, decisiones D-V1…D-V12).
+
 ---
 
 ## 11. Anexos
