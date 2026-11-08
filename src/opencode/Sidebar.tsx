@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { FolderPlus, GripVertical, MessagesSquare, Plus, Search } from "lucide-react";
+import { FolderPlus, GitBranch, GripVertical, MessagesSquare, Plus, Search } from "lucide-react";
 import { clampSidebarWidth } from "../lib/prefs";
 import type { EngineStatus } from "../types";
 import Dropdown, { type DropdownItem } from "../components/Dropdown";
@@ -24,6 +24,11 @@ interface Props {
   onDirectoryChange: (directory: string) => void;
   /** Abre el diálogo nativo de carpetas para añadir un proyecto. */
   onAddProject: () => void;
+  /** Abre el diálogo de worktrees del proyecto. */
+  onWorktrees: () => void;
+  /** Repo principal si el directorio abierto es un worktree (si no, `null`). */
+  worktreeBase: string | null;
+  onLeaveWorktree: () => void;
 
   sessions: OcSession[];
   activeId: string | null;
@@ -211,13 +216,22 @@ export default function Sidebar(p: Props) {
       <div className="border-b border-zinc-800 px-4 py-3">
         <div className="flex items-center justify-between">
           <label className="font-mono text-[0.6875rem] tracking-widest text-zinc-500">PROYECTO</label>
-          <button
-            onClick={p.onAddProject}
-            title="Añadir un proyecto: elegir una carpeta"
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400"
-          >
-            <FolderPlus size={11} /> AÑADIR
-          </button>
+          <span className="flex items-center gap-1">
+            <button
+              onClick={p.onWorktrees}
+              title="Worktrees del proyecto (ramas aisladas)"
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400"
+            >
+              <GitBranch size={11} /> RAMAS
+            </button>
+            <button
+              onClick={p.onAddProject}
+              title="Añadir un proyecto: elegir una carpeta"
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400"
+            >
+              <FolderPlus size={11} /> AÑADIR
+            </button>
+          </span>
         </div>
         <Dropdown
           items={items}
@@ -228,6 +242,22 @@ export default function Sidebar(p: Props) {
           disabled={false}
           onChange={p.onDirectoryChange}
         />
+        {p.worktreeBase && (
+          <div className="mt-1 flex items-center gap-1.5 font-mono text-[0.625rem]">
+            <GitBranch size={10} className="shrink-0 text-amber-500" />
+            <span className="min-w-0 flex-1 truncate text-amber-400/90" title={p.worktreeBase}>
+              worktree de {shortPath(p.worktreeBase, p.home)}
+            </span>
+            <button
+              type="button"
+              onClick={p.onLeaveWorktree}
+              title="Volver al repositorio principal"
+              className="shrink-0 rounded px-1 py-0.5 uppercase tracking-widest text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200"
+            >
+              volver
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="px-3 pt-3">

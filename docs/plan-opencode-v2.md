@@ -37,7 +37,8 @@ Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
 | V5A shell `!` | ✅ hecha | §11 |
 | V5B terminal PTY | ✅ hecha | §16 |
 | V6 proveedores/login | ✅ hecha | §17 |
-| V7 subagentes/agentes/MCP | ✅ hecha (worktrees no) | §18 |
+| V7 subagentes/agentes/MCP | ✅ hecha | §18 |
+| V7 worktrees (reducida) | ✅ hecha | §19 |
 | V8 empaquetado/publicación | ⬜ pendiente | §2 |
 | Extra: formularios del agente | ✅ hecha (no estaba en el plan; bloqueaba el turno) | §13 |
 | Extra: `ErrorBoundary` + corrección del % de contexto | ✅ hechas | §12, §14 |
@@ -541,3 +542,21 @@ Se hizo en el orden recomendado por el plan (subagentes → agentes → MCP) y s
 `GET/POST/DELETE /api/worktree` existe (`{projectID, from?, branch?, directory?, name?}`), pero crear/quitar worktrees desde la app implica manejar ramas, `force` y sesiones por directorio: se deja para cuando haya uso real. Queda documentado en §2 (sin marcar).
 
 **Verificado** (11 PASS contra servidor desechable): `listAgents` (7) y `selectableAgents` (2/7); `switchAgent` deja `plan` en la sesión; `parentID:null` excluye la hija, `parentID:<id>` la devuelve y la hija lleva su `parentID`; MCP con un servidor roto (`/bin/false`) sale `failed` con el error del proceso y `reconnectMcp` responde. QA de v1: **27 PASS · 0 FAIL · 3 SKIP**.
+
+---
+
+## 19. V7 — Worktrees: hecha en versión reducida (2026-11-08)
+
+**Alcance**: nombre + rama existente (sin `from` ni ruta manual), listar, abrir y borrar con confirmación. El repo principal aparece en la lista pero no se puede borrar.
+
+**Contrato** (`lib/worktree.ts`):
+- `GET /api/worktree?projectID=` → **array plano** (sin `{data}`); incluye el repo principal (`{directory}` sin `strategy`) y los creados (`{directory, strategy:"git"}`).
+- `POST /api/worktree {projectID, name?, branch?}` → `{directory}`. Sin `branch` queda en **detached HEAD**; `branch` debe existir (si no: 400 `WorktreeError` con el mensaje de git).
+- `DELETE /api/worktree {projectID, directory, force}` → 204; `POST /api/worktree/refresh` re-escanea.
+- Ramas: `GET /api/vcs/branch?location[directory]=` → nombres.
+
+**Trampas medidas**: (1) `forceRequired` viene **`false`** incluso cuando el borrado necesita `--force` (el mensaje de git sí lo dice), así que la UI ofrece «forzar» ante cualquier `WorktreeError`; (2) el `projectID` se crea de forma perezosa — sin sesiones en el directorio, `GET /api/project` está vacío; (3) los worktrees viven en `~/.local/share/opencode/worktree/<projectID[0:6]>/`, no junto al repo.
+
+**UI**: botón **«RAMAS»** junto a «AÑADIR» en el sidebar → `WorktreeDialog`: lista con etiqueta `repo`/`worktree`/`abierto`, crear (nombre + ramas como chips), **abrir** (cambia el directorio de la app) y **borrar** (dos pasos; si el borrado falla, «forzar borrado» con el aviso de perder cambios). Nunca deja borrar el worktree abierto. Cuando el directorio abierto es un worktree, el sidebar muestra **«worktree de <repo> · volver»** (base persistida en `pi-harness:oc-worktree-base`).
+
+**Verificado** (15 PASS): proyecto perezoso, ramas, lista con el repo, crear con nombre y con rama existente, rama inexistente → mensaje de git legible, borrado limpio, borrado sucio → error + `forceRequired` false, forzar, **sesión creada dentro del worktree** y preferencias/`baseName`. QA de v1: 27 PASS · 0 FAIL · 3 SKIP.

@@ -40,6 +40,8 @@ import Composer from "./Composer";
 import SessionInfoPanel from "./SessionInfoPanel";
 import DiffPanel from "./DiffPanel";
 import PtyPanel from "./PtyPanel";
+import WorktreeDialog from "./WorktreeDialog";
+import { isWorktreeOf, readWorktreeBase, saveWorktreeBase } from "./lib/worktree";
 import FormDialog from "./FormDialog";
 import PermissionDialog from "./PermissionDialog";
 import PermissionsPanel from "./PermissionsPanel";
@@ -285,6 +287,9 @@ export default function OpenCodeApp() {
   const [contextTokens, setContextTokens] = useState<number | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
   const [ptyOpen, setPtyOpen] = useState(false);
+  const [worktreeOpen, setWorktreeOpen] = useState(false);
+  /** Repo principal cuando el directorio abierto es un worktree (persistido). */
+  const [worktreeBase, setWorktreeBase] = useState<string | null>(readWorktreeBase);
   const [diffs, setDiffs] = useState<OcFileDiff[]>([]);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
@@ -320,6 +325,13 @@ export default function OpenCodeApp() {
   const effectiveModelKey =
     session?.model ? `${session.model.providerID}/${session.model.id}` : preferredModel;
   const activeModel = findModel(models, effectiveModelKey);
+
+  /** Proyecto dueño de los worktrees (el de la sesión o el del directorio abierto). */
+  const projectID = useMemo(() => {
+    if (session?.projectID) return session.projectID;
+    const base = worktreeBase ?? directory;
+    return projects.find((project) => project.canonical === base)?.id ?? null;
+  }, [directory, projects, session?.projectID, worktreeBase]);
 
   const contextWindow = activeModel?.limit.context ?? null;
   /** Contexto usado = tamaño del último prompt enviado (`step.ended`), no el acumulado. */
@@ -895,6 +907,26 @@ export default function OpenCodeApp() {
     setSearch("");
   }, [replaceMessages]);
 
+  /** Abre un worktree: recuerda el repo principal para poder volver. */
+  const openWorktree = useCallback(
+    (dir: string) => {
+      const base = worktreeBase && worktreeBase !== directory ? worktreeBase : directory;
+      setWorktreeBase(base);
+      saveWorktreeBase(base);
+      changeDirectory(dir);
+    },
+    [changeDirectory, directory, worktreeBase],
+  );
+
+  /** Vuelve al repo principal desde un worktree. */
+  const leaveWorktree = useCallback(() => {
+    if (!worktreeBase) return;
+    const base = worktreeBase;
+    setWorktreeBase(null);
+    saveWorktreeBase(null);
+    changeDirectory(base);
+  }, [changeDirectory, worktreeBase]);
+
   const addProject = useCallback(async () => {
     try {
       const picked = await pickFolder(directory || home || undefined);
@@ -1371,7 +1403,11 @@ export default function OpenCodeApp() {
         directory={directory}
         home={home}
         projects={projects}
-        onDirectoryChange={changeDirectory}
+        onDirectoryChange={(dir) => {
+          setWorktreeBase(null);
+          saveWorktreeBase(null);
+          changeDirectory(dir);
+        }}
         onAddProject={() => void addProject()}
         sessions={sessions}
         activeId={session?.id ?? null}
@@ -1399,6 +1435,9 @@ export default function OpenCodeApp() {
           saveSidebarWidth(width);
         }}
         headerAction={headerAction}
+        onWorktrees={() => setWorktreeOpen(true)}
+        worktreeBase={isWorktreeOf(directory, worktreeBase) ? worktreeBase : null}
+        onLeaveWorktree={leaveWorktree}
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
@@ -1498,6 +1537,16 @@ export default function OpenCodeApp() {
           </div>
         </div>
       </main>
+
+      <WorktreeDialog
+        open={worktreeOpen}
+        onClose={() => setWorktreeOpen(false)}
+        client={client}
+        projectID={projectID}
+        baseDirectory={worktreeBase ?? directory}
+        currentDirectory={directory}
+        onOpenWorktree={openWorktree}
+      />
 
       <DiffPanel
         open={diffOpen}
