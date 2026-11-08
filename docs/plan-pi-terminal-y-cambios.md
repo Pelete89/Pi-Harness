@@ -403,6 +403,6 @@ H4 no depende de H1–H3: si se quiere un avance rápido y de bajo riesgo, puede
 
 **Comprobado a mano** (2026-11-08): la terminal abre, muestra colores y `fit` correctos y se usa con normalidad; el panel de cambios pinta archivo, estado, cifras, rama, directorio y patch.
 
-**Nota de uso**: el panel de cambios enseña el **working tree**. Si se acaba de commitear, dice «sin cambios» (es lo correcto). En el motor de opencode el mismo botón sigue mostrando el **último turno**.
+**Nota de uso**: el panel tiene **dos vistas** (añadido tras probarlo): **«sin commitear»** (working tree: `git status` + `git diff HEAD`) e **«historial»** (últimos 50 commits con `git log`; al elegir uno se carga su diff con `git show`). Si acabas de commitear, «sin commitear» dice «sin cambios» (es lo correcto) — en «historial» sí está. En el motor de opencode el mismo botón sigue mostrando el **último turno**.
 
 **Incidencias encontradas al probar** (corregidas en `b92b8fc`): al cambiar de workspace quedaban los datos del proyecto anterior (ahora se cierran panel y terminal y se limpia el estado), y git C-quotea las rutas no ASCII en las cabeceras del patch (`-c core.quotePath=false`).

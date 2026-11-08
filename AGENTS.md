@@ -275,7 +275,10 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
     `lib/terminalTransport.ts` (canales) y opencode `src/opencode/lib/terminalTransport.ts` (WS). `xterm`
     se carga con `import()` dentro del panel, así que no engorda el chunk de Pi.
 * **Panel de cambios**: compartido (`components/DiffPanel.tsx`) y **solo pinta**; cada motor decide qué
-  enseñar. En **Pi** es el **working tree** (`git_status`/`git_diff` en `src-tauri/src/git.rs`, solo
+  enseñar. En Pi hay **dos vistas** (`components/ChangesPanel.tsx`): **sin commitear** (working tree) e
+  **historial** (`git_log` → últimos 50 commits; al elegir uno, `git_show` → su diff). `git_show` **solo
+  acepta revisiones con forma de hash** (`is_safe_rev`), nunca cadenas con opciones; ambos comandos
+  comparten los topes y el recorte del diff. En **Pi** es el **working tree** (`git_status`/`git_diff` en `src-tauri/src/git.rs`, solo
   lectura: no hay `checkout`/`restore`/`clean`), con `-c core.quotePath=false` (git C-quotea las rutas
   no ASCII y el patch no casaba con su archivo), `-z` por NUL (los renombrados ocupan **dos** registros),
   topes de 400 KB / 200 archivos / 2000 entradas con recorte en frontera de archivo, base `HEAD` o
