@@ -415,13 +415,30 @@ async fn diff_of(workspace: &str) -> GitDiff {
 /// Estado del repositorio del workspace (solo lectura).
 #[tauri::command]
 pub async fn git_status(workspace: String) -> GitStatus {
-    status_of(&workspace).await
+    let status = status_of(&workspace).await;
+    eprintln!(
+        "[git] status ws={workspace} repo={} rama={:?} archivos={} error={:?}",
+        status.repo,
+        status.branch,
+        status.files.len(),
+        status.error
+    );
+    status
 }
 
 /// Diff del working tree del workspace (solo lectura).
 #[tauri::command]
 pub async fn git_diff(workspace: String) -> GitDiff {
-    diff_of(&workspace).await
+    let diff = diff_of(&workspace).await;
+    eprintln!(
+        "[git] diff ws={workspace} repo={} archivos={} patch={} bytes truncated={} error={:?}",
+        diff.repo,
+        diff.files.len(),
+        diff.patch.len(),
+        diff.truncated,
+        diff.error
+    );
+    diff
 }
 
 // ---------------------------------------------------------------------- tests

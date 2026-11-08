@@ -262,3 +262,5 @@ scripts/
 - **Debug**: `nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 &` — el log trae
   líneas `[bridge] <- …` (protocolo) y `[pi-bridge] …` (stderr del sidecar).
 - Documentación para agentes de IA: [`AGENTS.md`](./AGENTS.md).
+
+<!-- prueba del panel de cambios -->

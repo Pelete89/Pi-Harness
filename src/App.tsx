@@ -866,11 +866,11 @@ export default function App() {
           onClose={() => setDiffOpen(false)}
           title="CAMBIOS"
           scope="DEL PROYECTO"
-          subtitle={diffBranch ? `rama ${diffBranch}` : null}
+          subtitle={diffBranch ? `rama ${diffBranch} · ${workspace}` : workspace}
           files={diffFiles}
           loading={diffLoading}
           error={diffError}
-          emptyText="El árbol de trabajo está limpio (o este directorio no es un repositorio git)."
+          emptyText={`Sin cambios en ${workspace}. El panel muestra el working tree (git diff HEAD), no el historial.`}
           note="solo lectura: estado actual del repo, no por turno"
         />
 
