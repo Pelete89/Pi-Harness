@@ -800,3 +800,15 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 3. **`EventSource` reintenta solo**: con una URL inválida (como el 400 de arriba) entra en bucle de reconexión; el backoff propio evita el martilleo, pero conviene validar la URL antes de suscribirse.
 4. **El binario pesa 241 MiB** (Bun compilado con web UI y snapshot de modelos): el empaquetado con `--opencode` es viable pero el paquete crece de forma notable; medir antes de publicar.
 5. **`pgrep -f "opencode serve"` no encuentra el proceso**: el ejecutable es `opencode-<triple>`, así que el patrón debe ser `opencode.* serve` (o mirar el hijo de la app).
+
+### O1 — Proyectos, sesiones y layout: hecha
+
+- `src/opencode/lib/sessions.ts`: `listSessions` (directory/search/archived/order + cursor), `createSession`, `getSession`, `updateSession` (título/archivar), `deleteSession`, `activeSessions`, `listProjects`, `getLocation`, `listMessages` (para O2) y helpers de presentación (`sessionLabel`, `sessionModelKey`, `sessionTokenTotal`).
+- `src/opencode/lib/format.ts`: `ago` (epoch ms), `shortPath`, `fmtTokens`, `fmtCost`, `fullDate`. No se toca `utils.ts`: sus helpers trabajan con ISO.
+- `src/opencode/Sidebar.tsx`: copia adaptada (mismos estilos y asa de redimensionado) con dropdown de proyecto, búsqueda delegada al servidor (300 ms), lista paginada por cursor («cargar más»), punto ámbar si la sesión está en ejecución, LED de estado y versión del servidor al pie.
+- `src/opencode/App.tsx`: estado completo (`phase`, `handle`, `location`, `projects`, `sessions`, `cursor`, `session`, `busyIds`), efectos de carga, SSE (`session.status` → `busyIds`; `created/renamed/archived/deleted` → refresco con debounce) y panel de sesión (el chat llega en O2). Pantalla de estado para arranque/parada/errores. `switchToPi` y parada manual.
+- Modo navegador: sin Tauri, `startServer()` usa `VITE_OC_URL` + `VITE_OC_PASSWORD` (útil para desarrollar la UI con un `opencode serve` a mano).
+
+**Verificado contra un servidor real** (smoke con Node `--experimental-transform-types`, sin UI): `waitForServer`, `getLocation`, `createSession`, `listSessions` (con `search` y `archived`), `updateSession` (renombrar), `listProjects`, `activeSessions` y `deleteSession` — todo 200 y con las formas esperadas. `tsc` y `npm run build` limpios; el shell de opencode sigue en chunk aparte (21 kB).
+
+**Nota**: una sesión creada sin modelo explícito vuelve **sin `model`** (se fija en el primer turno). El selector de modelo es O5.
