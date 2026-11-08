@@ -23,8 +23,9 @@ import { Cpu, RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
 import { loadSidebarWidth, saveSidebarWidth } from "../lib/prefs";
 import { readEngine, saveEngine } from "../lib/engine";
 import { inTauri, pickFolder } from "../lib/platform";
-import type { EngineStatus, SessionStatsPayload, UiMessage } from "../types";
+import type { EngineStatus, SessionStatsPayload, UiMessage, UiTextMessage } from "../types";
 import Chat from "../components/Chat";
+import Composer from "./Composer";
 import PermissionDialog from "./PermissionDialog";
 import PermissionsPanel from "./PermissionsPanel";
 import SessionStats from "../components/SessionStats";
@@ -45,6 +46,12 @@ import {
   type OcProject,
   type OcSession,
 } from "./lib/sessions";
+import {
+  cancelInboxItem,
+  interruptSession,
+  sendPrompt,
+  type OcDelivery,
+} from "./lib/prompt";
 import {
   deleteSavedRule,
   listSavedRules,
@@ -160,6 +167,9 @@ export default function OpenCodeApp() {
   const [rules, setRules] = useState<OcSavedRule[]>([]);
   const [rulesLoading, setRulesLoading] = useState(false);
   const [rulesError, setRulesError] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<OcDelivery>("steer");
+  const [queued, setQueued] = useState<{ id: string; text: string }[]>([]);
+  const [sending, setSending] = useState(false);
 
   const abortRef = useRef<AbortController>(); // noqa: se inicializa en start()
   const sessionRef = useRef<OcSession | null>(null);
@@ -315,6 +325,7 @@ export default function OpenCodeApp() {
       if (!client) return;
       sessionRef.current = next;
       setSession(next);
+      setQueued([]);
       replaceMessages([]);
       try {
         await loadMessages(client, next.id);
@@ -468,6 +479,30 @@ export default function OpenCodeApp() {
           }
         }
 
+        // Bandeja: altas y bajas de la cola.
+        if (type === "session.inbox.enqueued") {
+          const inboxID = (data as { inboxID?: string }).inboxID;
+          const item = (data as { item?: { payload?: { text?: string } } }).item;
+          if (inboxID && item?.payload?.text && sessionID === sessionRef.current?.id) {
+            setQueued((previous) =>
+              previous.some((entry) => entry.id === inboxID)
+                ? previous
+                : [...previous, { id: inboxID, text: item.payload!.text! }],
+            );
+          }
+          return;
+        }
+        if (type === "session.inbox.delivered" || type === "session.inbox.cancelled") {
+          const inboxID = (data as { inboxID?: string }).inboxID;
+          if (inboxID) setQueued((previous) => previous.filter((entry) => entry.id !== inboxID));
+          return;
+        }
+        if (type === "session.retry.scheduled") {
+          const attempt = (data as { attempt?: number }).attempt;
+          showNotice(`REINTENTANDO${attempt ? ` (${attempt})` : ""}…`);
+          return;
+        }
+
         if (
           type === "session.created" ||
           type === "session.renamed" ||
@@ -504,7 +539,7 @@ export default function OpenCodeApp() {
         flushTimer.current = null;
       }
     };
-  }, [handle, phase, client, directory, search, load, flush, scheduleFlush, replaceMessages, refreshSession, loadMessages, enqueuePermission]);
+  }, [handle, phase, client, directory, search, load, flush, scheduleFlush, replaceMessages, refreshSession, loadMessages, enqueuePermission, showNotice]);
 
   // ---- Acciones -----------------------------------------------------------
 
@@ -549,6 +584,7 @@ export default function OpenCodeApp() {
     setSessions([]);
     setSession(null);
     sessionRef.current = null;
+    setQueued([]);
     replaceMessages([]);
     setSearch("");
   }, [replaceMessages]);
@@ -584,6 +620,65 @@ export default function OpenCodeApp() {
   }, []);
 
   /** Encola una petición (deduplicando por id; la misma puede llegar por SSE y por resync). */
+  /** Envía un prompt: mensaje optimista con el **id del servidor** (idempotente al recargar). */
+  const send = useCallback(
+    async (text: string) => {
+      const current = sessionRef.current;
+      if (!client || !current || sending) return;
+      setSending(true);
+      setError(null);
+      try {
+        const inbox = await sendPrompt(client, current.id, { text, delivery });
+        const at = inbox.time?.created ?? Date.now();
+        const optimistic: UiTextMessage = {
+          kind: "text",
+          id: inbox.id,
+          role: "user",
+          text,
+          at,
+        };
+        if (!messagesRef.current.some((message) => message.id === inbox.id)) {
+          replaceMessages([...messagesRef.current, optimistic]);
+        }
+        setPinRequest((n) => n + 1);
+        if (inbox.delivery === "queue") {
+          setQueued((previous) => [...previous, { id: inbox.id, text }]);
+        }
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      } finally {
+        setSending(false);
+      }
+    },
+    [client, delivery, sending, replaceMessages],
+  );
+
+  const interrupt = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!client || !current) return;
+    try {
+      const interrupted = await interruptSession(client, current.id);
+      flush();
+      showNotice(interrupted ? "TURNO INTERRUMPIDO" : "NO HABÍA NADA QUE INTERRUMPIR");
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    }
+  }, [client, flush, showNotice]);
+
+  const cancelQueued = useCallback(
+    async (id: string) => {
+      const current = sessionRef.current;
+      if (!client || !current) return;
+      try {
+        await cancelInboxItem(client, current.id, id);
+        setQueued((previous) => previous.filter((item) => item.id !== id));
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client],
+  );
+
   const reloadThread = useCallback(() => {
     if (client && sessionRef.current) void loadMessages(client, sessionRef.current.id);
   }, [client, loadMessages]);
@@ -719,6 +814,18 @@ export default function OpenCodeApp() {
               pinRequest={pinRequest}
               assistantLabel="OPENCODE"
             />
+            <Composer
+              disabled={!client}
+              busy={busy}
+              delivery={delivery}
+              onDeliveryChange={setDelivery}
+              onSend={(text) => void send(text)}
+              onInterrupt={() => void interrupt()}
+              queued={queued}
+              onCancelQueued={(id) => void cancelQueued(id)}
+              notice={notice}
+              error={error}
+            />
             <div className="mx-auto w-full max-w-[56rem] px-4 pb-2">
               <SessionStats stats={stats} busy={busy} />
             </div>
@@ -739,20 +846,14 @@ export default function OpenCodeApp() {
 
         <div className="border-t border-zinc-800/80 px-4 py-1.5">
           <div className="mx-auto flex max-w-4xl items-center gap-3 font-mono text-[0.6875rem] text-zinc-500">
-            {notice ? (
-              <span className="text-amber-400">{notice}</span>
-            ) : (
-              <>
-                <span>{sessions.length} sesiones</span>
-                <span>·</span>
-                <span>{busyIds.size} en ejecución</span>
-                <span>·</span>
-                <span>{fmtCost(session?.cost)}</span>
-                <span>·</span>
-                <span>{session ? shortPath(session.location?.directory ?? "—", home) : "—"}</span>
-                <span className="ml-auto">{readEngine()}</span>
-              </>
-            )}
+            <span>{sessions.length} sesiones</span>
+            <span>·</span>
+            <span>{busyIds.size} en ejecución</span>
+            <span>·</span>
+            <span>{fmtCost(session?.cost)}</span>
+            <span>·</span>
+            <span>{session ? shortPath(session.location?.directory ?? "—", home) : "—"}</span>
+            <span className="ml-auto">{readEngine()}</span>
           </div>
         </div>
       </main>

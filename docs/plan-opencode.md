@@ -839,3 +839,13 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 **Hallazgo importante sobre cuándo se pide permiso**: los agentes por defecto permiten casi todo (`build` y `plan` llevan `{action:"*",resource:"*",effect:"allow"}`), así que **el diálogo no salta con `bash`/`edit` normales**. Sí salta con reglas explícitas (`permissions` en `opencode.json`), con `read` de `*.env` (el default pide) y con herramientas/plugins que lo pidan. Verificado: `POST /api/session/:id/permission` con `{action:"read", resources:["/tmp/secret.env"], agent:"build"}` devuelve `effect:"ask"` y aparece en `GET …/permission`; tras `reply` desaparece.
 
 **`always` necesita `save[]`**: `Permission.reply` solo persiste la regla si `request.save?.length > 0`; sin `save` se comporta como `once`. El botón «permitir siempre» se oculta en ese caso y se explica por qué.
+
+### O3 — Enviar, interrumpir y cola: hecha
+
+- `src/opencode/lib/prompt.ts`: `sendPrompt` (`delivery: steer|queue`, `resume` para admitir sin arrancar turno), `interruptSession`, `listInbox`, `cancelInboxItem`, `updateInboxDelivery`.
+- `src/opencode/Composer.tsx`: `Enter` envía · `Shift+Enter` salta línea · **`Esc` interrumpe**; conmutador **STEER / COLA**; lista de mensajes en cola con ✕ para cancelar; avisos y error del servidor; botón INTERRUMPIR mientras hay turno.
+- `src/opencode/App.tsx`: mensaje optimista con el **id que devuelve el servidor** (`data.id`), así el hilo no se duplica al recargar; cola sincronizada con `session.inbox.enqueued` / `delivered` / `cancelled`; `session.retry.scheduled` → aviso «REINTENTANDO (n)»; la cola se limpia al cambiar de sesión.
+
+**Verificado contra un servidor real** (sin gastar modelo: `resume: false` admite el mensaje sin arrancar turno): `sendPrompt` devuelve `{id, delivery, payload.text}`, `listInbox` lista los dos mensajes en cola, `updateInboxDelivery` cambia `queue→steer`, `cancelInboxItem` deja uno y `interruptSession` responde. `tsc` y build limpios (shell: 45,4 kB).
+
+Con esto la rama cubre el ciclo completo de v1 salvo O5 (selector de modelo, solo gratis) y O7 (export/búsqueda/tema/fuente, reutilizables tal cual).
