@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileDiff, PanelRight, Square, TerminalSquare } from "lucide-react";
 import Chat from "./components/Chat";
+import DiffPanel from "./components/DiffPanel";
 import OptionsMenu from "./components/OptionsMenu";
 import SessionInfoPanel from "./components/SessionInfoPanel";
 import SessionStats from "./components/SessionStats";
@@ -12,6 +13,8 @@ import ToolStatusPanel from "./components/ToolStatus";
 import { exportJson, exportMarkdown, suggestedFileName } from "./lib/export";
 import { onPiEvent, pi } from "./lib/pi";
 import { connectPiTerminal } from "./lib/terminalTransport";
+import { gitDiff, gitStatus, toDiffFiles } from "./lib/git";
+import type { DiffFile } from "./lib/diffView";
 import { saveEngine } from "./lib/engine";
 import {
   applyFont,
@@ -91,6 +94,13 @@ export default function App() {
   /** Ficha de la sesión desplegada bajo el chat (botón del cuadro de prompt). */
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [diffFiles, setDiffFiles] = useState<DiffFile[]>([]);
+  const diffOpenRef = useRef(false);
+  const loadChangesRef = useRef<() => Promise<void>>(async () => {});
+  const [diffBranch, setDiffBranch] = useState<string | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
   /** Ancho de la ficha (px), ajustable arrastrando su borde izquierdo. */
   const [infoWidth, setInfoWidth] = useState<number>(loadInfoWidth);
   /** Ancho del sidebar (px), ajustable arrastrando su borde derecho. */
@@ -411,6 +421,8 @@ export default function App() {
           setBusy(false);
           setStatus("idle");
           void loadSessions(workspace);
+          // El panel de cambios es del working tree: se refresca al cerrar el turno.
+          if (diffOpenRef.current) void loadChangesRef.current();
           break;
         case "error":
           setError(String(e.message ?? "error desconocido"));
@@ -587,6 +599,43 @@ export default function App() {
     [workspace],
   );
 
+  /**
+   * Carga el estado y el diff del repo del workspace (solo lectura).
+   *
+   * No es por turno: Pi no guarda snapshots, así que se muestra el **estado actual** del
+   * working tree frente a HEAD (o el árbol vacío si el repo no tiene commits).
+   */
+  const loadChanges = useCallback(async () => {
+    if (!workspace) return;
+    setDiffLoading(true);
+    setDiffError(null);
+    try {
+      const [status, diff] = await Promise.all([gitStatus(workspace), gitDiff(workspace)]);
+      if (!status.repo && !diff.repo) {
+        setDiffFiles([]);
+        setDiffBranch(null);
+        setDiffError(status.error ?? diff.error ?? "este directorio no es un repositorio git");
+        return;
+      }
+      setDiffBranch(status.branch);
+      setDiffFiles(toDiffFiles(status, diff));
+      if (diff.error) setDiffError(diff.error);
+    } catch (cause) {
+      setDiffFiles([]);
+      setDiffError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setDiffLoading(false);
+    }
+  }, [workspace]);
+
+  // Mantiene las refs al día para que la suscripción del sidecar (montada una vez) las use.
+  useEffect(() => {
+    diffOpenRef.current = diffOpen;
+  }, [diffOpen]);
+  useEffect(() => {
+    loadChangesRef.current = loadChanges;
+  }, [loadChanges]);
+
   const send = async (asSteer = false) => {
     const text = input.trim();
     if (!text || status === "starting" || status === "error" || auth.flow) return;
@@ -742,6 +791,17 @@ export default function App() {
                 className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-10 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
               />
               <button
+                onClick={() => {
+                  setDiffOpen(true);
+                  void loadChanges();
+                }}
+                title="Ver los cambios del proyecto (git)"
+                aria-label="Cambios"
+                className="absolute right-14 top-2 rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400"
+              >
+                <FileDiff size={13} />
+              </button>
+              <button
                 onClick={() => setTerminalOpen((v) => !v)}
                 title={terminalOpen ? "Cerrar la terminal" : "Abrir la terminal del proyecto"}
                 aria-label="Terminal"
@@ -793,6 +853,19 @@ export default function App() {
             <SessionStats stats={stats} busy={busy} />
           </div>
         </div>
+
+        <DiffPanel
+          open={diffOpen}
+          onClose={() => setDiffOpen(false)}
+          title="CAMBIOS"
+          scope="DEL PROYECTO"
+          subtitle={diffBranch ? `rama ${diffBranch}` : null}
+          files={diffFiles}
+          loading={diffLoading}
+          error={diffError}
+          emptyText="El árbol de trabajo está limpio (o este directorio no es un repositorio git)."
+          note="solo lectura: estado actual del repo, no por turno"
+        />
 
         <SessionInfoPanel
           open={sessionInfoOpen}

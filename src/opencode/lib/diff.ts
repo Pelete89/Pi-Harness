@@ -95,35 +95,5 @@ export function describeDiffError(error: unknown): string {
   return String((error as Error)?.message ?? error);
 }
 
-export type PatchLineKind = "hunk" | "add" | "del" | "ctx" | "meta";
-
-export interface PatchLine {
-  kind: PatchLineKind;
-  text: string;
-}
-
-/**
- * Parte un `patch` unificado en líneas clasificadas (para pintarlas).
- * No interpreta el diff: solo mira el primer carácter de cada línea.
- */
-export function parsePatch(patch: string): PatchLine[] {
-  return patch.split("\n").map((text) => {
-    if (text.startsWith("@@")) return { kind: "hunk", text };
-    if (text.startsWith("+++") || text.startsWith("---")) return { kind: "meta", text };
-    if (text.startsWith("+")) return { kind: "add", text };
-    if (text.startsWith("-")) return { kind: "del", text };
-    return { kind: "ctx", text };
-  });
-}
-
-/** Totales del conjunto (para la cabecera). */
-export function diffTotals(files: OcFileDiff[]): { files: number; additions: number; deletions: number } {
-  return files.reduce(
-    (acc, file) => ({
-      files: acc.files + 1,
-      additions: acc.additions + file.additions,
-      deletions: acc.deletions + file.deletions,
-    }),
-    { files: 0, additions: 0, deletions: 0 },
-  );
-}
+// El render del patch (líneas y totales) es común con Pi: vive en `src/lib/diffView.ts`.
+export { diffTotals, parsePatch, type PatchLine, type PatchLineKind } from "../../lib/diffView";

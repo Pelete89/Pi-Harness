@@ -30,6 +30,7 @@ use tokio::sync::{oneshot, Mutex, OnceCell};
 
 /// Segundo motor (opencode): `oc_start` / `oc_stop` y el ciclo de vida del
 /// servidor. Ver `opencode.rs` y `docs/plan-opencode.md` §3.3.
+mod git;
 mod opencode;
 mod pty;
 
@@ -930,7 +931,9 @@ pub fn run() {
             pty::commands::pty_start,
             pty::commands::pty_write,
             pty::commands::pty_resize,
-            pty::commands::pty_stop
+            pty::commands::pty_stop,
+            git::git_status,
+            git::git_diff
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

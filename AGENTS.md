@@ -3,7 +3,7 @@
 **Generated:** 2026-11-05
 **Actualizado:** 2026-11-08 — **segundo motor opencode integrado en `main`** (antes rama `opencode`, ya fusionada): engine completo (chat, permisos, composer, modelos gratis, thinking, ficha, `/`, compactar, shell `!`, **terminal PTY**, **formularios**, **diff/revert**, **proveedores/login**, **subagentes/agentes/MCP** y **worktrees**), conmutable desde la cabecera del sidebar y **empaquetado dentro del binario**. Antes: login de proveedores de Pi (H1), render del chat (fases 0–7), export (N1), búsqueda (N2), tema (N4), tamaño de fuente; N3 (editar/reenviar) pendiente.
 
-Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-login.md` (proveedores/credenciales), `docs/plan-opencode.md` (segundo motor opencode; **leer antes de tocar `src/opencode/`**), `docs/plan-opencode-v2.md` (lo que queda fuera de v1: ficha, diff/revert, skills/comandos, compactación, PTY, proveedores, empaquetado), `docs/plan-modelos-opencode.md` (por qué los modelos gratis de Zen solo funcionan desde opencode), `docs/plan-nuevas-funciones.md` (lo siguiente de Pi, sin implementar), `docs/plan-pi-terminal-y-cambios.md` (**propuesta**: PTY y panel de cambios para Pi, en dos fases) y este archivo (arquitectura y trampas).
+Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-login.md` (proveedores/credenciales), `docs/plan-opencode.md` (segundo motor opencode; **leer antes de tocar `src/opencode/`**), `docs/plan-opencode-v2.md` (lo que queda fuera de v1: ficha, diff/revert, skills/comandos, compactación, PTY, proveedores, empaquetado), `docs/plan-modelos-opencode.md` (por qué los modelos gratis de Zen solo funcionan desde opencode), `docs/plan-nuevas-funciones.md` (lo siguiente de Pi, sin implementar), `docs/plan-pi-terminal-y-cambios.md` (PTY y panel de cambios para Pi; **implementado**) y este archivo (arquitectura y trampas).
 
 ## OVERVIEW
 Project: **PI // HARNESS** (`pi-harness`)
@@ -79,6 +79,8 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
     └── src/
         ├── main.rs             # bin entry → pi_harness_lib::run()
         ├── opencode.rs         # segundo motor: proceso `serve --stdio`, handshake, resolución del binario
+        ├── pty.rs              # terminal de Pi: openpty, shell con sesión/CTTY, canales, cola de escritura
+        ├── git.rs              # estado y diff del repo (solo lectura), parsers con tests
         └── lib.rs              # Bridge + comandos pi_*, resolución de Node, PATH, diálogos, RunEvent::Exit
 ```
 
