@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from "react";
-import { PanelRight, Square } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FileDiff, PanelRight, Square, TerminalSquare } from "lucide-react";
 import Chat from "./components/Chat";
 import OptionsMenu from "./components/OptionsMenu";
 import SessionInfoPanel from "./components/SessionInfoPanel";
 import SessionStats from "./components/SessionStats";
+import TerminalPanel from "./components/TerminalPanel";
 import SettingsDialog from "./components/SettingsDialog";
 import { useAuthFlow } from "./hooks/useAuthFlow";
 import Sidebar from "./components/Sidebar";
 import ToolStatusPanel from "./components/ToolStatus";
 import { exportJson, exportMarkdown, suggestedFileName } from "./lib/export";
 import { onPiEvent, pi } from "./lib/pi";
+import { connectPiTerminal } from "./lib/terminalTransport";
 import { saveEngine } from "./lib/engine";
 import {
   applyFont,
@@ -88,6 +90,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Ficha de la sesión desplegada bajo el chat (botón del cuadro de prompt). */
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
   /** Ancho de la ficha (px), ajustable arrastrando su borde izquierdo. */
   const [infoWidth, setInfoWidth] = useState<number>(loadInfoWidth);
   /** Ancho del sidebar (px), ajustable arrastrando su borde derecho. */
@@ -552,6 +555,7 @@ export default function App() {
   const [switchingEngine, setSwitchingEngine] = useState(false);
   const switchToOpenCode = () => {
     setSwitchingEngine(true);
+    setTerminalOpen(false);
     pi.shutdown()
       .catch(() => {
         // Si el sidecar ya no está, da igual: lo importante es no dejarlo vivo.
@@ -572,6 +576,16 @@ export default function App() {
       })
       .catch((err) => setError(String((err as Error)?.message ?? err)));
   };
+
+  /**
+   * Transporte del terminal de Pi: el PTY vive en Rust y se abre en el workspace.
+   * Se memoiza para que el panel compartido no se recree en cada render.
+   */
+  const connectTerminal = useCallback(
+    (handlers: Parameters<typeof connectPiTerminal>[1], size: Parameters<typeof connectPiTerminal>[2]) =>
+      connectPiTerminal(workspace, handlers, size),
+    [workspace],
+  );
 
   const send = async (asSteer = false) => {
     const text = input.trim();
@@ -694,6 +708,12 @@ export default function App() {
               pinRequest={pinRequest}
               searchRequest={searchRequest}
             />
+            <TerminalPanel
+              open={terminalOpen}
+              onClose={() => setTerminalOpen(false)}
+              subtitle={workspace}
+              connect={connectTerminal}
+            />
           </div>
         </div>
         <ToolStatusPanel tools={tools} />
@@ -721,6 +741,17 @@ export default function App() {
                 }
                 className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-10 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
               />
+              <button
+                onClick={() => setTerminalOpen((v) => !v)}
+                title={terminalOpen ? "Cerrar la terminal" : "Abrir la terminal del proyecto"}
+                aria-label="Terminal"
+                aria-expanded={terminalOpen}
+                className={`absolute right-8 top-2 rounded p-1 transition hover:bg-zinc-800 hover:text-amber-400 ${
+                  terminalOpen ? "text-amber-400" : "text-zinc-500"
+                }`}
+              >
+                <TerminalSquare size={13} />
+              </button>
               <button
                 onClick={() => setSessionInfoOpen((v) => !v)}
                 title={
