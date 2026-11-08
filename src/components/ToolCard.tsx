@@ -36,11 +36,16 @@ interface Props {
  */
 export default function ToolCard({ tool, highlight = "" }: Props) {
   const [open, setOpen] = useState(false);
+  // `streaming` es el estado previo a la ejecución (opencode): el modelo aún
+  // está escribiendo los argumentos. Se pinta como "en curso" pero más tenue.
+  const streaming = tool.status === "streaming";
   const running = tool.status === "running";
+  const active = running || streaming;
   const error = tool.status === "error";
 
   const args = argsText(tool.args);
-  const result = tool.result ?? "";
+  // Sin resultado aún, el progreso intermedio de opencode ocupa su lugar.
+  const result = tool.result ?? tool.progress ?? "";
   const clipped = clipLines(result, MAX_COLLAPSED_LINES);
   const hasBody = args.length > 0 || result.length > 0;
   // Con una coincidencia dentro, la tarjeta se abre para que se vea el texto.
@@ -60,8 +65,11 @@ export default function ToolCard({ tool, highlight = "" }: Props) {
           hasBody ? "hover:bg-zinc-800/40" : "cursor-default"
         }`}
       >
-        {running ? (
-          <Loader2 size={12} className="shrink-0 animate-spin text-amber-400" />
+        {active ? (
+          <Loader2
+            size={12}
+            className={`shrink-0 animate-spin ${streaming ? "text-zinc-500" : "text-amber-400"}`}
+          />
         ) : error ? (
           <X size={12} className="shrink-0 text-red-400" />
         ) : (

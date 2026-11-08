@@ -28,6 +28,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{oneshot, Mutex, OnceCell};
 
+/// Segundo motor (opencode): `oc_start` / `oc_stop` y el ciclo de vida del
+/// servidor. Ver `opencode.rs` y `docs/plan-opencode.md` §3.3.
+mod opencode;
+
 pub struct Bridge {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
@@ -104,7 +108,7 @@ async fn login_path() -> Option<String> {
 /// PATH con el que se lanza el sidecar y, por tanto, el que ven las herramientas del
 /// agente (`git`, `rg`, `npm`…). Parte del PATH de shell de login y añade los
 /// directorios típicos del sistema por si el shell no los trae.
-async fn sidecar_path() -> String {
+pub(crate) async fn sidecar_path() -> String {
     let base = match login_path().await {
         Some(p) => p,
         None => std::env::var("PATH").unwrap_or_default(),
@@ -123,13 +127,15 @@ async fn sidecar_path() -> String {
 }
 
 /// Triple del host para localizar el Node empaquetado en desarrollo (`src-tauri/binaries/`).
-fn host_triple() -> Option<&'static str> {
+pub(crate) fn host_triple() -> Option<&'static str> {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Some("aarch64-apple-darwin")
     } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         Some("x86_64-apple-darwin")
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         Some("x86_64-unknown-linux-gnu")
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some("aarch64-unknown-linux-gnu")
     } else {
         None
     }
@@ -877,7 +883,7 @@ fn stop_sidecar(app: &AppHandle) {
 
 /// Directorio absoluto del ejecutable, fijado al arrancar. Si el usuario lanza la app con una
 /// ruta relativa, fijarlo después de que la app pueda cambiar de directorio daría una ruta inválida.
-static EXE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+pub(crate) static EXE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 pub fn run() {
     EXE_DIR.get_or_init(|| {
@@ -888,6 +894,7 @@ pub fn run() {
     });
     let app = tauri::Builder::default()
         .manage(Arc::new(Mutex::new(Bridge::new())))
+        .manage(opencode::OcState::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -912,7 +919,9 @@ pub fn run() {
             pi_auth_answer,
             pi_auth_cancel,
             pi_auth_logout,
-            pi_auth_check_key
+            pi_auth_check_key,
+            opencode::oc_start,
+            opencode::oc_stop
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -920,6 +929,9 @@ pub fn run() {
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
             stop_sidecar(handle);
+            // Solo hay un motor activo, pero parar los dos es idempotente y barato.
+            let oc = handle.state::<opencode::OcState>();
+            tauri::async_runtime::block_on(opencode::stop(&oc.0));
         }
     });
 }

@@ -111,7 +111,7 @@ Decisión del usuario: el objetivo es **integrar los modelos gratis de Zen en la
 Dos modos, decididos en D-O2:
 
 **A. `--stdio` (puerto efímero, propiedad de la app).**
-`opencode serve --stdio` con `OPENCODE_PASSWORD` en el entorno → imprime **una línea JSON** `{"url":"http://127.0.0.1:NNNN"}` por stdout y termina cuando se cierra su stdin (`packages/cli/src/server-process.ts:208-214`). Sin registro compartido, sin colisiones de puerto. El password **lo genera Rust** (en `--stdio` no se imprime, `server-process.ts:209`). El puerto es efímero porque no se pasa `--port`. «Aislado» aquí significa solo proceso propio: la BD sigue siendo la compartida salvo `OPENCODE_DB` (D-O18).
+`opencode serve --stdio` con `OPENCODE_PASSWORD` en el entorno → imprime **una línea JSON** `{"url":"http://127.0.0.1:NNNN"}` por stdout y termina cuando se cierra su stdin (`packages/cli/src/server-process.ts:208-214`). Sin registro compartido. El password **lo genera Rust** (en `--stdio` no se imprime, `server-process.ts:209`). **Ojo (medido en el spike):** sin `--port` usa el **4096** por defecto (el del servicio de la TUI) y choca con él; hay que pasar `--port 0` para puerto efímero. «Aislado» aquí significa solo proceso propio: la BD sigue siendo la compartida salvo `OPENCODE_DB` (D-O18).
 
 **B. `--service` (servicio de fondo compartido).**
 `opencode serve --service` registra `{id, version, url, pid, password, state}` en `$XDG_STATE_HOME/opencode/service.json` (`packages/client/src/service-probe.ts:39`) y sirve a la TUI y a la app oficial. Se descubre/arranca con `Service.ensure()` / `Service.discover()` de `@opencode/client/service` (Node puro, sin Effect) o leyendo el JSON desde Rust (ese JSON trae el password en claro, `service-probe.ts:52`: fuera de v1).
@@ -752,3 +752,51 @@ Pi-Harness/                        # el repo de siempre
 3. **Spike de 1 día** dentro de la rama: lanzar el binario, `GET /api/session`, crear una sesión en un directorio temporal, enviar un prompt y pintar los deltas en la `Chat.tsx` compartida con datos normalizados. Preguntas que el spike debe cerrar (rev. 4): (i) qué escribe el servidor en stdout además de la línea `{url}`; (ii) cuánto tarda en salir al cerrar stdin frente a SIGTERM; (iii) hijos vivos tras parar (`pgrep -g`); (iv) si `opencode --version` funciona sin servidor; (v) tamaño del binario y del `.deb`; (vi) si las releases publican checksums; (vii) efecto de `XDG_DATA_HOME` y `OPENCODE_DB` sobre las credenciales (cierra D-O18).
 
 Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo dirá si conviene reconsiderar D-O2 (transporte) o D-O1 (cliente).
+
+---
+
+## 13. Estado de implementación (2026-11-08)
+
+### O0a — Costura: hecha
+
+- Rama `opencode` (local; `main` sigue publicando).
+- `src/types/ui.ts` (compartido) + `src/types/pi.ts` (protocolo de Pi); `src/types.ts` reexporta. Cero cambios en los imports existentes.
+- `src/lib/platform.ts`: `openUrl` / `pickFolder` / `saveText`; `Markdown.tsx` ya no depende de `lib/pi.ts`. Sin Tauri devuelve error claro (salvo `openUrl`, que abre pestaña).
+- `src/lib/engine.ts` + `src/main.tsx`: bandera `pi-harness:engine` / `VITE_ENGINE`, `App` de Pi estático y shell de opencode en `React.lazy`.
+- `ToolCard` acepta `status: "streaming"` (opencode) y muestra `progress` cuando aún no hay resultado.
+- `src-tauri/src/opencode.rs` + `mod opencode;`.
+
+**Coste medido en el bundle** (build de `main` vs rama): chunk inicial 491,78 kB → 493,94 kB (+2,16 kB; gzip 148,29 → 149,18 kB). El shell de opencode va aparte (`App-*.js`: 9,05 kB; gzip 3,57 kB) y no se descarga con la bandera apagada.
+
+### O0b — Sidecar y cliente HTTP: hecha
+
+- `scripts/fetch-opencode.mjs` (nuevo): release oficial pineada (`OPENCODE_VERSION=2.2.5`), verifica `SHA256SUMS`, extrae `opencode` a `src-tauri/binaries/opencode-<triple>` + sello. `npm run fetch-opencode`.
+- `src-tauri/src/opencode.rs`: resolver (`OPENCODE_BIN` → junto al ejecutable → `binaries/` → PATH), `--version` (mínimo 2.2.5), `serve --stdio --port 0 --hostname 127.0.0.1`, password de 32 bytes de `/dev/urandom` en base64url, handshake `{"url"}` con timeout 30 s, drenaje de stdout/stderr, supervisión con `oc://exited`, `process_group(0)`, parada ordenada (stdin → 3 s → `SIGKILL` al grupo), `RunEvent::Exit`. Error serializable `OcError`. 3 tests unitarios (versiones, base64url, password).
+- `src/opencode/lib/api.ts`: `OcClient` con Basic auth, query con `location[directory]` vs `directory`, `OcApiError`, `serverInfo` y `waitForServer` (health en React).
+- `src/opencode/lib/events.ts`: `subscribe()` con `?auth_token=`, backoff y `onReconnect`; `listenProcessExit()`.
+- `src/opencode/App.tsx`: arranca, espera `ready`, pinta estado/versión/pid, lista los últimos eventos SSE, parar/arrancar y volver a Pi.
+- `src-tauri/tauri.opencode.conf.json` + flag `--opencode` en `scripts/{linux,macos}-build.sh`; `npm run tauri-dev-opencode`.
+
+**Spike (§12) resuelto con medidas:**
+
+| Pregunta | Resultado |
+|---|---|
+| (i) qué escribe stdout | **solo** la línea `{"url":"http://127.0.0.1:NNNN"}`; stderr vacío (logs a `~/.local/share/opencode/log/opencode.log`) |
+| (ii) salida al cerrar stdin | **~113 ms** (medido 3 veces: 113/113/113) |
+| (iii) hijos vivos tras parar | **ninguno**; con `--stdio` el servidor no lanza hijos hasta que hay una sesión con tools |
+| (iv) `--version` sin servidor | **sí**: `opencode v2.2.5`, exit 0 |
+| (v) tamaño | binario **241 MiB**; comprimido zstd-3 116 MB / xz-1 104 MB → el `.deb` pasaría de 57 MB a ~160–190 MB |
+| (vi) checksums | **sí**: `SHA256SUMS` en la release (26 assets) |
+| (vii) `XDG_DATA_HOME` / `OPENCODE_DB` | aíslan la BD; sin credenciales el proveedor usa `apiKey: "public"` y los gratis quedan habilitados (cierra D-O18) |
+
+**Verificado en la app real** (`npm run tauri-dev-opencode`): Rust lanza el binario de `src-tauri/binaries/`, handshake correcto, `GET /api/event` responde **200** tras el fix del filtro de tipos (§14), `SIGKILL` de la app deja el servidor cerrado en **113 ms** sin procesos huérfanos y el password no aparece en ningún log.
+
+---
+
+## 14. Trampas encontradas durante la implementación
+
+1. **`types` en la SSE no admite lista separada por comas.** `GET /api/event?types=a,b,c` devuelve **400** (`schema rejection … kind=Query`): cada tipo es un literal, así que hay que repetir el parámetro (`&types=a&types=b`). Además `server.connected` no está en la lista de literales (llega siempre, sin pedirlo). En O0b se dejó sin filtro.
+2. **`--stdio` sin `--port` usa el 4096**, el mismo del servicio de la TUI/desktop: hay que pasar `--port 0`.
+3. **`EventSource` reintenta solo**: con una URL inválida (como el 400 de arriba) entra en bucle de reconexión; el backoff propio evita el martilleo, pero conviene validar la URL antes de suscribirse.
+4. **El binario pesa 241 MiB** (Bun compilado con web UI y snapshot de modelos): el empaquetado con `--opencode` es viable pero el paquete crece de forma notable; medir antes de publicar.
+5. **`pgrep -f "opencode serve"` no encuentra el proceso**: el ejecutable es `opencode-<triple>`, así que el patrón debe ser `opencode.* serve` (o mirar el hijo de la app).

@@ -21,3 +21,6 @@ tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync
 # Sustituyen al GTK propio de Linux (M1.1/M1.5/M1.6): mismo código en macOS y Linux.
 tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2.7"
+# `killpg` del grupo del servidor de opencode al parar (solo Unix).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import type { PluggableList } from "unified";
 import remarkGfm from "remark-gfm";
 import { MARK_CLASS, findRanges } from "../lib/highlight";
-import { pi } from "../lib/pi";
+import { openUrl } from "../lib/platform";
 import CodeBlock from "./CodeBlock";
 
 /** Nodo hast mínimo que necesitamos para leer la valla de código. */
@@ -40,7 +40,7 @@ function hastLanguage(node: HastNode | undefined): string {
 function openExternal(href: string | undefined, e: React.MouseEvent) {
   if (!href) return;
   e.preventDefault();
-  pi.openUrl(href).catch((err) => {
+  openUrl(href).catch((err) => {
     console.error("openUrl:", err);
   });
 }

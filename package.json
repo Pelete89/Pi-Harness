@@ -13,7 +13,9 @@
     "gen-icon": "node scripts/gen-icon.mjs",
     "tauri": "tauri",
     "tauri-dev": "npm run build-sidecar && tauri dev",
-    "tauri-build": "npm run build-sidecar && tauri build"
+    "tauri-build": "npm run build-sidecar && tauri build",
+    "fetch-opencode": "node scripts/fetch-opencode.mjs",
+    "tauri-dev-opencode": "VITE_ENGINE=opencode tauri dev"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.5.0",
