@@ -39,10 +39,12 @@ interface Props {
   /** Abre el diálogo de ajustes (`components/SettingsDialog.tsx`). */
   onSettings: () => void;
   /**
-   * Cambia al motor opencode (rama `opencode`): para el sidecar de Pi, guarda la
-   * elección de sesión y recarga. Sin prop, la opción aparece como «pronto».
+   * Cambia de motor (rama `opencode`): en el shell de Pi lleva a opencode y en el
+   * de opencode vuelve a Pi. Sin prop, la opción aparece como «pronto».
    */
   onSwitchEngine?: () => void;
+  /** Texto de esa opción (por defecto «Motor opencode»). */
+  engineLabel?: string;
 }
 
 /** Ancho del menú en px; debe coincidir con la clase `w-52` de la lista. */
@@ -61,6 +63,7 @@ export default function OptionsMenu({
   onSaveJson,
   onSettings,
   onSwitchEngine,
+  engineLabel = "Motor opencode",
 }: Props) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -91,8 +94,8 @@ export default function OptionsMenu({
     },
     { key: "settings", label: "Ajustes", icon: <Settings size={13} />, onSelect: onSettings },
     {
-      key: "engine-opencode",
-      label: "Motor opencode",
+      key: "engine-switch",
+      label: engineLabel,
       icon: <Cpu size={13} />,
       onSelect: onSwitchEngine,
     },

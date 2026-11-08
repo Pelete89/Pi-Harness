@@ -19,10 +19,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Cpu, RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
-import { loadSidebarWidth, saveSidebarWidth } from "../lib/prefs";
+import { RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
+import OptionsMenu from "../components/OptionsMenu";
+import SettingsDialog from "./SettingsDialog";
+import { exportJson, exportMarkdown, suggestedFileName } from "../lib/export";
+import { copyToClipboard } from "../utils";
+import { applyFont, loadFont, loadSidebarWidth, saveSidebarWidth } from "../lib/prefs";
 import { readEngine, saveEngine } from "../lib/engine";
-import { inTauri, pickFolder } from "../lib/platform";
+import { inTauri, pickFolder, saveText } from "../lib/platform";
 import type { EngineStatus, SessionStatsPayload, UiMessage, UiTextMessage } from "../types";
 import Chat from "../components/Chat";
 import Composer from "./Composer";
@@ -197,6 +201,9 @@ export default function OpenCodeApp() {
   const [delivery, setDelivery] = useState<OcDelivery>("steer");
   const [queued, setQueued] = useState<{ id: string; text: string }[]>([]);
   const [sending, setSending] = useState(false);
+  const [font, setFont] = useState(loadFont);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchRequest, setSearchRequest] = useState(0);
   const [models, setModels] = useState<OcModel[]>([]);
   const [preferredModel, setPreferredModel] = useState<string | null>(
     () => readStoredModel(readStoredDirectory() ?? ""),
@@ -421,6 +428,11 @@ export default function OpenCodeApp() {
     void start();
     return () => abortRef.current?.abort();
   }, [start]);
+
+  // La preferencia de tamaño de fuente es compartida con el shell de Pi.
+  useEffect(() => {
+    applyFont(loadFont());
+  }, []);
 
   // Salida inesperada del proceso (la emite Rust).
   useEffect(() => {
@@ -775,6 +787,34 @@ export default function OpenCodeApp() {
     [client, models, directory, showNotice],
   );
 
+  // ---- Export (reutiliza lib/export.ts) ----------------------------------
+
+  const exportMeta = () => ({
+    model: effectiveModelKey,
+    sessionId: session?.id ?? null,
+    cwd: session?.location?.directory ?? directory,
+    exportedAt: Date.now(),
+  });
+
+  const copyMarkdown = () => {
+    if (messages.length === 0) return;
+    const markdown = exportMarkdown(messages, exportMeta());
+    void copyToClipboard(markdown).then((ok) =>
+      showNotice(ok ? "CONVERSACIÓN COPIADA EN MARKDOWN" : "NO SE PUDO COPIAR AL PORTAPAPELES"),
+    );
+  };
+
+  const saveExport = (kind: "md" | "json") => {
+    if (messages.length === 0) return;
+    const meta = exportMeta();
+    const contents = kind === "md" ? exportMarkdown(messages, meta) : exportJson(messages, meta);
+    saveText(suggestedFileName(kind, meta.exportedAt), contents)
+      .then((path) => {
+        if (path) showNotice(`GUARDADO: ${path}`);
+      })
+      .catch((cause) => setError(String((cause as Error)?.message ?? cause)));
+  };
+
   const reloadThread = useCallback(() => {
     if (client && sessionRef.current) void loadMessages(client, sessionRef.current.id);
   }, [client, loadMessages]);
@@ -851,14 +891,16 @@ export default function OpenCodeApp() {
       >
         <RefreshCw size={14} />
       </button>
-      <button
-        type="button"
-        onClick={() => void switchToPi()}
-        title="Volver al motor de Pi (para el servidor de opencode)"
-        className="rounded p-1 text-zinc-500 transition hover:bg-zinc-900 hover:text-amber-400"
-      >
-        <Cpu size={14} />
-      </button>
+      <OptionsMenu
+        hasMessages={messages.length > 0}
+        onSearch={() => setSearchRequest((n) => n + 1)}
+        onCopyMarkdown={copyMarkdown}
+        onSaveMarkdown={() => saveExport("md")}
+        onSaveJson={() => saveExport("json")}
+        onSettings={() => setSettingsOpen(true)}
+        onSwitchEngine={() => void switchToPi()}
+        engineLabel="Volver a Pi"
+      />
     </div>
   );
 
@@ -915,6 +957,7 @@ export default function OpenCodeApp() {
               busy={busy}
               status={status}
               pinRequest={pinRequest}
+              searchRequest={searchRequest}
               assistantLabel="OPENCODE"
             />
             <Composer
@@ -971,6 +1014,16 @@ export default function OpenCodeApp() {
           onDecide={(decision, message) => void decidePermission(decision, message)}
         />
       )}
+
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        font={font}
+        onFont={(percent) => {
+          setFont(percent);
+          applyFont(percent);
+        }}
+      />
 
       {rulesOpen && (
         <PermissionsPanel

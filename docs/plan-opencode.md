@@ -860,3 +860,13 @@ Con esto la rama cubre el ciclo completo de v1 salvo O5 (selector de modelo, sol
 **Verificado**: con una BD sin credenciales, `GET /api/model` devuelve **solo gratis** (11 hoy, cambia con el catálogo); por defecto `opencode/big-pickle`; crear sesión con modelo lo fija; `switchModel` responde 204 y `GET /api/session/:id` lo refleja. `tsc` y build limpios (shell: 48,8 kB).
 
 **Con credencial en la BD** (`D-O18`): opencode habilitaría también los de pago; el filtro por coste los deja fuera de la UI igualmente.
+
+### O7 (reducida) — Export, búsqueda, tema y fuente: hecha
+
+- **Menú `⋮` propio** del shell de opencode: reutiliza `components/OptionsMenu.tsx`, al que se le añadió `engineLabel` para que la entrada de motor diga «Volver a Pi» (en el shell de Pi sigue siendo «Motor opencode»).
+- **Export**: `lib/export.ts` tal cual (`exportMarkdown`/`exportJson`/`suggestedFileName`) + `copyToClipboard` y `saveText` (diálogo nativo de Rust). El hilo se exporta completo, con herramientas y razonamiento.
+- **Búsqueda**: el `Chat` compartido ya trae la barra (`Ctrl+F`/`⌘F`); el menú solo incrementa `searchRequest`.
+- **Tema**: conmutador de tres estados del propio `OptionsMenu` (comparte `lib/theme.ts` con Pi).
+- **Fuente**: `src/opencode/SettingsDialog.tsx` (modal propio) con pasos de `FONT_STEPS`; `applyFont(loadFont())` al montar el shell, así el ajuste de Pi se aplica también aquí.
+
+Quedan fuera de v1 (rev. 5): ficha de sesión ampliada, diff/revert, skills y comandos, compactación y PTY.
