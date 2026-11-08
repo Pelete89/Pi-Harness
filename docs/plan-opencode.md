@@ -795,17 +795,6 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 
 ---
 
-## 14. Trampas encontradas durante la implementación
-
-1. **`types` en la SSE no admite lista separada por comas.** `GET /api/event?types=a,b,c` devuelve **400** (`schema rejection … kind=Query`): cada tipo es un literal, así que hay que repetir el parámetro (`&types=a&types=b`). Además `server.connected` no está en la lista de literales (llega siempre, sin pedirlo). En O0b se dejó sin filtro.
-2. **`--stdio` sin `--port` usa el 4096**, el mismo del servicio de la TUI/desktop: hay que pasar `--port 0`.
-3. **`EventSource` reintenta solo**: con una URL inválida (como el 400 de arriba) entra en bucle de reconexión; el backoff propio evita el martilleo, pero conviene validar la URL antes de suscribirse.
-4. **El binario pesa 241 MiB** (Bun compilado con web UI y snapshot de modelos): el empaquetado con `--opencode` es viable pero el paquete crece de forma notable; medir antes de publicar.
-5. **`pgrep -f "opencode serve"` no encuentra el proceso**: el ejecutable es `opencode-<triple>`, así que el patrón debe ser `opencode.* serve` (o mirar el hijo de la app).
-6. **El payload de la SSE va dentro de `data`**: los eventos son `{ id, type, data: { sessionID, assistantMessageID, … }, durable? }`. Leer `event.sessionID` en la raíz devuelve `undefined` (fue un bug real de O1: el indicador de «en ejecución» nunca se encendía).
-7. **No existe `session.status` en el stream público** (era del TUI). El estado de ejecución se deriva de los eventos durables: `session.execution.started` → en ejecución; `succeeded`/`failed`/`interrupted` → termina. `GET /api/session/active` da el estado inicial.
-8. **`Omit` sobre un tipo con índice `[key: string]: unknown` colapsa los miembros** (`OcMessage` en `sessions.ts`): al extenderlo, `content`/`text` se vuelven `unknown`. En `adapters.ts` los mensajes usan una base propia sin índice.
-
 ### O1 — Proyectos, sesiones y layout: hecha
 
 - `src/opencode/lib/sessions.ts`: `listSessions` (directory/search/archived/order + cursor), `createSession`, `getSession`, `updateSession` (título/archivar), `deleteSession`, `activeSessions`, `listProjects`, `getLocation`, `listMessages` (para O2) y helpers de presentación (`sessionLabel`, `sessionModelKey`, `sessionTokenTotal`).
@@ -830,20 +819,6 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 **Verificado con datos reales** (copia de la BD del usuario servida por un `opencode serve` temporal, sin tocar la original): una sesión de 47 mensajes → **84 `UiMessage`** (42 texto, 41 tools, 1 shell), 38 con razonamiento, 40 tools con resultado y **6 truncadas**. Simulación de turno en vivo: deltas de texto, `tool.input.*` (texto parcial → objeto), `tool.success` con `content` y fin de `streaming` en `step.ended`. `tsc` y build limpios (shell de opencode: 30,2 kB).
 
 **Nota**: una sesión con `text` vacío y solo razonamiento (turno con tools) se pinta como mensaje con razonamiento + tarjetas, igual que en Pi.
-
-### Después de v1 (no planificado aquí)
-
-Estas piezas se añadieron al usar la app y están documentadas en **`docs/plan-opencode-v2.md`**:
-
-| Pieza | Sección |
-|---|---|
-| Selector de «thinking» (variantes) | §13 de este documento (O5) |
-| Ficha de sesión + contexto (V1), paleta `/` (V3) | v2 §10 |
-| Compactación (V4) y shell `!` (V5A) | v2 §11 |
-| Texto `<shell …>` duplicado y ventana en negro (`ErrorBoundary`) | v2 §12 |
-| Formularios del agente (preguntas que bloquean el turno) | v2 §13 |
-| El % de contexto medía el acumulado | v2 §14 |
-| Diff y revert del turno (V2) | v2 §15 |
 
 ### O4 — Permisos y reglas guardadas: hecha
 
@@ -886,4 +861,33 @@ Con esto la rama cubre el ciclo completo de v1 salvo O5 (selector de modelo, sol
 - **Tema**: conmutador de tres estados del propio `OptionsMenu` (comparte `lib/theme.ts` con Pi).
 - **Fuente**: `src/opencode/SettingsDialog.tsx` (modal propio) con pasos de `FONT_STEPS`; `applyFont(loadFont())` al montar el shell, así el ajuste de Pi se aplica también aquí.
 
-Quedan fuera de v1 (rev. 5): ficha de sesión ampliada, diff/revert, skills y comandos, compactación y PTY.
+Al cerrar la v1 quedaban fuera: ficha ampliada, diff/revert, skills y comandos, compactación y PTY. **Todas menos PTY están ya hechas** (ver «Después de v1» abajo y `docs/plan-opencode-v2.md` §10–§15).
+
+### Después de v1 (no planificado aquí)
+
+Estas piezas se añadieron al usar la app y están documentadas en **`docs/plan-opencode-v2.md`**:
+
+| Pieza | Sección |
+|---|---|
+| Selector de «thinking» (variantes) | §13 de este documento (O5) |
+| Ficha de sesión + contexto (V1), paleta `/` (V3) | v2 §10 |
+| Compactación (V4) y shell `!` (V5A) | v2 §11 |
+| Texto `<shell …>` duplicado y ventana en negro (`ErrorBoundary`) | v2 §12 |
+| Formularios del agente (preguntas que bloquean el turno) | v2 §13 |
+| El % de contexto medía el acumulado | v2 §14 |
+| Diff y revert del turno (V2) | v2 §15 |
+
+## 14. Trampas encontradas durante la implementación
+
+1. **`types` en la SSE no admite lista separada por comas.** `GET /api/event?types=a,b,c` devuelve **400** (`schema rejection … kind=Query`): cada tipo es un literal, así que hay que repetir el parámetro (`&types=a&types=b`). Además `server.connected` no está en la lista de literales (llega siempre, sin pedirlo). En O0b se dejó sin filtro.
+2. **`--stdio` sin `--port` usa el 4096**, el mismo del servicio de la TUI/desktop: hay que pasar `--port 0`.
+3. **`EventSource` reintenta solo**: con una URL inválida (como el 400 de arriba) entra en bucle de reconexión; el backoff propio evita el martilleo, pero conviene validar la URL antes de suscribirse.
+4. **El binario pesa 241 MiB** (Bun compilado con web UI y snapshot de modelos): el empaquetado con `--opencode` es viable pero el paquete crece de forma notable; medir antes de publicar.
+5. **`pgrep -f "opencode serve"` no encuentra el proceso**: el ejecutable es `opencode-<triple>`, así que el patrón debe ser `opencode.* serve` (o mirar el hijo de la app).
+6. **El payload de la SSE va dentro de `data`**: los eventos son `{ id, type, data: { sessionID, assistantMessageID, … }, durable? }`. Leer `event.sessionID` en la raíz devuelve `undefined` (fue un bug real de O1: el indicador de «en ejecución» nunca se encendía).
+7. **No existe `session.status` en el stream público** (era del TUI). El estado de ejecución se deriva de los eventos durables: `session.execution.started` → en ejecución; `succeeded`/`failed`/`interrupted` → termina. `GET /api/session/active` da el estado inicial.
+8. **`Omit` sobre un tipo con índice `[key: string]: unknown` colapsa los miembros** (`OcMessage` en `sessions.ts`): al extenderlo, `content`/`text` se vuelven `unknown`. En `adapters.ts` los mensajes usan una base propia sin índice.
+9. **Los mensajes `synthetic` son para el modelo, no para el usuario.** El shell añade `The following shell command was executed by the user: <shell …>…</shell>` como `synthetic`; pintarlo duplicaba el texto encima del compositor. No se renderizan (v2 §12).
+10. **En el transcript, `shell.output` es un objeto** `{output, cursor, size, truncated}` (en los eventos en vivo es `data.output.output`). Pasarlo a React como hijo lanza «Objects are not valid as a React child» y, sin `ErrorBoundary`, desmonta la app entera: ventana negra (v2 §12).
+11. **Los formularios (`form.created`) bloquean el turno.** Sin diálogo, el agente se queda parado esperando (síntoma «se queda parado en Question»). Resync con `GET /api/session/:id/form` al abrir sesión y al reconectar (v2 §13).
+12. **El % de contexto no es `session.tokens`**: ese contador es acumulado y solo crece (al compactar sube). El contexto activo es `tokens.input` del último `session.step.ended` (v2 §14).
