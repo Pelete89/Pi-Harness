@@ -42,6 +42,11 @@ la cabecera del sidebar.
   - `ENTER` → `session.prompt()`
   - con el agente ocupado, escribir envía un **STEER** (interrumpe el turno actual y redirige)
   - `ABORTAR` → `session.abort()`
+- **Terminal integrada** (botón en el cuadro del prompt): PTY real con `xterm`, job control y Ctrl+C,
+  `fit` al redimensionar y cierre limpio del grupo de procesos. Disponible en **los dos motores**
+  (en Pi el PTY lo gestiona Rust; en opencode, su servidor).
+- **Panel de cambios**: en Pi muestra el **working tree** del proyecto (`git status`/`git diff` desde
+  Rust, solo lectura, con topes y avisos); en opencode, el **diff del último turno** con revert.
 - **Estado del runtime**: modelo activo, nivel de thinking, ID de sesión, busy/idle.
 - **Segundo motor: opencode** (conmutador `pi | opencode` bajo el título): chat propio con
   streaming SSE, permisos, cola/steer, **modelos gratis** de OpenCode Zen, variantes

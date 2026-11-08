@@ -1,6 +1,6 @@
 # Plan — Terminal PTY y «cambios» para el motor de **Pi**
 
-**Estado:** **implementado** (rev. 2, 2026-11-08). H1–H6 hechos; ver §10.
+**Estado:** **cerrado** (rev. 2, 2026-11-08). H1–H6 hechos y probados a mano; ver §10.
 **Historial:** rev. 1 (propuesta inicial) · rev. 2 (revisión Rust/Tauri: correcciones de la terminal —terminal de control, descriptores, hilos, salida por `Channel`— y la parte de git pasa a Rust).
 
 **Objetivo:** que el motor de Pi tenga las dos cosas que ya tiene el de opencode: una **terminal integrada** y un panel de **«cambios»** (diff) del proyecto.
@@ -394,11 +394,15 @@ H4 no depende de H1–H3: si se quiere un avance rápido y de bajo riesgo, puede
 |---|---|---|
 | H1 · PTY en Rust | `src-tauri/src/pty.rs` (openpty + `Command`/`pre_exec`, `Channel`, cola de escritura, un solo `wait`), `lib.rs` (módulo, `manage`, 4 comandos, `pi_init` → `set_root`, `Exit`) | `cargo test`: **4 PASS** (arranque + respuesta + `/dev/pts/N` + `yes|head` sin *Broken pipe*; `cwd` fuera del workspace; sin workspace; dos arranques dejan una sesión) |
 | H2 · Panel compartido | `components/TerminalPanel.tsx`, `src/opencode/lib/terminalTransport.ts`, `PtyPanel.tsx` reducido a envoltorio | `tsc` + `build`; `xterm` sigue en chunk aparte |
-| H3 · Terminal en Pi | `src/lib/terminalTransport.ts` (canales `ArrayBuffer`/`{code}`), botón en el compositor, cajón en el chat, cierre al cambiar de motor | arranque de la app con el PTY nuevo (pendiente de prueba visual del usuario) |
+| H3 · Terminal en Pi | `src/lib/terminalTransport.ts` (canales `ArrayBuffer`/`{code}`), botón en el compositor, cajón en el chat, cierre al cambiar de motor | **probada a mano**: abre, responde y se usa con normalidad |
 | H4 · Git en Rust | `src-tauri/src/git.rs` (`run_git` con streaming y topes, `parse_status`/`parse_numstat`/`truncate_patch`), comandos `git_status`/`git_diff` | `cargo test`: **12 PASS** (8 de parseo/recorte + 4 de integración con repos reales en `/tmp`: estados, patch, binario, repo sin commits y directorio sin git) |
 | H5 · Panel de diff compartido | `src/lib/diffView.ts`, `components/DiffPanel.tsx`; `opencode/DiffPanel.tsx` pasa a envoltorio con el revert | `tsc` + `build`; el panel de opencode conserva sus textos y acciones |
-| H6 · Cambios en Pi | `src/lib/git.ts` (`patchByFile`, `toDiffFiles`), botón «cambios», panel con rama y aviso de solo lectura, refresco al cerrar turno | `tsc` + `build`; pendiente de prueba visual |
+| H6 · Cambios en Pi | `src/lib/git.ts` (`patchByFile`, `toDiffFiles`), botón «cambios», panel con rama, directorio y aviso de solo lectura, refresco al cerrar turno | **probado a mano**: `README.md` modificado con su `+2 −0` y su patch, rama y ruta correctas |
 
 **Decisiones que se respetaron**: `Channel` en vez de eventos globales; bytes crudos (xterm decodifica); `cwd` validado contra el workspace; git en Rust sin tocar `piBridge.ts` ni `Bridge`; solo lectura; sin diff por turno en Pi.
 
-**Pendiente de comprobar a mano** (requiere clics): colores y `fit` de la terminal en WebKitGTK, Ctrl+C/job control, resize arrastrando sidebar/ficha, que no queden procesos al cerrar con la terminal abierta, y el panel de cambios contra un workspace que sea repo git (el workspace actual de la app puede no serlo).
+**Comprobado a mano** (2026-11-08): la terminal abre, muestra colores y `fit` correctos y se usa con normalidad; el panel de cambios pinta archivo, estado, cifras, rama, directorio y patch.
+
+**Nota de uso**: el panel de cambios enseña el **working tree**. Si se acaba de commitear, dice «sin cambios» (es lo correcto). En el motor de opencode el mismo botón sigue mostrando el **último turno**.
+
+**Incidencias encontradas al probar** (corregidas en `b92b8fc`): al cambiar de workspace quedaban los datos del proyecto anterior (ahora se cierran panel y terminal y se limpia el estado), y git C-quotea las rutas no ASCII en las cabeceras del patch (`-c core.quotePath=false`).

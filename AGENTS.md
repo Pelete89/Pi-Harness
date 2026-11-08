@@ -49,6 +49,9 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   ├── lib/
 │   │   ├── pi.ts               # wrappers de invoke() Tauri + suscripción a eventos (Pi)
 │   │   ├── platform.ts         # openUrl/pickFolder/saveText (compartido por los dos motores)
+│   │   ├── terminalTransport.ts # adaptador del PTY de Rust → TerminalPanel (Pi)
+│   │   ├── git.ts              # gitStatus/gitDiff (invoke) + patchByFile/toDiffFiles
+│   │   ├── diffView.ts         # parsePatch/totales/etiquetas del panel de cambios
 │   │   └── engine.ts           # bandera pi-harness:engine / VITE_ENGINE (pi | opencode)
 │   ├── components/
 │   │   ├── Sidebar.tsx         # proyectos (dropdown + AÑADIR), sesiones (JSONL), modelo/thinking, fichas
@@ -58,6 +61,9 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   │   ├── Thinking.tsx        # razonamiento del modelo, bloque plegable
 │   │   ├── ToolCard.tsx        # tarjeta de herramienta intercalada en el hilo
 │   │   ├── ToolStatus.tsx      # indicador de herramientas en ejecución (el historial va en el hilo)
+│   │   ├── TerminalPanel.tsx   # terminal compartida (xterm dinámico) con «transporte» por motor
+│   │   ├── DiffPanel.tsx       # panel de cambios compartido (patch coloreado + `actions`)
+│   │   ├── EngineSwitch.tsx    # conmutador pi | opencode de la cabecera
 │   │   ├── Dropdown.tsx        # desplegable propio (NO <select> nativo): modelo y thinking
 │   │   ├── SettingsDialog.tsx  # Ajustes con pestañas: General (fuente) y Proveedores
 │   │   ├── ProvidersPanel.tsx  # lista de proveedores, estado real, conectar/desconectar
@@ -247,3 +253,37 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **GitHub Actions: solo manual**. `.github/workflows/build.yml` compila en Actions, pero **cuesta dinero** (macOS 0,062 USD/min; GitHub Free incluye 12 USD/mes de cómputo y 500 MB de artefactos). Solo se dispara con `workflow_dispatch`, nunca al etiquetar, a propósito: las releases se hacen con `scripts/release.sh`.
 * **`~/.ssh/known_hosts`: no borrar entradas sin pedir permiso**. Al cambiar de IP una máquina se añade la nueva y se conservan las anteriores; la decisión de limpiar es del usuario.
 * **Control de versiones**: remoto privado `Pelete89/Pi-Harness` (GitHub, por SSH). **Solo existe la rama `main`** (las antiguas `m1-plataforma` y `macos` estaban contenidas en ella y se borraron en local y en el remoto el 2026-11-06); las dos máquinas trabajan sobre `main` con su propio worktree. Identidad de commit: `pelete <g3spelete@gmail.com>` (el historial se reescribió con ella antes del primer push).
+
+* **Terminal PTY del motor de Pi (`docs/plan-pi-terminal-y-cambios.md`)**: el PTY vive en **Rust**
+  (`src-tauri/src/pty.rs`), no en el sidecar (`node-pty` sería un módulo nativo y `script` no permite
+  resize). `openpty` + `Command`/`pre_exec` con `setsid` + `TIOCSCTTY` (job control y Ctrl+C reales),
+  `SIGPIPE` restaurado y `PR_SET_PDEATHSIG` en Linux. Reglas que no se pueden romper:
+  * **Salida por `Channel`**, no por eventos globales: cada arranque tiene sus canales y un lector viejo
+    no contamina al nuevo. Se manda **bytes crudos** (`InvokeResponseBody::Raw` → `ArrayBuffer`) y
+    **xterm** decodifica el UTF-8 (mantiene el estado entre trozos); Rust no corta caracteres.
+  * **Escritura en cola**: `pty_write` solo encola y un único hilo escritor hace los `write` en orden
+    (los comandos async de Tauri pueden solaparse; si no, «ls» saldría «sl»).
+  * **Un solo `wait`** (hilo de espera); `pty_stop` manda `SIGHUP` al grupo, espera 300 ms y `SIGKILL`.
+    Nunca `join` sin límite.
+  * **El esclavo se suelta en el padre** tras el `spawn` (si no, el lector nunca ve EOF); el maestro es
+    `OwnedFd` con `FD_CLOEXEC` y lector/escritor usan duplicados.
+  * **`cwd` validado contra el workspace**: `pi_init` guarda la raíz (`set_root`) y `pty_start` exige que
+    el directorio canonicalizado esté dentro. El `csp` es `null`, así que un XSS tendría un shell si no.
+  * `pty_stop` al **cambiar de motor** y en `RunEvent::Exit`. macOS no tiene `PR_SET_PDEATHSIG`: ahí el
+    límite es el `Exit` (documentado).
+  * El panel es **compartido** (`components/TerminalPanel.tsx`) con un «transporte» abstracto; Pi usa
+    `lib/terminalTransport.ts` (canales) y opencode `src/opencode/lib/terminalTransport.ts` (WS). `xterm`
+    se carga con `import()` dentro del panel, así que no engorda el chunk de Pi.
+* **Panel de cambios**: compartido (`components/DiffPanel.tsx`) y **solo pinta**; cada motor decide qué
+  enseñar. En **Pi** es el **working tree** (`git_status`/`git_diff` en `src-tauri/src/git.rs`, solo
+  lectura: no hay `checkout`/`restore`/`clean`), con `-c core.quotePath=false` (git C-quotea las rutas
+  no ASCII y el patch no casaba con su archivo), `-z` por NUL (los renombrados ocupan **dos** registros),
+  topes de 400 KB / 200 archivos / 2000 entradas con recorte en frontera de archivo, base `HEAD` o
+  **árbol vacío** si no hay commits, y los **no rastreados** listados sin contenido. En **opencode** el
+  panel sigue mostrando el **diff del último turno** con su revert. **Pi no tiene diff por turno**: no
+  guarda snapshots.
+* **Ojo al probar el panel de cambios**: muestra el working tree. Si acabas de commitear (o `git add -A`
+  se lleva tu cambio de prueba), dirá «sin cambios» y parecerá roto. Al cambiar de workspace se cierran
+  el panel y la terminal y se limpia el estado (antes quedaban los datos del proyecto anterior).
+* **Diagnóstico**: `git_status`/`git_diff` registran en stderr `[git] status ws=… repo=… archivos=…` y
+  `[git] diff … patch=N bytes`; se leen en el log de `tauri dev`.
