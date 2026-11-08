@@ -29,6 +29,8 @@ interface Props {
   onRunCommand: (name: string, text: string) => void;
   /** Activa una skill (y, si hay texto detrás, lo envía como prompt). */
   onActivateSkill: (id: string, text?: string) => void;
+  /** Ejecuta un comando de shell directo (`! comando`). */
+  onShell: (command: string) => void;
   /** Mensajes admitidos que aún no se han entregado. */
   queued: { id: string; text: string }[];
   onCancelQueued: (id: string) => void;
@@ -54,6 +56,7 @@ export default function Composer({
   palette,
   onRunCommand,
   onActivateSkill,
+  onShell,
   queued,
   onCancelQueued,
   notice,
@@ -96,6 +99,15 @@ export default function Composer({
   const submit = () => {
     const text = value.trimEnd();
     if (!text || disabled) return;
+
+    // `! comando`: shell directo, no pasa por el modelo (como en Pi).
+    if (text.startsWith("!")) {
+      const shellCommand = text.slice(1).trim();
+      setValue("");
+      reset();
+      if (shellCommand) onShell(shellCommand);
+      return;
+    }
 
     const command = COMMAND_LINE.exec(text);
     if (command) {
@@ -213,7 +225,7 @@ export default function Composer({
                   ? delivery === "steer"
                     ? "Escribe para STEER (se entrega en el turno en curso)…"
                     : "Escribe para la COLA (siguiente turno)…"
-                  : "Escribe un prompt (o «/» para comandos y skills)…"
+                  : "Escribe un prompt · «/» comandos y skills · «!» shell…"
             }
             className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-9 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
           />
@@ -257,7 +269,7 @@ export default function Composer({
           </div>
 
           <span className="flex items-center gap-1 font-mono text-[0.625rem] text-zinc-600">
-            <CornerDownLeft size={10} /> enter · shift+enter línea · / comandos
+            <CornerDownLeft size={10} /> enter · shift+enter línea · / comandos · ! shell
             {busy ? " · esc interrumpe" : ""}
           </span>
 

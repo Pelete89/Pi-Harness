@@ -101,3 +101,20 @@ export async function updateInboxDelivery(
     { method: "PATCH", body: { delivery }, signal },
   );
 }
+
+/**
+ * Ejecuta un comando de shell suelto en la sesión (`POST …/shell`).
+ * El servidor emite `session.shell.started` y `session.shell.ended` con la salida.
+ */
+export async function runShell(
+  client: OcClient,
+  sessionID: string,
+  command: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await client.request<void>(`/api/session/${encodeURIComponent(sessionID)}/shell`, {
+    method: "POST",
+    body: { command },
+    signal,
+  });
+}

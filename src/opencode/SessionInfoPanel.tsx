@@ -32,6 +32,10 @@ interface Props {
   home: string | null;
   width: number;
   onWidthChange: (width: number) => void;
+  /** Pide una compactación (cuesta un turno del modelo: el panel confirma). */
+  onCompact: () => void;
+  /** Hay un turno en curso: compactar esperaría al siguiente límite de paso. */
+  busy: boolean;
 }
 
 function fmt(n: number | null | undefined): string {
@@ -76,8 +80,11 @@ export default function SessionInfoPanel({
   home,
   width,
   onWidthChange,
+  onCompact,
+  busy,
 }: Props) {
   const [copied, setCopied] = useState(false);
+  const [confirmCompact, setConfirmCompact] = useState(false);
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -223,7 +230,9 @@ export default function SessionInfoPanel({
                 <div className="pt-1">
                   <div className="mb-1 flex items-center justify-between text-[0.625rem] text-zinc-500">
                     <span>contexto</span>
-                    <span>{percent.toFixed(1)} %</span>
+                    <span className={percent >= 90 ? "text-red-400" : percent >= 70 ? "text-amber-400" : ""}>
+                      {percent.toFixed(1)} %
+                    </span>
                   </div>
                   <div className="h-1 overflow-hidden rounded bg-zinc-800">
                     <div
@@ -233,6 +242,31 @@ export default function SessionInfoPanel({
                   </div>
                 </div>
               )}
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirmCompact) {
+                      setConfirmCompact(true);
+                      window.setTimeout(() => setConfirmCompact(false), 4000);
+                      return;
+                    }
+                    setConfirmCompact(false);
+                    onCompact();
+                  }}
+                  title="Resume el contexto del modelo (cuesta un turno)"
+                  className={`rounded border px-2 py-1 font-mono text-[0.625rem] uppercase tracking-widest transition ${
+                    confirmCompact
+                      ? "border-amber-500/60 bg-amber-500/10 text-amber-300"
+                      : "border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-amber-400"
+                  }`}
+                >
+                  {confirmCompact ? "¿compactar? sí" : "compactar"}
+                </button>
+                <span className="text-[0.625rem] text-zinc-600">
+                  {busy ? "se hará en el siguiente paso" : "resume el contexto del modelo"}
+                </span>
+              </div>
             </Section>
           </>
         )}

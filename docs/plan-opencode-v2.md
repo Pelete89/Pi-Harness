@@ -361,3 +361,21 @@ La prueba de turno completo **funcionó** por opencode (`26 eventos`, sin fallo)
 - `Composer`: al escribir `/` se abre; elegir un **comando** deja `/nombre ` para añadir argumentos y ejecutarlo con `Enter`; elegir una **skill** la activa al momento (y si hay texto detrás, lo envía como prompt).
 
 **Verificado** contra un servidor real con el `opencode.json` del usuario: 3 comandos (`init`, `review`, `goal`), 2 skills (`OpenCode`, `Report`), paleta unificada (5), filtros, `runCommand('init')` y `activateSkill('opencode')` → **9 PASS · 0 FAIL**. `tsc` y build limpios (shell: 66,7 kB, sigue en chunk aparte).
+
+---
+
+## 11. Estado: V4 (compactación) y V5A (shell `!`) hechas (2026-11-08)
+
+### V4 — Compactación
+
+- `lib/sessions.ts`: `compactSession()` (`POST …/compact`; `steer` por defecto en el servidor).
+- `SessionInfoPanel`: botón **COMPACTAR** en «consumo» con confirmación en dos pasos (caduca a los 4 s) y aviso de que cuesta un turno; el porcentaje de contexto ya se colorea (ámbar ≥70 %, rojo ≥90 %).
+- SSE: `session.compaction.started` → aviso «COMPACTANDO…»; `ended` → «COMPACTADA» + recarga del hilo y del contexto; `failed` → aviso de error.
+
+### V5A — Shell directo `!`
+
+- `lib/prompt.ts`: `runShell()` (`POST …/shell`).
+- `adapters.ts`: `session.shell.started`/`ended` → `UiCommandMessage` en el hilo, con salida (`data.output.output`), `exitCode`, y estado según `Shell.Status` (`exited` con exit≠0, `timeout` y `killed` → `error`). El transcript de la API ya se mapeaba.
+- `Composer`: un texto que empieza por `!` se ejecuta como shell y no pasa por el modelo; el placeholder y la ayuda lo mencionan.
+
+**Verificado** contra servidor real: `!echo hola-v45 && exit 3` → eventos `started`/`ended`, tarjeta con salida y `exit 3` en estado `error`, y la misma tarjeta en el transcript; `compactSession` aceptada y `getContext` sigue respondiendo → **7 PASS · 0 FAIL**.

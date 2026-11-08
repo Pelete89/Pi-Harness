@@ -101,6 +101,17 @@ export interface OcEventPayload {
   tokens?: Record<string, unknown>;
   started?: number;
   start?: number;
+  /** `session.shell.*`: `Shell.Info` (id, command, status, time, exit…). */
+  shell?: {
+    id?: string;
+    command?: string;
+    status?: string;
+    exit?: number;
+    pid?: number;
+    time?: { started?: number; completed?: number };
+  };
+  /** `session.shell.ended`: salida combinada (paginada por el servidor). */
+  output?: { output?: string; cursor?: number; size?: number; truncated?: boolean };
   agent?: string;
   model?: { providerID?: string; id?: string; variant?: string };
 }
@@ -226,13 +237,27 @@ function toolMessage(assistantID: string, part: OcPart): UiToolMessage {
   };
 }
 
+/** `Shell.Status` → estado de la tarjeta. */
+function shellStatus(status: string | undefined, exit: number | undefined): UiCommandMessage["status"] {
+  switch (status) {
+    case "running":
+      return "running";
+    case "timeout":
+    case "killed":
+      return "error";
+    case "exited":
+      return exit === undefined || exit === 0 ? "done" : "error";
+    default:
+      return "done";
+  }
+}
+
 function commandMessage(message: OcShellMessage): UiCommandMessage {
-  const status = message.status === "running" ? "running" : message.status === "error" ? "error" : "done";
   return {
     kind: "command",
     id: message.id,
     command: message.command ?? "",
-    status,
+    status: shellStatus(message.status, message.exit),
     ...(message.output ? { output: message.output } : {}),
     ...(typeof message.exit === "number" ? { exitCode: message.exit } : {}),
     ...(message.time?.created ? { at: message.time.created } : {}),
@@ -444,6 +469,61 @@ export function applyEvent(messages: UiMessage[], event: OcEvent): ApplyResult {
   const messageID = data.assistantMessageID;
 
   switch (type) {
+    case "session.shell.started": {
+      const shell = data.shell;
+      if (!shell?.id) return { messages, changed: false };
+      if (messages.some((message) => message.id === shell.id)) return { messages, changed: false };
+      return {
+        messages: [
+          ...messages,
+          {
+            kind: "command",
+            id: shell.id,
+            command: shell.command ?? "",
+            status: "running",
+            ...(shell.time?.started ? { at: shell.time.started } : {}),
+          },
+        ],
+        changed: true,
+      };
+    }
+
+    case "session.shell.ended": {
+      const shell = data.shell;
+      if (!shell?.id) return { messages, changed: false };
+      const position = messages.findIndex((message) => message.kind === "command" && message.id === shell.id);
+      if (position === -1) {
+        // No vimos el `started` (p. ej. resync a medias): se añade terminado.
+        return {
+          messages: [
+            ...messages,
+            {
+              kind: "command",
+              id: shell.id,
+              command: shell.command ?? "",
+              status: shellStatus(shell.status, shell.exit),
+              ...(data.output?.output ? { output: data.output.output } : {}),
+              ...(typeof shell.exit === "number" ? { exitCode: shell.exit } : {}),
+              ...(shell.time?.started ? { at: shell.time.started } : {}),
+            },
+          ],
+          changed: true,
+        };
+      }
+      const current = messages[position];
+      if (current.kind !== "command") return { messages, changed: false };
+      return {
+        messages: replace(messages, position, {
+          ...current,
+          status: shellStatus(shell.status, shell.exit),
+          output: data.output?.output ?? current.output,
+          ...(typeof shell.exit === "number" ? { exitCode: shell.exit } : {}),
+          ...(data.output?.truncated ? { truncated: true } : {}),
+        }),
+        changed: true,
+      };
+    }
+
     case "session.step.started": {
       if (!messageID) return { messages, changed: false };
       const next = ensureAssistant(messages, messageID, data.started);

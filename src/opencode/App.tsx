@@ -61,6 +61,7 @@ import {
   createSession,
   getLocation,
   getSession,
+  compactSession,
   getContext,
   listMessages,
   listProjects,
@@ -83,6 +84,7 @@ import {
 import {
   cancelInboxItem,
   interruptSession,
+  runShell,
   sendPrompt,
   type OcDelivery,
 } from "./lib/prompt";
@@ -653,6 +655,28 @@ export default function OpenCodeApp() {
           if (inboxID) setQueued((previous) => previous.filter((entry) => entry.id !== inboxID));
           return;
         }
+        if (type === "session.compaction.started") {
+          showNotice("COMPACTANDO…");
+          return;
+        }
+        if (type === "session.compaction.ended") {
+          showNotice("COMPACTADA");
+          if (sessionID && sessionID === sessionRef.current?.id) {
+            if (client) {
+              void loadMessages(client, sessionID).catch(() => undefined);
+              void getContext(client, sessionID)
+                .then((active) => setContextMessages(active.length))
+                .catch(() => undefined);
+            }
+            void refreshSession();
+          }
+          return;
+        }
+        if (type === "session.compaction.failed") {
+          showNotice("LA COMPACTACIÓN FALLÓ");
+          return;
+        }
+
         if (type === "session.retry.scheduled") {
           const attempt = (data as { attempt?: number }).attempt;
           showNotice(`REINTENTANDO${attempt ? ` (${attempt})` : ""}…`);
@@ -973,6 +997,35 @@ export default function OpenCodeApp() {
     [client, showNotice, send],
   );
 
+  /** `! comando`: shell directo en la sesión (la tarjeta llega por SSE). */
+  const runShellAction = useCallback(
+    async (command: string) => {
+      const current = sessionRef.current;
+      if (!client || !current) return;
+      setError(null);
+      try {
+        await runShell(client, current.id, command);
+        setPinRequest((n) => n + 1);
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client],
+  );
+
+  /** Pide compactar el contexto (el panel ya confirmó). */
+  const compact = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!client || !current) return;
+    setError(null);
+    try {
+      await compactSession(client, current.id);
+      showNotice("COMPACTACIÓN PEDIDA");
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    }
+  }, [client, showNotice]);
+
   const reloadThread = useCallback(() => {
     if (client && sessionRef.current) void loadMessages(client, sessionRef.current.id);
   }, [client, loadMessages]);
@@ -1139,6 +1192,8 @@ export default function OpenCodeApp() {
                   setInfoWidth(width);
                   saveInfoWidth(width);
                 }}
+                onCompact={() => void compact()}
+                busy={busy}
               />
             </div>
             <Composer
@@ -1151,6 +1206,7 @@ export default function OpenCodeApp() {
               palette={palette}
               onRunCommand={(name, text) => void runCommandAction(name, text)}
               onActivateSkill={(id, text) => void activateSkillAction(id, text)}
+              onShell={(command) => void runShellAction(command)}
               queued={queued}
               onCancelQueued={(id) => void cancelQueued(id)}
               notice={notice}

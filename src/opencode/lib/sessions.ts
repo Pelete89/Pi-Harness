@@ -231,6 +231,23 @@ export function listMessages(
   });
 }
 
+/**
+ * Pide una compactación (`POST …/compact`). `steer` (por defecto en el servidor)
+ * la ejecuta en el siguiente límite de paso, no espera a la cola.
+ */
+export async function compactSession(
+  client: OcClient,
+  sessionID: string,
+  delivery?: "steer" | "queue",
+  signal?: AbortSignal,
+): Promise<void> {
+  await client.request(`/api/session/${encodeURIComponent(sessionID)}/compact`, {
+    method: "POST",
+    body: delivery ? { delivery } : {},
+    signal,
+  });
+}
+
 /** Mensajes activos tras la última compactación (`GET …/context`). */
 export async function getContext(
   client: OcClient,
