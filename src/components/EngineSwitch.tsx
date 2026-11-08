@@ -1,10 +1,13 @@
 /**
  * Conmutador de motor (rama `opencode`), en la cabecera del sidebar.
  *
- * Sustituye la entrada «Motor opencode» del menú `⋮`: dos botones en un control
- * segmentado, con el motor activo resaltado. Cambiar de motor **para el proceso
- * del otro** antes de recargar la webview (lo hace el `onSwitch` de cada shell),
- * porque los dos no deben convivir.
+ * Control segmentado **estilo iOS**: una píldora con un pulgar que se desliza bajo
+ * la opción activa. Sin bordes ni mayúsculas: etiquetas cortas, un fondo suave y una
+ * sombra mínima. Cambiar de motor **para el proceso del otro** antes de recargar la
+ * webview (lo hace el `onSwitch` de cada shell), porque los dos no deben convivir.
+ *
+ * El pulgar usa `bg-zinc-100` + `text-zinc-900`: con la escala invertida del tema
+ * claro eso sigue dando contraste (pulgar blanco/texto negro en oscuro).
  */
 
 import type { Engine } from "../lib/engine";
@@ -18,44 +21,50 @@ interface Props {
   busy?: boolean;
 }
 
-const LABEL: Record<Engine, string> = {
-  pi: "pi",
-  opencode: "opencode",
-};
-
-const TITLE: Record<Engine, string> = {
-  pi: "Motor de Pi (SDK de @earendil-works/pi-coding-agent)",
-  opencode: "Motor de opencode (servidor propio, modelos gratis incluidos)",
-};
+const OPTIONS: { key: Engine; label: string; title: string }[] = [
+  { key: "pi", label: "pi", title: "Motor de Pi (SDK de @earendil-works/pi-coding-agent)" },
+  { key: "opencode", label: "opencode", title: "Motor de opencode (servidor propio, modelos gratis incluidos)" },
+];
 
 export default function EngineSwitch({ engine, onSwitch, busy = false }: Props) {
+  const index = Math.max(
+    0,
+    OPTIONS.findIndex((option) => option.key === engine),
+  );
+
   return (
     <div
       role="group"
       aria-label="Motor de la aplicación"
-      className="mt-2 flex items-center gap-1 rounded border border-zinc-800 bg-zinc-950/60 p-0.5"
+      className="relative mt-2 grid w-fit grid-cols-2 rounded-full bg-zinc-800/60 p-[3px]"
     >
-      <span className="px-1 font-mono text-[0.5625rem] uppercase tracking-widest text-zinc-600">motor</span>
-      {(["pi", "opencode"] as const).map((option) => {
-        const active = option === engine;
+      {/* pulgar deslizante */}
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc(50%-3px)] rounded-full bg-zinc-100 shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-200 ease-out ${
+          busy ? "opacity-60" : ""
+        }`}
+        style={{ transform: `translateX(${index * 100}%)` }}
+      />
+
+      {OPTIONS.map((option) => {
+        const active = option.key === engine;
         return (
           <button
-            key={option}
+            key={option.key}
             type="button"
             role="switch"
             aria-checked={active}
             disabled={busy || active}
-            title={TITLE[option]}
+            title={option.title}
             onClick={() => {
-              if (!active) onSwitch(option);
+              if (!active) onSwitch(option.key);
             }}
-            className={`flex-1 rounded px-1.5 py-1 font-mono text-[0.625rem] uppercase tracking-widest transition ${
-              active
-                ? "bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-500/40"
-                : "text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+            className={`relative z-10 rounded-full px-3 py-[3px] font-mono text-[0.6875rem] leading-5 transition-colors ${
+              active ? "text-zinc-900" : "text-zinc-400 hover:text-zinc-200"
             } disabled:cursor-default`}
           >
-            {LABEL[option]}
+            {option.label}
           </button>
         );
       })}
