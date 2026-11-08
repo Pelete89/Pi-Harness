@@ -485,4 +485,4 @@ ps -eo stat,pid,ppid,args | awk '$1 ~ /^Z/'                                     
 
 El único `opencode` vivo era el **servicio de la app de escritorio** (`~/.config/ai.opencode.desktop/cli/2.2.5-x64/opencode-cli serve --service`), ajeno a este proyecto.
 
-**Pendiente de probar a mano**: el render de xterm en WebKitGTK (colores, `fit()` al abrir y al arrastrar el sidebar).
+**Render en WebKitGTK — confirmado por el usuario (2026-11-08)**: colores correctos y `fit()` bien tanto al abrir como al arrastrar sidebar y ficha. V5B cerrada.
