@@ -248,6 +248,25 @@ export async function compactSession(
   });
 }
 
+/**
+ * Estimación de tokens de un conjunto de mensajes (~4 caracteres por token).
+ *
+ * Se usa **solo** como aproximación del contexto tras abrir o compactar: el dato
+ * bueno es `tokens.input` del último `session.step.ended`, que es el tamaño real
+ * del prompt que se envió al modelo.
+ */
+export function estimateTokens(messages: readonly unknown[]): number {
+  let chars = 0;
+  for (const message of messages) {
+    try {
+      chars += JSON.stringify(message).length;
+    } catch {
+      // cualquier cosa rara cuenta como 0
+    }
+  }
+  return Math.ceil(chars / 4);
+}
+
 /** Mensajes activos tras la última compactación (`GET …/context`). */
 export async function getContext(
   client: OcClient,

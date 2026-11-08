@@ -403,3 +403,18 @@ Incidencia reportada tras V4: al compactar, la app dejaba de responder y ponía 
 **Verificado** contra servidor real: crear formulario por API (mismo camino que el tool `question`), listarlo, `answerComplete` con obligatorio vacío → false, `initialValue` por tipo, `replyForm` y `cancelForm` dejan la lista vacía → **7 PASS · 0 FAIL**.
 
 **Para un formulario ya pendiente**: al abrir de nuevo la sesión (o recargar) aparece el diálogo.
+
+---
+
+## 14. El % de contexto subía al compactar — corregido (2026-11-08)
+
+**Síntoma:** pulsar COMPACTAR hacía **crecer** la barra de contexto.
+
+**Causa:** el porcentaje se calculaba con `session.tokens` (`input + output + caché + razonamiento`), que es el **acumulado histórico de la sesión**: solo crece, y la compactación añade un turno de resumen. No medía el contexto.
+
+**Fix:** el contexto activo es el **tamaño del último prompt** enviado al modelo, y eso lo da `session.step.ended` en `data.tokens.input` (incluye la parte cacheada). Con eso:
+- `App` guarda `contextTokens` del `step.ended` de la sesión abierta;
+- al abrir sesión y al terminar una compactación se resetea y se estima desde `GET /api/session/:id/context` (`estimateTokens`, ~4 car./token);
+- `SessionStats` y la ficha usan ese valor para la barra; el acumulado se sigue mostrando solo como cifras de consumo (entrada/salida/caché/total).
+
+Con esto, tras compactar la barra **baja** (el siguiente `step.ended` trae el prompt ya reducido) y el acumulado sigue creciendo, que es lo correcto.

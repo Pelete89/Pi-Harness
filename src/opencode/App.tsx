@@ -63,6 +63,7 @@ import {
   getLocation,
   getSession,
   compactSession,
+  estimateTokens,
   getContext,
   listMessages,
   listProjects,
@@ -263,6 +264,12 @@ export default function OpenCodeApp() {
   const [infoOpen, setInfoOpen] = useState(false);
   const [infoWidth, setInfoWidth] = useState(loadInfoWidth);
   const [contextMessages, setContextMessages] = useState<number | null>(null);
+  /**
+   * Tokens del contexto **activo** (tamaño del último prompt enviado, de
+   * `session.step.ended`), no el acumulado de la sesión: `session.tokens` solo
+   * crece y hacía que la barra subiera al compactar.
+   */
+  const [contextTokens, setContextTokens] = useState<number | null>(null);
   const [commands, setCommands] = useState<OcCommand[]>([]);
   const [skills, setSkills] = useState<OcSkill[]>([]);
   const [models, setModels] = useState<OcModel[]>([]);
@@ -286,6 +293,20 @@ export default function OpenCodeApp() {
   const effectiveModelKey =
     session?.model ? `${session.model.providerID}/${session.model.id}` : preferredModel;
   const activeModel = findModel(models, effectiveModelKey);
+
+  const contextWindow = activeModel?.limit.context ?? null;
+  /** Contexto usado = tamaño del último prompt enviado (`step.ended`), no el acumulado. */
+  const contextUsage = useMemo(
+    () =>
+      contextTokens != null && contextWindow && contextWindow > 0
+        ? {
+            tokens: contextTokens,
+            contextWindow,
+            percent: Math.min(100, (contextTokens / contextWindow) * 100),
+          }
+        : null,
+    [contextTokens, contextWindow],
+  );
 
   /** Variante efectiva: la de la sesión abierta o la preferencia del proyecto. */
   const effectiveVariant = resolveVariant(activeModel, session?.model?.variant ?? preferredVariant);
@@ -446,8 +467,14 @@ export default function OpenCodeApp() {
         setForms(await listSessionForms(client, next.id));
         // Mensajes activos tras la última compactación (ficha de la sesión).
         void getContext(client, next.id)
-          .then((active) => setContextMessages(active.length))
-          .catch(() => setContextMessages(null));
+          .then((active) => {
+            setContextMessages(active.length);
+            setContextTokens(estimateTokens(active));
+          })
+          .catch(() => {
+            setContextMessages(null);
+            setContextTokens(null);
+          });
       } catch (cause) {
         setError(String((cause as Error)?.message ?? cause));
       }
@@ -632,6 +659,14 @@ export default function OpenCodeApp() {
         if (type === "session.execution.started" && sessionID) {
           setBusyIds((previous) => new Set(previous).add(sessionID));
         }
+        if (type === "session.step.ended") {
+          const input = (data as { tokens?: { input?: number; cache?: { read?: number } } }).tokens;
+          if (sessionID === sessionRef.current?.id && typeof input?.input === "number") {
+            // `input` ya incluye la parte cacheada del prompt: es el contexto real.
+            setContextTokens(input.input);
+          }
+        }
+
         if (
           type === "session.execution.succeeded" ||
           type === "session.execution.failed" ||
@@ -695,7 +730,10 @@ export default function OpenCodeApp() {
             if (client) {
               void loadMessages(client, sessionID).catch(() => undefined);
               void getContext(client, sessionID)
-                .then((active) => setContextMessages(active.length))
+                .then((active) => {
+                  setContextMessages(active.length);
+                  setContextTokens(estimateTokens(active));
+                })
                 .catch(() => undefined);
             }
             void refreshSession();
@@ -1128,7 +1166,6 @@ export default function OpenCodeApp() {
     const input = tokens?.input ?? 0;
     const output = tokens?.output ?? 0;
     const total = input + output + cacheRead + cacheWrite + (tokens?.reasoning ?? 0);
-    const contextWindow = activeModel?.limit.context ?? null;
     return {
       sessionFile: null,
       sessionId: session.id,
@@ -1139,16 +1176,9 @@ export default function OpenCodeApp() {
       totalMessages: messages.length,
       tokens: { input, output, cacheRead, cacheWrite, total },
       cost: session.cost ?? 0,
-      contextUsage:
-        contextWindow && contextWindow > 0
-          ? {
-              tokens: total,
-              contextWindow,
-              percent: Math.min(100, (total / contextWindow) * 100),
-            }
-          : null,
+      contextUsage: contextUsage,
     };
-  }, [session, messages, activeModel]);
+  }, [session, messages, contextUsage]);
 
   const palette = useMemo(() => paletteItems(commands, skills), [commands, skills]);
 
@@ -1255,6 +1285,7 @@ export default function OpenCodeApp() {
                 variant={effectiveVariant}
                 messages={messages}
                 contextMessages={contextMessages}
+                contextTokens={contextTokens}
                 status={status}
                 home={home}
                 width={infoWidth}

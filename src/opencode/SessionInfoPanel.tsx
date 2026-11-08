@@ -28,6 +28,8 @@ interface Props {
   messages: UiMessage[];
   /** Mensajes activos tras la última compactación (`GET …/context`), si se pidió. */
   contextMessages: number | null;
+  /** Tokens del contexto activo (tamaño del último prompt), no el acumulado. */
+  contextTokens: number | null;
   status: EngineStatus;
   home: string | null;
   width: number;
@@ -76,6 +78,7 @@ export default function SessionInfoPanel({
   variant,
   messages,
   contextMessages,
+  contextTokens,
   status,
   home,
   width,
@@ -122,7 +125,9 @@ export default function SessionInfoPanel({
     ? (tokens.input ?? 0) + (tokens.output ?? 0) + (tokens.reasoning ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0)
     : null;
   const contextWindow = model?.limit.context ?? null;
-  const percent = total != null && contextWindow ? Math.min(100, (total / contextWindow) * 100) : null;
+  // El porcentaje es del **contexto activo** (último prompt), no del acumulado.
+  const percent =
+    contextTokens != null && contextWindow ? Math.min(100, (contextTokens / contextWindow) * 100) : null;
 
   const copyId = () => {
     if (!session) return;
@@ -215,6 +220,7 @@ export default function SessionInfoPanel({
               <Row label="herramientas">{fmt(totals.tools)}</Row>
               {totals.commands > 0 && <Row label="comandos">{fmt(totals.commands)}</Row>}
               <Row label="en contexto">{contextMessages == null ? "—" : fmt(contextMessages)}</Row>
+              <Row label="tokens contexto">{contextTokens == null ? "—" : withThousands(contextTokens)}</Row>
             </Section>
 
             <Section title="consumo">
