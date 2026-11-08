@@ -60,8 +60,11 @@ export function patchByFile(patch: string): Map<string, string> {
   for (const part of parts) {
     if (!part.trim()) continue;
     const header = part.split("\n", 1)[0];
-    const match = /^a\/(.*) b\/(.*)$/.exec(header);
-    const path = match ? match[2] : header;
+    // Rust pide `core.quotePath=false`, pero se toleran comillas por si el patch viene
+    // de otro sitio: `"a/ni\303\261o.md" "b/ni\303\261o.md"` → `niño.md`.
+    const clean = header.replace(/"/g, "");
+    const at = clean.lastIndexOf(" b/");
+    const path = at >= 0 ? clean.slice(at + 3) : clean;
     out.set(path, `diff --git ${part}`);
   }
   return out;

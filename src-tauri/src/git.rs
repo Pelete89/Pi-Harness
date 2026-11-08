@@ -345,7 +345,18 @@ async fn diff_of(workspace: &str) -> GitDiff {
 
     let numstat = match run_git(
         workspace,
-        &["diff", &base, "--numstat", "-z", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"],
+        &[
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            &base,
+            "--numstat",
+            "-z",
+            "--no-renames",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+        ],
         512 * 1024,
     )
     .await
@@ -365,6 +376,8 @@ async fn diff_of(workspace: &str) -> GitDiff {
     let patch = match run_git(
         workspace,
         &[
+            "-c",
+            "core.quotePath=false",
             "diff",
             &base,
             "--unified=3",

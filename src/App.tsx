@@ -478,6 +478,13 @@ export default function App() {
     const v = ws.trim() || "~";
     setWorkspace(v);
     localStorage.setItem("pi.workspace", v);
+    // El panel de cambios y la terminal son del proyecto: al cambiar de workspace se
+    // cierran y se olvida lo cargado (si no, se verían los cambios del anterior).
+    setDiffOpen(false);
+    setDiffFiles([]);
+    setDiffBranch(null);
+    setDiffError(null);
+    setTerminalOpen(false);
   };
 
   /** Elige una carpeta con el diálogo nativo y la usa como proyecto. */
