@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
+import { FileDiff, RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
 import OptionsMenu from "../components/OptionsMenu";
 import SettingsDialog from "./SettingsDialog";
 import { exportJson, exportMarkdown, suggestedFileName } from "../lib/export";
@@ -38,6 +38,7 @@ import type { EngineStatus, SessionStatsPayload, UiMessage, UiTextMessage } from
 import Chat from "../components/Chat";
 import Composer from "./Composer";
 import SessionInfoPanel from "./SessionInfoPanel";
+import DiffPanel from "./DiffPanel";
 import FormDialog from "./FormDialog";
 import PermissionDialog from "./PermissionDialog";
 import PermissionsPanel from "./PermissionsPanel";
@@ -90,6 +91,14 @@ import {
   sendPrompt,
   type OcDelivery,
 } from "./lib/prompt";
+import {
+  clearRevert,
+  commitRevert,
+  describeDiffError,
+  getDiff,
+  stageRevert,
+  type OcFileDiff,
+} from "./lib/diff";
 import {
   cancelForm,
   listSessionForms,
@@ -270,6 +279,13 @@ export default function OpenCodeApp() {
    * crece y hacía que la barra subiera al compactar.
    */
   const [contextTokens, setContextTokens] = useState<number | null>(null);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [diffs, setDiffs] = useState<OcFileDiff[]>([]);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const [diffMessageID, setDiffMessageID] = useState<string | null>(null);
+  const [revertStaged, setRevertStaged] = useState(false);
+  const [revertBusy, setRevertBusy] = useState(false);
   const [commands, setCommands] = useState<OcCommand[]>([]);
   const [skills, setSkills] = useState<OcSkill[]>([]);
   const [models, setModels] = useState<OcModel[]>([]);
@@ -1036,6 +1052,83 @@ export default function OpenCodeApp() {
     [client, activeModel, directory, showNotice],
   );
 
+  /**
+   * Abre el panel de cambios: último turno del hilo. `from` es el id del último
+   * mensaje del **usuario** (el servidor diffea desde ese turno).
+   */
+  const openDiff = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!client || !current) return;
+    setDiffOpen(true);
+    setDiffLoading(true);
+    setDiffError(null);
+    setRevertStaged(false);
+    const lastUser = [...messagesRef.current].reverse().find((m) => m.kind === "text" && m.role === "user");
+    const messageID = lastUser && "role" in lastUser ? lastUser.id : null;
+    setDiffMessageID(messageID);
+    try {
+      const files = await getDiff(client, current.id);
+      setDiffs(files);
+    } catch (cause) {
+      setDiffs([]);
+      setDiffError(describeDiffError(cause));
+    } finally {
+      setDiffLoading(false);
+    }
+  }, [client]);
+
+  /** Prepara el revert del turno (aplica los cambios en disco: el panel confirma). */
+  const stageCurrentRevert = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!client || !current || !diffMessageID) return;
+    setRevertBusy(true);
+    setDiffError(null);
+    try {
+      await stageRevert(client, current.id, diffMessageID, true);
+      setRevertStaged(true);
+      setDiffs(await getDiff(client, current.id));
+      showNotice("REVERT PREPARADO (cambios aplicados en disco)");
+    } catch (cause) {
+      setDiffError(describeDiffError(cause));
+    } finally {
+      setRevertBusy(false);
+    }
+  }, [client, diffMessageID, showNotice]);
+
+  const commitCurrentRevert = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!client || !current) return;
+    setRevertBusy(true);
+    try {
+      await commitRevert(client, current.id);
+      setRevertStaged(false);
+      setDiffOpen(false);
+      showNotice("REVERT CONFIRMADO");
+      await loadMessages(client, current.id);
+      void refreshSession();
+    } catch (cause) {
+      setDiffError(describeDiffError(cause));
+    } finally {
+      setRevertBusy(false);
+    }
+  }, [client, loadMessages, refreshSession, showNotice]);
+
+  const clearCurrentRevert = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!client || !current) return;
+    setRevertBusy(true);
+    try {
+      await clearRevert(client, current.id);
+      setRevertStaged(false);
+      setDiffs(await getDiff(client, current.id));
+      showNotice("PREPARACIÓN DESHECHA");
+    } catch (cause) {
+      setDiffError(describeDiffError(cause));
+    } finally {
+      setRevertBusy(false);
+    }
+  }, [client, showNotice]);
+
   /** Responde el formulario de cabeza y lo quita de la cola. */
   const replyCurrentForm = useCallback(
     async (answer: OcFormAnswer) => {
@@ -1267,7 +1360,7 @@ export default function OpenCodeApp() {
       <main className="flex min-w-0 flex-1 flex-col">
         {session ? (
           <>
-            <SessionHeader session={session} home={home} />
+            <SessionHeader session={session} home={home} onShowDiff={() => void openDiff()} />
             <div className="relative flex min-h-0 flex-1 flex-col">
               <Chat
                 messages={messages}
@@ -1347,6 +1440,20 @@ export default function OpenCodeApp() {
         </div>
       </main>
 
+      <DiffPanel
+        open={diffOpen}
+        onClose={() => setDiffOpen(false)}
+        files={diffs}
+        loading={diffLoading}
+        error={diffError}
+        messageID={diffMessageID}
+        staged={revertStaged}
+        busy={revertBusy}
+        onStage={() => void stageCurrentRevert()}
+        onCommit={() => void commitCurrentRevert()}
+        onClear={() => void clearCurrentRevert()}
+      />
+
       {forms[0] && (
         <FormDialog
           form={forms[0]}
@@ -1397,7 +1504,15 @@ export default function OpenCodeApp() {
 // Cabecera de la sesión abierta
 // ---------------------------------------------------------------------------
 
-function SessionHeader({ session, home }: { session: OcSession; home: string | null }) {
+function SessionHeader({
+  session,
+  home,
+  onShowDiff,
+}: {
+  session: OcSession;
+  home: string | null;
+  onShowDiff: () => void;
+}) {
   return (
     <div className="border-b border-zinc-800 px-4 py-2.5">
       <div className="mx-auto flex max-w-[56rem] items-baseline gap-3">
@@ -1405,7 +1520,15 @@ function SessionHeader({ session, home }: { session: OcSession; home: string | n
         <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
           {sessionModelKey(session) ?? "sin modelo"}
         </span>
-        <span className="ml-auto shrink-0 font-mono text-[0.6875rem] text-zinc-600">
+        <button
+          type="button"
+          onClick={onShowDiff}
+          title="Ver los cambios de archivos del último turno"
+          className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-500 transition hover:bg-zinc-900 hover:text-amber-400"
+        >
+          <FileDiff size={11} /> cambios
+        </button>
+        <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
           {shortPath(session.location?.directory ?? "—", home)}
         </span>
       </div>

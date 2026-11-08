@@ -418,3 +418,15 @@ Incidencia reportada tras V4: al compactar, la app dejaba de responder y ponía 
 - `SessionStats` y la ficha usan ese valor para la barra; el acumulado se sigue mostrando solo como cifras de consumo (entrada/salida/caché/total).
 
 Con esto, tras compactar la barra **baja** (el siguiente `step.ended` trae el prompt ya reducido) y el acumulado sigue creciendo, que es lo correcto.
+
+---
+
+## 15. V2 — Diff y revert del turno: hecha (2026-11-08)
+
+- `src/opencode/lib/diff.ts`: `getDiff` (`GET …/diff`), `stageRevert` (`POST …/revert/stage`, `files`), `commitRevert`, `clearRevert`, `parsePatch` (clasifica líneas `meta`/`hunk`/`add`/`del`/`ctx`), `diffTotals` y `describeDiffError` (traduce `LocationNotFoundError`).
+- `src/opencode/DiffPanel.tsx`: panel de «CAMBIOS // ÚLTIMO TURNO» con lista por archivo (estado, `+n/−m`) y el `patch` coloreado en mono. Revert en **tres pasos explícitos**: `preparar revert` (confirmación de 5 s, porque **escribe en el proyecto**) → estado «preparado» con `confirmar revert` / `deshacer preparación`; el aviso de que los cambios ya están en disco es permanente mientras dure el stage.
+- `App`: botón **«cambios»** en la cabecera de la sesión (abre el panel), estado del diff/stage y refresco del hilo + ficha tras confirmar.
+
+**Desviación consciente** del plan: no hay chip por turno en el hilo; el panel muestra el **último turno** (el servidor diffea desde el mensaje de usuario más reciente). Navegar turnos queda para después.
+
+**Verificado**: parser y totales con un patch sintético; `getDiff` contra sesiones reales (5 ok y 3 `LocationNotFoundError` de sesiones cuyo directorio ya no existe, con mensaje traducido); `stageRevert(files:false)` y `clearRevert` sobre una sesión con hilo real (sin tocar disco). **`files: true` no se ha probado todavía**: hacerlo solo en un repo de prueba (`/tmp`).
