@@ -195,9 +195,16 @@ async fn resolve_node(path_env: &str) -> Result<(PathBuf, String), String> {
 
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(Some(dir)) = EXE_DIR.get() {
+        // Empaquetado: nombre propio para no pisar el `node` del sistema (el paquete
+        // `nodejs` de Debian instala `/usr/bin/node`). `node` se mantiene por
+        // compatibilidad con los paquetes 0.1.0–0.3.0.
+        candidates.push(dir.join("pi-harness-node"));
         candidates.push(dir.join("node"));
     }
     if let (Some(t), Ok(cwd)) = (host_triple(), std::env::current_dir()) {
+        candidates.push(cwd.join("src-tauri/binaries").join(format!("pi-harness-node-{t}")));
+        candidates.push(cwd.join("binaries").join(format!("pi-harness-node-{t}")));
+        // Nombres anteriores (antes de 0.3.1): siguen valiendo en desarrollo.
         candidates.push(cwd.join("src-tauri/binaries").join(format!("node-{t}")));
         candidates.push(cwd.join("binaries").join(format!("node-{t}")));
     }

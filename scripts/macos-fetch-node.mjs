@@ -78,8 +78,8 @@ async function main() {
       const expected = sums.get(file);
       if (!expected) throw new Error(`${file} no aparece en SHASUMS256.txt`);
 
-      const dest = join(OUT, `node-${triple}`);
-      const stamp = join(OUT, `node-${triple}.stamp`);
+      const dest = join(OUT, `pi-harness-node-${triple}`);
+      const stamp = join(OUT, `pi-harness-node-${triple}.stamp`);
       const want = `${NODE_VERSION} ${expected}`;
       if (existsSync(dest) && existsSync(stamp) && readFileSync(stamp, "utf8").trim() === want) {
         console.log(`[node] ${triple}: ya preparado (v${NODE_VERSION}), se omite`);
@@ -104,9 +104,9 @@ async function main() {
     }
 
     // Universal: lipo de las dos arquitecturas (Tauri exige `<nombre>-universal-apple-darwin`).
-    const arm = join(OUT, `node-${ARCHES[0].triple}`);
-    const x64 = join(OUT, `node-${ARCHES[1].triple}`);
-    const universal = join(OUT, "node-universal-apple-darwin");
+    const arm = join(OUT, `pi-harness-node-${ARCHES[0].triple}`);
+    const x64 = join(OUT, `pi-harness-node-${ARCHES[1].triple}`);
+    const universal = join(OUT, "pi-harness-node-universal-apple-darwin");
     execFileSync("lipo", ["-create", arm, x64, "-output", universal]);
     chmodSync(universal, 0o755);
     console.log(`[node] universal: ${tryRun("lipo", ["-archs", universal]) ?? "?"}`);

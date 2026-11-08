@@ -81,8 +81,8 @@ async function main() {
       const expected = sums.get(file);
       if (!expected) throw new Error(`${file} no aparece en SHASUMS256.txt`);
 
-      const dest = join(OUT, `node-${triple}`);
-      const stamp = join(OUT, `node-${triple}.stamp`);
+      const dest = join(OUT, `pi-harness-node-${triple}`);
+      const stamp = join(OUT, `pi-harness-node-${triple}.stamp`);
       const want = `${NODE_VERSION} ${expected}`;
       if (existsSync(dest) && existsSync(stamp) && readFileSync(stamp, "utf8").trim() === want) {
         console.log(`[node] ${triple}: ya preparado (v${NODE_VERSION}), se omite`);
@@ -110,7 +110,7 @@ async function main() {
     // arquitectura no se pueden ejecutar aquí sin emulación (qemu), así que se
     // verifican por SHA-256 en la descarga y por ser ELF válidos (el tar ya lo comprueba).
     const hostTriple = ARCHES.find((a) => a.arch === process.arch)?.triple;
-    const v = hostTriple ? tryRun(join(OUT, `node-${hostTriple}`), ["-v"]) : null;
+    const v = hostTriple ? tryRun(join(OUT, `pi-harness-node-${hostTriple}`), ["-v"]) : null;
     console.log(`[node] ${hostTriple ?? "host"} -v → ${v ?? "no ejecutable en este host"}`);
     if (v !== `v${NODE_VERSION}`) {
       throw new Error(`el Node ${hostTriple} no responde v${NODE_VERSION} (respondió ${v})`);

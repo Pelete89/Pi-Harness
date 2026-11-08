@@ -113,6 +113,10 @@ sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev build-essential
 dentro el Node oficial 22.23.4 (lo descarga `scripts/macos-fetch-node.mjs`), así arranca
 también desde el Dock, sin el PATH del shell.
 
+En Linux tampoco: el paquete incluye su Node como **`usr/bin/pi-harness-node`** (nombre propio
+para no pisar el `/usr/bin/node` del sistema), así que **convive sin conflicto** con el paquete
+`nodejs`/`npm` de la distribución.
+
 ## Desarrollo
 
 ```bash
