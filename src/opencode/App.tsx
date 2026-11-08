@@ -61,6 +61,7 @@ import {
   variantsOf,
   type OcModel,
 } from "./lib/models";
+import { listAgents, selectableAgents, switchAgent, type OcAgent } from "./lib/agents";
 import {
   activeSessions,
   createSession,
@@ -293,6 +294,9 @@ export default function OpenCodeApp() {
   const [commands, setCommands] = useState<OcCommand[]>([]);
   const [skills, setSkills] = useState<OcSkill[]>([]);
   const [models, setModels] = useState<OcModel[]>([]);
+  const [agents, setAgents] = useState<OcAgent[]>([]);
+  /** Sesiones hijas (subagentes) de la sesión abierta. */
+  const [subsessions, setSubsessions] = useState<OcSession[]>([]);
   const [freeOnly, setFreeOnly] = useState(loadFreeOnly);
   /** Contador para recargar modelos tras conectar/desconectar un proveedor. */
   const [modelsRefresh, setModelsRefresh] = useState(0);
@@ -392,6 +396,8 @@ export default function OpenCodeApp() {
           order: "desc",
           archived: false,
           search: term || undefined,
+          // Las subsesiones (subagentes) no van en la lista: se ven en la ficha.
+          parentID: null,
           signal,
         }),
         activeSessions(target, signal)
@@ -489,6 +495,10 @@ export default function OpenCodeApp() {
         pending.forEach(enqueuePermission);
         // Formularios pendientes (preguntas del agente que bloquean el turno).
         setForms(await listSessionForms(client, next.id));
+        // Subsesiones (subagentes) de la sesión abierta (ficha de sesión).
+        void listSessions(client, { directory: next.location?.directory ?? directory ?? undefined, parentID: next.id, limit: 20 })
+          .then((page) => setSubsessions(page.data))
+          .catch(() => setSubsessions([]));
         // Mensajes activos tras la última compactación (ficha de la sesión).
         void getContext(client, next.id)
           .then((active) => {
@@ -613,6 +623,12 @@ export default function OpenCodeApp() {
     const controller = new AbortController();
     void (async () => {
       try {
+        // Agentes (V7): los primarios van al selector del sidebar.
+        void listAgents(client, directory, controller.signal)
+          .then((list) => {
+            if (!controller.signal.aborted) setAgents(list);
+          })
+          .catch(() => undefined);
         const available = visibleModels(await listModels(client, directory, controller.signal), freeOnly);
         if (controller.signal.aborted) return;
         setModels(available);
@@ -856,6 +872,7 @@ export default function OpenCodeApp() {
         order: "desc",
         archived: false,
         search: search || undefined,
+        parentID: null,
         cursor,
       });
       setSessions((previous) => [...previous, ...page.data]);
@@ -1137,6 +1154,22 @@ export default function OpenCodeApp() {
     }
   }, [client, showNotice]);
 
+  /** Cambia el agente de la sesión (V7): `build`, `plan`, … */
+  const changeAgent = useCallback(
+    async (agent: string) => {
+      const current = sessionRef.current;
+      if (!client || !current) return;
+      try {
+        await switchAgent(client, current.id, agent);
+        setSession((previous) => (previous ? { ...previous, agent } : previous));
+        sessionRef.current = { ...current, agent };
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client],
+  );
+
   /** Responde el formulario de cabeza y lo quita de la cola. */
   const replyCurrentForm = useCallback(
     async (answer: OcFormAnswer) => {
@@ -1354,6 +1387,9 @@ export default function OpenCodeApp() {
         variant={effectiveVariant}
         variantOptions={variantOptions}
         onVariantChange={(variant) => void changeVariant(variant)}
+        agent={session?.agent ?? null}
+        agentOptions={selectableAgents(agents).map((item) => item.id)}
+        onAgentChange={(agent) => void changeAgent(agent)}
         status={status}
         busyIds={busyIds}
         version={info?.version ?? handle?.version ?? null}
@@ -1409,6 +1445,8 @@ export default function OpenCodeApp() {
                 }}
                 onCompact={() => void compact()}
                 busy={busy}
+                subsessions={subsessions}
+                onOpenSubsession={(child) => void openSession(child)}
               />
             </div>
             <Composer

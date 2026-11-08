@@ -37,7 +37,7 @@ Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
 | V5A shell `!` | ✅ hecha | §11 |
 | V5B terminal PTY | ✅ hecha | §16 |
 | V6 proveedores/login | ✅ hecha | §17 |
-| V7 worktrees/MCP/subagentes | ⬜ pendiente | §2 |
+| V7 subagentes/agentes/MCP | ✅ hecha (worktrees no) | §18 |
 | V8 empaquetado/publicación | ⬜ pendiente | §2 |
 | Extra: formularios del agente | ✅ hecha (no estaba en el plan; bloqueaba el turno) | §13 |
 | Extra: `ErrorBoundary` + corrección del % de contexto | ✅ hechas | §12, §14 |
@@ -512,3 +512,32 @@ El único `opencode` vivo era el **servicio de la app de escritorio** (`~/.confi
 **Verificado** (24 PASS): helpers puros (visibilidad condicional, respuestas, obligatorios, modelo de prueba más barato, errores traducidos); contra servidor desechable: catalogo (239), `connectKey` guarda y **`verifyCredential` detecta `Invalid credential`**, deshacer deja `connections: []` y el proveedor desaparece; OAuth de `github-copilot` (device) devuelve `url` y estado `pending`, y **cancelar no escribe credencial** (el intento pasa a `IntegrationAttemptNotFoundError`). La QA de v1 sigue verde (27 PASS · 0 FAIL · 3 SKIP).
 
 **Pendiente de probar con cuentas reales**: una clave válida de verdad (la prueba gasta una petición mínima), un OAuth completo hasta `complete`, y que los modelos de pago aparezcan en el selector tras conectar.
+
+---
+
+## 18. V7 — Subagentes, agentes y MCP: hecha (worktrees no) · 2026-11-08
+
+Se hizo en el orden recomendado por el plan (subagentes → agentes → MCP) y se dejó **worktrees** fuera por riesgo/beneficio.
+
+### Subagentes (sesiones hijas)
+
+- `listSessions` acepta **`parentID`**: un id devuelve las hijas de esa sesión y la cadena `"null"` (literal) devuelve **solo raíces**. La lista del sidebar pasa `parentID: null`, así que las subsesiones ya **no se mezclan** con las conversaciones normales (antes salían todas).
+- La **ficha de sesión** pide las hijas (`parentID: <id abierto>`) al abrir y las lista con `agente · hace cuánto`; un clic las abre.
+- `createSession` acepta `parentID` (lo mismo que hace la herramienta `task` del modelo).
+
+### Agentes
+
+- `lib/agents.ts`: `GET /api/agent` (7 en una instalación limpia: `build`, `plan`, `general`, `explore`, `compaction`, `title`, `summary`) y `POST /api/session/:id/agent`.
+- Selector **«agente:»** en el pie del sidebar (junto a modelo y thinking), solo con los elegibles: `selectableAgents` quita `hidden` y `mode: "subagent"` (quedan `build` y `plan`).
+- `switchAgent` devuelve 204 y se refleja en el estado de la sesión.
+
+### MCP
+
+- `lib/mcp.ts` + pestaña **«mcp»** en Ajustes: lista `GET /api/mcp` con estado real (`connected`/`pending`/`failed`/`needs_auth`/`disabled`), el `error` del servidor y botón **reconectar** (`POST /api/experimental/mcp/:server/connect`) en los que fallan.
+- No se edita configuración desde la app: los servidores viven en `opencode.json`. **Ojo**: un servidor con `"enabled": false` **no aparece** en `GET /api/mcp` (no llega como `disabled`), así que la lista solo muestra los activos.
+
+### Worktrees: no
+
+`GET/POST/DELETE /api/worktree` existe (`{projectID, from?, branch?, directory?, name?}`), pero crear/quitar worktrees desde la app implica manejar ramas, `force` y sesiones por directorio: se deja para cuando haya uso real. Queda documentado en §2 (sin marcar).
+
+**Verificado** (11 PASS contra servidor desechable): `listAgents` (7) y `selectableAgents` (2/7); `switchAgent` deja `plan` en la sesión; `parentID:null` excluye la hija, `parentID:<id>` la devuelve y la hija lleva su `parentID`; MCP con un servidor roto (`/bin/false`) sale `failed` con el error del proceso y `reconnectMcp` responde. QA de v1: **27 PASS · 0 FAIL · 3 SKIP**.

@@ -73,13 +73,18 @@ export interface ListSessionsOptions {
   search?: string;
   archived?: boolean;
   order?: "asc" | "desc";
+  /**
+   * Filtro por sesión padre: un id para las **subsesiones** de esa sesión y
+   * `null` para solo las raíces (la lista del sidebar).
+   */
+  parentID?: string | null;
   signal?: AbortSignal;
 }
 
 /** Sesiones del proyecto/directorio, ordenadas y paginadas por cursor. */
 export function listSessions(
   client: OcClient,
-  { directory, limit, cursor, search, archived, order, signal }: ListSessionsOptions = {},
+  { directory, limit, cursor, search, archived, order, parentID, signal }: ListSessionsOptions = {},
 ): Promise<OcSessionPage> {
   return client.request<OcSessionPage>("/api/session", {
     query: {
@@ -89,6 +94,8 @@ export function listSessions(
       search,
       archived: archived === undefined ? undefined : archived ? "true" : "false",
       order,
+      // Un id filtra las hijas de esa sesión; "null" deja solo las raíces.
+      parentID: parentID === undefined ? undefined : parentID === null ? "null" : parentID,
     },
     signal,
   });
@@ -99,13 +106,15 @@ export interface CreateSessionOptions {
   title?: string;
   model?: OcModelRef;
   agent?: string;
+  /** Sesión madre: crea una **subsesión** (el `task` del modelo hace lo mismo). */
+  parentID?: string;
   signal?: AbortSignal;
 }
 
 /** Crea una sesión en el directorio indicado (sin mensajes todavía). */
 export async function createSession(
   client: OcClient,
-  { directory, title, model, agent, signal }: CreateSessionOptions,
+  { directory, title, model, agent, parentID, signal }: CreateSessionOptions,
 ): Promise<OcSession> {
   const response = await client.request<{ data: OcSession }>("/api/session", {
     method: "POST",
@@ -113,6 +122,7 @@ export async function createSession(
       ...(title ? { title } : {}),
       ...(model ? { model } : {}),
       ...(agent ? { agent } : {}),
+      ...(parentID ? { parentID } : {}),
       location: { directory },
     },
     signal,

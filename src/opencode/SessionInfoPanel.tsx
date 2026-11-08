@@ -38,6 +38,9 @@ interface Props {
   onCompact: () => void;
   /** Hay un turno en curso: compactar esperaría al siguiente límite de paso. */
   busy: boolean;
+  /** Subsesiones (subagentes) cuya madre es la sesión abierta. */
+  subsessions: OcSession[];
+  onOpenSubsession: (session: OcSession) => void;
 }
 
 function fmt(n: number | null | undefined): string {
@@ -85,6 +88,8 @@ export default function SessionInfoPanel({
   onWidthChange,
   onCompact,
   busy,
+  subsessions,
+  onOpenSubsession,
 }: Props) {
   const [copied, setCopied] = useState(false);
   const [confirmCompact, setConfirmCompact] = useState(false);
@@ -222,6 +227,25 @@ export default function SessionInfoPanel({
               <Row label="en contexto">{contextMessages == null ? "—" : fmt(contextMessages)}</Row>
               <Row label="tokens contexto">{contextTokens == null ? "—" : withThousands(contextTokens)}</Row>
             </Section>
+
+            {subsessions.length > 0 && (
+              <Section title={`subsesiones (${subsessions.length})`}>
+                {subsessions.map((child) => (
+                  <button
+                    key={child.id}
+                    type="button"
+                    onClick={() => onOpenSubsession(child)}
+                    className="flex w-full items-baseline gap-2 rounded px-1 py-1 text-left transition hover:bg-zinc-900"
+                    title={child.id}
+                  >
+                    <span className="min-w-0 flex-1 truncate text-zinc-300">{sessionLabel(child)}</span>
+                    <span className="shrink-0 text-[0.625rem] text-zinc-600">
+                      {child.agent ?? "—"} · {ago(child.time.updated)}
+                    </span>
+                  </button>
+                ))}
+              </Section>
+            )}
 
             <Section title="consumo">
               <Row label="entrada">{withThousands(tokens?.input)}</Row>

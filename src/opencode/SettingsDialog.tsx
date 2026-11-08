@@ -6,12 +6,13 @@
  */
 
 import { useEffect, useState } from "react";
-import { Plug, Type, X } from "lucide-react";
+import { Plug, Server, Type, X } from "lucide-react";
 import type { OcClient } from "./lib/api";
 import { FONT_STEPS } from "../lib/prefs";
+import McpPanel from "./McpPanel";
 import ProvidersPanel from "./ProvidersPanel";
 
-type Tab = "general" | "providers";
+type Tab = "general" | "providers" | "mcp";
 
 interface Props {
   open: boolean;
@@ -72,7 +73,7 @@ export default function SettingsDialog({
         aria-label="Ajustes"
         onMouseDown={(e) => e.stopPropagation()}
         className={`rounded border border-zinc-700 bg-zinc-900 shadow-2xl shadow-black/70 ${
-          tab === "providers" ? "w-[min(96vw,620px)]" : "w-[min(94vw,480px)]"
+          tab === "general" ? "w-[min(94vw,480px)]" : "w-[min(96vw,620px)]"
         }`}
       >
         <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-2.5">
@@ -81,7 +82,11 @@ export default function SettingsDialog({
               AJUSTES<span className="text-amber-500"> // </span>OPENCODE
             </div>
             <div className="mt-0.5 font-mono text-[0.625rem] uppercase tracking-widest text-zinc-600">
-              {tab === "general" ? "general (el tema está en el menú ⋮)" : "proveedores y credenciales"}
+              {tab === "general"
+                ? "general (el tema está en el menú ⋮)"
+                : tab === "providers"
+                  ? "proveedores y credenciales"
+                  : "servidores MCP"}
             </div>
           </div>
           <button
@@ -99,6 +104,7 @@ export default function SettingsDialog({
             [
               { id: "general" as const, label: "general", icon: <Type size={11} /> },
               { id: "providers" as const, label: "proveedores", icon: <Plug size={11} /> },
+              { id: "mcp" as const, label: "mcp", icon: <Server size={11} /> },
             ] as const
           ).map((item) => (
             <button
@@ -117,6 +123,8 @@ export default function SettingsDialog({
         </div>
 
         <div className="space-y-5 px-4 py-4">
+          {tab === "mcp" && <McpPanel client={client} directory={directory} />}
+
           {tab === "providers" && (
             <ProvidersPanel
               client={client}

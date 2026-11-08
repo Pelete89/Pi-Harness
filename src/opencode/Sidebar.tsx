@@ -45,6 +45,10 @@ interface Props {
   variant: string;
   variantOptions: string[];
   onVariantChange: (variant: string) => void;
+  /** Agente de la sesión (`build`, `plan`, …): `null` si el servidor no lo dice. */
+  agent: string | null;
+  agentOptions: string[];
+  onAgentChange: (agent: string) => void;
 
   status: EngineStatus;
   /** Sesiones en ejecución según `GET /api/session/active` + `session.status`. */
@@ -314,6 +318,15 @@ export default function Sidebar(p: Props) {
           searchable
           searchPlaceholder="buscar modelo…"
           onChange={p.onModelChange}
+        />
+        <Dropdown
+          items={p.agentOptions.map((agent) => ({ key: agent, label: agent }))}
+          value={p.agent ?? ""}
+          prefix="agente: "
+          placeholder="agente: —"
+          title="Agente de la sesión (build, plan…)"
+          disabled={p.agentOptions.length === 0}
+          onChange={p.onAgentChange}
         />
         <Dropdown
           items={p.variantOptions.map((variant) => ({ key: variant, label: variant }))}
