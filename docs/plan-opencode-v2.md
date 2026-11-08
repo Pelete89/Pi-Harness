@@ -25,6 +25,23 @@ Lo que falta se puede agrupar en tres bloques:
 
 Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
 
+**Estado a 2026-11-08** (detalle en §9–§15):
+
+| Fase | Estado | Dónde |
+|---|---|---|
+| V0 QA de v1 | ✅ hecha | §9 (30 PASS automáticos + 3 en vivo) |
+| V1 ficha + contexto | ✅ hecha | §10 |
+| V2 diff/revert | ✅ hecha (`files:true` sin probar en repo real) | §15 |
+| V3 skills y comandos `/` | ✅ hecha | §10 |
+| V4 compactación | ✅ hecha | §11 |
+| V5A shell `!` | ✅ hecha | §11 |
+| V5B terminal PTY | ⬜ pendiente | §2 |
+| V6 proveedores/login | ⬜ pendiente | §2 |
+| V7 worktrees/MCP/subagentes | ⬜ pendiente | §2 |
+| V8 empaquetado/publicación | ⬜ pendiente | §2 |
+| Extra: formularios del agente | ✅ hecha (no estaba en el plan; bloqueaba el turno) | §13 |
+| Extra: `ErrorBoundary` + corrección del % de contexto | ✅ hechas | §12, §14 |
+
 ### V0 — QA de v1 (S) · hacer antes de tocar nada
 
 **Objetivo:** cerrar la v1 con una pasada guiada, sin añadir código.

@@ -831,6 +831,20 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 
 **Nota**: una sesión con `text` vacío y solo razonamiento (turno con tools) se pinta como mensaje con razonamiento + tarjetas, igual que en Pi.
 
+### Después de v1 (no planificado aquí)
+
+Estas piezas se añadieron al usar la app y están documentadas en **`docs/plan-opencode-v2.md`**:
+
+| Pieza | Sección |
+|---|---|
+| Selector de «thinking» (variantes) | §13 de este documento (O5) |
+| Ficha de sesión + contexto (V1), paleta `/` (V3) | v2 §10 |
+| Compactación (V4) y shell `!` (V5A) | v2 §11 |
+| Texto `<shell …>` duplicado y ventana en negro (`ErrorBoundary`) | v2 §12 |
+| Formularios del agente (preguntas que bloquean el turno) | v2 §13 |
+| El % de contexto medía el acumulado | v2 §14 |
+| Diff y revert del turno (V2) | v2 §15 |
+
 ### O4 — Permisos y reglas guardadas: hecha
 
 - `src/opencode/lib/permissions.ts`: `listPermissionRequests` (por location), `listSessionPermissions` (resync al abrir), `replyPermission` (`once`/`always`/`reject` + `message`), `listSavedRules`, `deleteSavedRule`, `updateSavedRule`, `permissionSummary`.
