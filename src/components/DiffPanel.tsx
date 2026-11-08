@@ -31,6 +31,10 @@ interface Props {
   emptyText?: string;
   /** Aviso opcional sobre el alcance (p. ej. «solo lectura»). */
   note?: string | null;
+  /** Columna izquierda opcional (p. ej. la lista de commits del historial). */
+  sidebar?: ReactNode;
+  /** Ancho del diálogo (se ensancha si hay `sidebar`). */
+  widthClass?: string;
 }
 
 const LINE_CLASS: Record<string, string> = {
@@ -53,6 +57,8 @@ export default function DiffPanel({
   actions,
   emptyText = "no hay cambios en archivos",
   note,
+  sidebar,
+  widthClass,
 }: Props) {
   useEffect(() => {
     if (!open) return;
@@ -83,7 +89,9 @@ export default function DiffPanel({
         aria-modal="true"
         aria-label="Cambios"
         onMouseDown={(event) => event.stopPropagation()}
-        className="flex max-h-[85vh] w-[min(96vw,900px)] flex-col rounded border border-zinc-700 bg-zinc-900 shadow-2xl shadow-black/70"
+        className={`flex max-h-[85vh] flex-col rounded border border-zinc-700 bg-zinc-900 shadow-2xl shadow-black/70 ${
+          widthClass ?? (sidebar ? "w-[min(96vw,1100px)]" : "w-[min(96vw,900px)]")
+        }`}
       >
         <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-2.5">
           <FileDiff size={14} className="shrink-0 text-amber-400" />
@@ -116,7 +124,13 @@ export default function DiffPanel({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
+        <div className="flex min-h-0 flex-1">
+          {sidebar && (
+            <div className="w-60 shrink-0 overflow-y-auto overscroll-contain border-r border-zinc-800 px-2 py-2">
+              {sidebar}
+            </div>
+          )}
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
           {error && (
             <p className="break-words rounded border border-red-500/40 bg-red-500/5 px-2 py-1.5 font-mono text-[0.75rem] text-red-300">
               {error}
@@ -159,6 +173,7 @@ export default function DiffPanel({
               )}
             </div>
           ))}
+          </div>
         </div>
 
         {(actions || note) && (

@@ -933,7 +933,9 @@ pub fn run() {
             pty::commands::pty_resize,
             pty::commands::pty_stop,
             git::git_status,
-            git::git_diff
+            git::git_diff,
+            git::git_log,
+            git::git_show
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

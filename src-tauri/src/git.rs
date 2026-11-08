@@ -74,6 +74,27 @@ pub struct GitDiff {
     pub error: Option<String>,
 }
 
+/// Un commit del historial.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommit {
+    pub hash: String,
+    pub short: String,
+    pub subject: String,
+    pub author: String,
+    /// Epoch en segundos.
+    pub time: i64,
+}
+
+/// Historial del repo (`git log`).
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLog {
+    pub repo: bool,
+    pub commits: Vec<GitCommit>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitDiffFile {
@@ -282,6 +303,38 @@ pub fn parse_numstat(bytes: &[u8]) -> Vec<GitDiffFile> {
     files
 }
 
+/// `log --pretty=format:%H%x1f%h%x1f%an%x1f%at%x1f%s` → commits.
+pub fn parse_log(bytes: &[u8]) -> Vec<GitCommit> {
+    let mut commits = Vec::new();
+    for line in text(bytes).lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut fields = line.split('\u{1f}');
+        let hash = fields.next().unwrap_or("").to_string();
+        let short = fields.next().unwrap_or("").to_string();
+        let author = fields.next().unwrap_or("").to_string();
+        let time = fields.next().unwrap_or("0").trim().parse().unwrap_or(0);
+        let subject = fields.next().unwrap_or("").to_string();
+        if hash.is_empty() {
+            continue;
+        }
+        commits.push(GitCommit {
+            hash,
+            short,
+            subject,
+            author,
+            time,
+        });
+    }
+    commits
+}
+
+/// Solo se aceptan revisiones con forma de hash: nada de opciones de git.
+pub fn is_safe_rev(rev: &str) -> bool {
+    (4..=40).contains(&rev.len()) && rev.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 /// Recorta el patch en la última frontera de archivo antes del límite.
 ///
 /// Así no queda un parche a medias ni un carácter UTF-8 partido.
@@ -410,6 +463,137 @@ async fn diff_of(workspace: &str) -> GitDiff {
         truncated_files,
         error: None,
     }
+}
+
+async fn log_of(workspace: &str, limit: usize) -> GitLog {
+    let limit = limit.clamp(1, 200).to_string();
+    let pretty = "--pretty=format:%H\u{1f}%h\u{1f}%an\u{1f}%at\u{1f}%s".to_string();
+    match run_git(
+        workspace,
+        &["log", "-n", &limit, &pretty, "--no-color", "--no-decorate"],
+        512 * 1024,
+    )
+    .await
+    {
+        Ok(captured) => GitLog {
+            repo: true,
+            commits: parse_log(&captured.stdout),
+            error: None,
+        },
+        // Un repo sin commits devuelve error en `git log`: no es un fallo del panel.
+        Err(error) if error.contains("does not have any commits") || error.contains("unknown revision") => GitLog {
+            repo: true,
+            commits: Vec::new(),
+            error: None,
+        },
+        Err(error) => GitLog {
+            error: Some(error),
+            ..GitLog::default()
+        },
+    }
+}
+
+async fn show_of(workspace: &str, rev: &str) -> GitDiff {
+    if !is_safe_rev(rev) {
+        return GitDiff {
+            error: Some("revisión no válida".to_string()),
+            ..GitDiff::default()
+        };
+    }
+    let numstat = match run_git(
+        workspace,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "show",
+            rev,
+            "--numstat",
+            "-z",
+            "--no-renames",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--format=",
+        ],
+        512 * 1024,
+    )
+    .await
+    {
+        Ok(captured) => captured,
+        Err(error) => {
+            return GitDiff {
+                error: Some(error),
+                ..GitDiff::default()
+            }
+        }
+    };
+    let mut files = parse_numstat(&numstat.stdout);
+    let truncated_files = files.len() > MAX_DIFF_FILES;
+    files.truncate(MAX_DIFF_FILES);
+
+    let patch = match run_git(
+        workspace,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "show",
+            rev,
+            "--unified=3",
+            "--no-renames",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--format=",
+        ],
+        MAX_PATCH + 64 * 1024,
+    )
+    .await
+    {
+        Ok(captured) => captured,
+        Err(error) => {
+            return GitDiff {
+                files,
+                truncated_files,
+                error: Some(error),
+                ..GitDiff::default()
+            }
+        }
+    };
+    let (patch, truncated) = truncate_patch(&text(&patch.stdout), MAX_PATCH);
+    GitDiff {
+        repo: true,
+        patch,
+        files,
+        truncated,
+        truncated_files,
+        error: None,
+    }
+}
+
+/// Historial de commits del workspace (solo lectura).
+#[tauri::command]
+pub async fn git_log(workspace: String, limit: Option<usize>) -> GitLog {
+    let log = log_of(&workspace, limit.unwrap_or(50)).await;
+    eprintln!(
+        "[git] log ws={workspace} repo={} commits={} error={:?}",
+        log.repo,
+        log.commits.len(),
+        log.error
+    );
+    log
+}
+
+/// Diff de un commit concreto (solo lectura; solo hashes).
+#[tauri::command]
+pub async fn git_show(workspace: String, rev: String) -> GitDiff {
+    let diff = show_of(&workspace, &rev).await;
+    eprintln!(
+        "[git] show ws={workspace} rev={rev} archivos={} patch={} bytes error={:?}",
+        diff.files.len(),
+        diff.patch.len(),
+        diff.error
+    );
+    diff
 }
 
 /// Estado del repositorio del workspace (solo lectura).
@@ -623,6 +807,49 @@ mod tests {
         let status = status_of(dir.to_str().unwrap()).await;
         assert!(!status.repo);
         assert!(status.error.is_some(), "sin mensaje de error");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_parsea_campos_y_omite_lineas_vacias() {
+        let raw = "abc123\u{1f}abc123\u{1f}Pelete\u{1f}1700000000\u{1f}primer commit\n\ndef456\u{1f}def456\u{1f}Otra\u{1f}1700000100\u{1f}segundo\n";
+        let commits = parse_log(raw.as_bytes());
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].short, "abc123");
+        assert_eq!(commits[0].author, "Pelete");
+        assert_eq!(commits[0].time, 1_700_000_000);
+        assert_eq!(commits[1].subject, "segundo");
+    }
+
+    #[test]
+    fn solo_se_aceptan_hashes_como_revision() {
+        assert!(is_safe_rev("abc1234"));
+        assert!(is_safe_rev(&"a".repeat(40)));
+        assert!(!is_safe_rev("HEAD"));
+        assert!(!is_safe_rev("--output=/tmp/x"));
+        assert!(!is_safe_rev("abc"));
+        assert!(!is_safe_rev("abc; rm -rf /"));
+    }
+
+    #[tokio::test]
+    async fn log_y_show_de_un_repo_real() {
+        let Some(dir) = temp_repo("log") else { return };
+        std::fs::write(dir.join("a.txt"), "dos\n").unwrap();
+        std::process::Command::new("git")
+            .args(["-C", dir.to_str().unwrap(), "-c", "user.email=q@a", "-c", "user.name=q", "commit", "-qam", "cambio en a"])
+            .output()
+            .unwrap();
+
+        let log = log_of(dir.to_str().unwrap(), 10).await;
+        assert!(log.repo, "error: {:?}", log.error);
+        assert!(!log.commits.is_empty(), "sin commits");
+        let head = &log.commits[0];
+        assert_eq!(head.subject, "cambio en a");
+
+        let show = show_of(dir.to_str().unwrap(), &head.hash).await;
+        assert!(show.error.is_none(), "error: {:?}", show.error);
+        assert!(show.patch.contains("+dos"), "patch: {}", show.patch);
+        assert!(show.files.iter().any(|f| f.path == "a.txt"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

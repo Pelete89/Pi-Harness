@@ -40,6 +40,21 @@ export interface GitDiff {
   error: string | null;
 }
 
+export interface GitCommit {
+  hash: string;
+  short: string;
+  subject: string;
+  author: string;
+  /** Epoch en segundos. */
+  time: number;
+}
+
+export interface GitLog {
+  repo: boolean;
+  commits: GitCommit[];
+  error: string | null;
+}
+
 /** `git status --porcelain=v1 -z --branch` del workspace. */
 export function gitStatus(workspace: string): Promise<GitStatus> {
   return invoke<GitStatus>("git_status", { workspace });
@@ -48,6 +63,16 @@ export function gitStatus(workspace: string): Promise<GitStatus> {
 /** Diff del working tree contra HEAD (o el árbol vacío si no hay commits). */
 export function gitDiff(workspace: string): Promise<GitDiff> {
   return invoke<GitDiff>("git_diff", { workspace });
+}
+
+/** Historial de commits del workspace (solo lectura). */
+export function gitLog(workspace: string, limit = 50): Promise<GitLog> {
+  return invoke<GitLog>("git_log", { workspace, limit });
+}
+
+/** Diff de un commit concreto (solo hashes: Rust los valida). */
+export function gitShow(workspace: string, rev: string): Promise<GitDiff> {
+  return invoke<GitDiff>("git_show", { workspace, rev });
 }
 
 /**
@@ -77,6 +102,7 @@ export function patchByFile(patch: string): Map<string, string> {
  * está en `git diff HEAD`.
  */
 export function toDiffFiles(status: GitStatus, diff: GitDiff): DiffFile[] {
+  // En el historial no hay `status` del árbol: se deduce del propio diff.
   const byPath = patchByFile(diff.patch);
   const statusOf = new Map(status.files.map((file) => [file.path, file]));
 
@@ -105,4 +131,17 @@ export function toDiffFiles(status: GitStatus, diff: GitDiff): DiffFile[] {
   }
 
   return files;
+}
+
+/** Igual que `toDiffFiles`, pero para el diff de un commit (no hay árbol de trabajo). */
+export function commitDiffFiles(diff: GitDiff): DiffFile[] {
+  const byPath = patchByFile(diff.patch);
+  return diff.files.map((file) => ({
+    file: file.path,
+    patch: byPath.get(file.path) ?? "",
+    additions: file.additions,
+    deletions: file.deletions,
+    status: file.additions > 0 && file.deletions === 0 ? "A" : file.deletions > 0 && file.additions === 0 ? "D" : "M",
+    binary: file.binary,
+  }));
 }
