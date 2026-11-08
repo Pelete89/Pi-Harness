@@ -106,9 +106,36 @@ export function isFree(model: OcModel): boolean {
   return model.cost.every((entry) => entry.input === 0 && entry.output === 0);
 }
 
-/** Solo los modelos que v1 puede ofrecer. */
+/** Solo los modelos gratis. */
 export function freeModels(models: OcModel[]): OcModel[] {
   return models.filter(isFree);
+}
+
+/**
+ * Modelos que se ofrecen en el selector. El ajuste «solo gratis» (V6) está
+ * **apagado por defecto**: con una credencial conectada se ven también los de pago.
+ */
+export function visibleModels(models: OcModel[], freeOnly: boolean): OcModel[] {
+  return freeOnly ? freeModels(models) : models;
+}
+
+/** Clave de `localStorage` del ajuste «solo gratis». */
+export const FREE_ONLY_KEY = "pi-harness:oc-free-only";
+
+export function loadFreeOnly(): boolean {
+  try {
+    return localStorage.getItem(FREE_ONLY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function saveFreeOnly(value: boolean): void {
+  try {
+    localStorage.setItem(FREE_ONLY_KEY, value ? "1" : "0");
+  } catch {
+    // sin almacenamiento: el ajuste dura la sesión
+  }
 }
 
 /** Variante que representa «sin ajustar» (el servidor la acepta siempre). */

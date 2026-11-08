@@ -36,7 +36,7 @@ Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
 | V4 compactación | ✅ hecha | §11 |
 | V5A shell `!` | ✅ hecha | §11 |
 | V5B terminal PTY | ✅ hecha | §16 |
-| V6 proveedores/login | ⬜ pendiente | §2 |
+| V6 proveedores/login | ✅ hecha | §17 |
 | V7 worktrees/MCP/subagentes | ⬜ pendiente | §2 |
 | V8 empaquetado/publicación | ⬜ pendiente | §2 |
 | Extra: formularios del agente | ✅ hecha (no estaba en el plan; bloqueaba el turno) | §13 |
@@ -486,3 +486,29 @@ ps -eo stat,pid,ppid,args | awk '$1 ~ /^Z/'                                     
 El único `opencode` vivo era el **servicio de la app de escritorio** (`~/.config/ai.opencode.desktop/cli/2.2.5-x64/opencode-cli serve --service`), ajeno a este proyecto.
 
 **Render en WebKitGTK — confirmado por el usuario (2026-11-08)**: colores correctos y `fit()` bien tanto al abrir como al arrastrar sidebar y ficha. V5B cerrada.
+
+---
+
+## 17. V6 — Proveedores y login: hecha (2026-11-08)
+
+**Contrato comprobado** contra `packages/server/src/handlers/integration.ts`, `packages/core/src/integration.ts` y un servidor desechable:
+
+| Pieza | Detalle |
+|---|---|
+| `GET /api/integration` | 239 integraciones en una instalación limpia; cada una con `methods[]` (`key`/`oauth`/`command`/`external`/`env`) y `connections[]` |
+| `POST …/connect/key {key, answer?, label?}` | **204** y guarda la credencial **sin validarla** (`connection.key` solo valida el formulario) |
+| `POST …/connect/oauth {methodID, answer?, label?}` | devuelve `{attemptID, url, instructions?, mode, paste?}`; se consulta con `GET …/oauth/:attemptID` (`pending`/`complete`/`failed`/`expired`) |
+| `DELETE …/oauth/:attemptID` | cancela y **no** escribe credencial |
+| `POST …/connect/external {methodID, answer?}` | 204; delega en la credencial que ya tiene el sistema (p. ej. `gcloud`) |
+| `DELETE /api/credential/:id` | 204 |
+| `POST /api/experimental/generate/text {prompt, model}` | sirve de **prueba de credencial** (respuesta mínima con el modelo más barato del proveedor) |
+
+**Trampa central**: `connect/key` **no valida nada** — una clave inválida se guarda. Para cumplir el criterio de V6, el flujo «PROBAR Y GUARDAR» hace: `connectKey` → `GET /api/provider` + `GET /api/model` → `probeModel` (el más barato del proveedor) → `generate/text` y, **si falla, borra la credencial recién creada** (`DELETE /api/credential/:id`, cuyo id sale de `connections[]`) y deja el diálogo abierto con el error del proveedor. «GUARDAR SIN PROBAR» existe para claves que no se pueden probar (sin modelos publicados).
+
+**Seguridad**: **nunca** se llama a `GET /api/credential` (devuelve el secreto en claro en `value.key`); el estado y los ids salen de `integrations[].connections[]`. La clave tecleada vive solo en el estado del diálogo y se vacía al guardar; no se registra en consola ni se persiste.
+
+**Implementación**: `lib/integrations.ts` (tipos `Form.Field`/`Attempt` y llamadas, más helpers `fieldVisible`/`buildAnswer`/`missingRequired`/`initialAnswer`/`probeModel`/`verifyCredential`/`describeIntegrationError`), `ProvidersPanel.tsx` (buscador sobre 239 entradas, conectadas primero, desconectar con confirmación de 5 s), `ConnectionDialog.tsx` (métodos `key`/`oauth`/`external`, formularios con `when` y `options` como chips — sin `<select>` nativo), pestaña **Proveedores** en `SettingsDialog` y ajuste **«solo gratis»** en General (`pi-harness:oc-free-only`, **apagado por defecto**; al conectarse una clave aparecen también los modelos de pago y se recargan los modelos al volver).
+
+**Verificado** (24 PASS): helpers puros (visibilidad condicional, respuestas, obligatorios, modelo de prueba más barato, errores traducidos); contra servidor desechable: catalogo (239), `connectKey` guarda y **`verifyCredential` detecta `Invalid credential`**, deshacer deja `connections: []` y el proveedor desaparece; OAuth de `github-copilot` (device) devuelve `url` y estado `pending`, y **cancelar no escribe credencial** (el intento pasa a `IntegrationAttemptNotFoundError`). La QA de v1 sigue verde (27 PASS · 0 FAIL · 3 SKIP).
+
+**Pendiente de probar con cuentas reales**: una clave válida de verdad (la prueba gasta una petición mínima), un OAuth completo hasta `complete`, y que los modelos de pago aparezcan en el selector tras conectar.

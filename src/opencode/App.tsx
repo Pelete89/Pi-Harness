@@ -51,7 +51,9 @@ import {
   DEFAULT_VARIANT,
   defaultModel,
   findModel,
-  freeModels,
+  loadFreeOnly,
+  saveFreeOnly,
+  visibleModels,
   listModels,
   modelKey as modelRefKey,
   resolveVariant,
@@ -291,6 +293,9 @@ export default function OpenCodeApp() {
   const [commands, setCommands] = useState<OcCommand[]>([]);
   const [skills, setSkills] = useState<OcSkill[]>([]);
   const [models, setModels] = useState<OcModel[]>([]);
+  const [freeOnly, setFreeOnly] = useState(loadFreeOnly);
+  /** Contador para recargar modelos tras conectar/desconectar un proveedor. */
+  const [modelsRefresh, setModelsRefresh] = useState(0);
   const [preferredModel, setPreferredModel] = useState<string | null>(
     () => readStoredModel(readStoredDirectory() ?? ""),
   );
@@ -600,7 +605,7 @@ export default function OpenCodeApp() {
       }
     })();
     return () => controller.abort();
-  }, [client, phase, directory]);
+  }, [client, phase, directory, freeOnly, modelsRefresh]);
 
   // Modelos disponibles (solo gratis en v1) + preferencia por proyecto.
   useEffect(() => {
@@ -608,7 +613,7 @@ export default function OpenCodeApp() {
     const controller = new AbortController();
     void (async () => {
       try {
-        const available = freeModels(await listModels(client, directory, controller.signal));
+        const available = visibleModels(await listModels(client, directory, controller.signal), freeOnly);
         if (controller.signal.aborted) return;
         setModels(available);
 
@@ -631,7 +636,7 @@ export default function OpenCodeApp() {
       }
     })();
     return () => controller.abort();
-  }, [client, phase, directory]);
+  }, [client, phase, directory, freeOnly, modelsRefresh]);
 
   // ---- SSE ----------------------------------------------------------------
 
@@ -1501,6 +1506,14 @@ export default function OpenCodeApp() {
           setFont(percent);
           applyFont(percent);
         }}
+        client={client}
+        directory={directory}
+        freeOnly={freeOnly}
+        onFreeOnly={(value) => {
+          setFreeOnly(value);
+          saveFreeOnly(value);
+        }}
+        onProvidersChanged={() => setModelsRefresh((n) => n + 1)}
       />
 
       {rulesOpen && (
