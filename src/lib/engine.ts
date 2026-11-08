@@ -6,15 +6,17 @@
  * ese shell (con `React.lazy`) cuando la bandera está activa.
  *
  * Precedencia (de más a menos):
- *   1. `sessionStorage` — elección explícita de esta sesión (botón «volver a pi»).
- *   2. `localStorage`   — bandera persistente puesta a mano (devtools o Ajustes).
- *   3. `VITE_ENGINE`    — bandera de build/dev (`npm run tauri-dev-opencode`).
+ *   1. `sessionStorage` — elección explícita viva (sobrevive a las recargas de la
+ *      webview: es lo que aplica el conmutador al cambiar de motor).
+ *   2. `localStorage`   — **la última elección recordada**: es lo que hace que la
+ *      app vuelva a abrir con el motor con el que se cerró.
+ *   3. `VITE_ENGINE`    — bandera de build/dev (`npm run tauri-dev-opencode`),
+ *      solo cuando no hay ninguna elección guardada (perfil nuevo).
  *   4. `"pi"`.
  *
- * Por qué la elección de sesión gana a `VITE_ENGINE`: `tauri-dev-opencode` fija
- * la bandera de build, y si esta ganara, pulsar «volver a pi» recargaría… en
- * opencode otra vez (bucle stop→start). La bandera de build sigue sirviendo
- * para *arrancar* en opencode cuando no hay elección previa en la sesión.
+ * Por qué la elección guardada gana a `VITE_ENGINE`: `tauri-dev-opencode` fija la
+ * bandera de build, y si esta ganara, elegir «pi» recargaría en opencode otra vez
+ * (bucle stop→start). La bandera solo sirve para el primer arranque de un perfil.
  */
 
 export type Engine = "pi" | "opencode";
@@ -34,46 +36,70 @@ function readStorage(get: (key: string) => string | null): unknown {
   }
 }
 
+/** Fuentes de la elección de motor (separadas para poder probar la precedencia). */
+export interface EngineSources {
+  /** Elección viva de esta sesión de la webview. */
+  session?: unknown;
+  /** Última elección recordada entre arranques. */
+  stored?: unknown;
+  /** Bandera de build/dev (`VITE_ENGINE`). */
+  build?: unknown;
+}
+
+/** Precedencia de motores: sesión → recordada → build → `pi`. */
+export function resolveEngine({ session, stored, build }: EngineSources): Engine {
+  if (isEngine(session)) return session;
+  if (isEngine(stored)) return stored;
+  if (isEngine(build)) return build;
+  return "pi";
+}
+
 /**
- * Limpieza de una versión anterior: el botón «volver a pi» escribía
- * `localStorage`, y ese valor (solo `pi`) dejaría `tauri-dev-opencode`
- * arrancando siempre en Pi. Ahora la elección va en `sessionStorage`.
+ * Bandera de build (`VITE_ENGINE`). Vite la sustituye en tiempo de compilación;
+ * en un contexto sin Vite (tests en Node) `import.meta.env` no existe y se ignora.
  */
-function migrateStaleChoice(): void {
+function buildFlag(): unknown {
   try {
-    if (localStorage.getItem(KEY) === "pi") localStorage.removeItem(KEY);
+    return import.meta.env.VITE_ENGINE;
   } catch {
-    // idem
+    return undefined;
   }
 }
 
 export function readEngine(): Engine {
-  migrateStaleChoice();
-
-  // 1) Lo que el usuario eligió en esta sesión (sobrevive a las recargas).
-  const session = readStorage((key) => sessionStorage.getItem(key));
-  if (isEngine(session)) return session;
-
-  // 2) Bandera persistente (puesta a mano o desde Ajustes en el futuro).
-  const stored = readStorage((key) => localStorage.getItem(key));
-  if (isEngine(stored)) return stored;
-
-  // 3) Bandera de build/dev.
-  const build = import.meta.env.VITE_ENGINE;
-  return isEngine(build) ? build : "pi";
+  return resolveEngine({
+    session: readStorage((key) => sessionStorage.getItem(key)),
+    stored: readStorage((key) => localStorage.getItem(key)),
+    build: buildFlag(),
+  });
 }
 
 /**
- * Cambia el motor para lo que queda de sesión (la UI recarga para aplicarlo).
- * No toca `localStorage`: así `npm run tauri-dev-opencode` vuelve a arrancar en
- * opencode la próxima vez.
+ * Guarda la elección **entre arranques** (la app vuelve a abrir con el motor con
+ * el que se cerró) y también en la sesión viva, para que la recarga inmediata la
+ * aplique sin depender de `localStorage`.
  */
 export function saveEngine(engine: Engine): void {
-  try {
-    sessionStorage.setItem(KEY, engine);
-  } catch {
-    // Sin persistencia: la bandera de build sigue mandando.
+  for (const storage of availableStorages()) {
+    try {
+      storage.setItem(KEY, engine);
+    } catch {
+      // Sin persistencia en ese almacenamiento: el otro (o la bandera) manda.
+    }
   }
+}
+
+/** Los almacenamientos que existen (acceder a uno bloqueado puede lanzar). */
+function availableStorages(): Storage[] {
+  const out: Storage[] = [];
+  for (const get of [() => localStorage, () => sessionStorage]) {
+    try {
+      out.push(get());
+    } catch {
+      // almacenamiento no disponible (modo privado, sandbox)
+    }
+  }
+  return out;
 }
 
 /** Olvida la elección de sesión y la persistente. */

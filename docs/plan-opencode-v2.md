@@ -606,3 +606,13 @@ Petición del usuario antes de integrar en `main`.
 - Verificado en `main`: `npx tsc --noEmit`, `npm run build` (chunk de opencode aparte, `xterm` como chunk diferido) y `cargo check`.
 - Documentación al día: `README.md` (dos motores, conmutador, binarios necesarios en dev y tamaños del paquete), `AGENTS.md` (estado, `externalBin` sin conf de variante, ubicación del conmutador) y D-O16 marcada como **superada por D-V14** en `docs/plan-opencode.md`.
 - **Pendiente**: publicar release (`release.sh --version X.Y.Z` en `main`), decidiendo si se avisa del salto de tamaño (57 → ~172 MB el `.deb`).
+
+---
+
+## 23. La app recuerda el motor con el que se cerró (2026-11-08)
+
+**Síntoma**: siempre abría en Pi. `saveEngine()` escribía **solo** en `sessionStorage`, que la webview pierde al cerrar la app, así que la elección no sobrevivía al reinicio y se caía en `VITE_ENGINE`/`"pi"`.
+
+**Fix**: `saveEngine()` escribe en **`localStorage` y `sessionStorage`**, y la precedencia queda: sesión (recarga inmediata) → **recordada** (entre arranques) → `VITE_ENGINE` (solo perfil nuevo) → `"pi"`. Se separó la precedencia en `resolveEngine(sources)` para poder probarla sin navegador y se eliminó `migrateStaleChoice()` (ya no hay que borrar un `pi` guardado: ahora es una elección legítima).
+
+**Verificado** (13 PASS, Node sin navegador): precedencia (sin nada → `pi`; build `opencode` en perfil nuevo; recordada gana a build; sesión gana a recordada; valores basura ignorados), `saveEngine` escribe en los dos almacenamientos, y **simulación de reinicio** (se vacía `sessionStorage`) → `readEngine()` sigue devolviendo `opencode`; `clearEngine()` olvida los dos. Para que el módulo se pueda importar fuera de Vite, la bandera de build se lee en un `try` (`import.meta.env` no existe en Node).

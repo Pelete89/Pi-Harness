@@ -88,7 +88,7 @@ La app lleva **dos motores**: Pi (el de siempre, por defecto) y **opencode** (se
 
 **Cómo se enciende** (por defecto, apagado):
 
-- Precedencia del motor (`src/lib/engine.ts`): **`sessionStorage`** (elección de esta sesión, la escribe el conmutador de motor) → **`localStorage["pi-harness:engine"]`** (bandera persistente a mano) → **`VITE_ENGINE`** (`npm run tauri-dev-opencode`) → `"pi"`. La elección de sesión va primero a propósito: si `VITE_ENGINE` ganara, «volver a pi» recargaría en opencode otra vez (bucle stop→start). `readEngine()` / `saveEngine()`; `src/main.tsx` importa `App` (Pi) de forma **estática** y carga `src/opencode/App.tsx` con `React.lazy` + `Suspense`, así que el chunk de Pi no crece (en `dist/assets` el shell de opencode sale como chunk aparte).
+- Precedencia del motor (`src/lib/engine.ts`, `resolveEngine`): **`sessionStorage`** (elección viva, la escribe el conmutador) → **`localStorage["pi-harness:engine"]`** (**la última elección recordada**: `saveEngine` escribe en los dos, así la app reabre con el motor con el que se cerró) → **`VITE_ENGINE`** (`npm run tauri-dev-opencode`, solo en un perfil sin elección) → `"pi"`. La elección guardada va antes que `VITE_ENGINE` a propósito: si ganara la bandera, elegir «pi» recargaría en opencode otra vez (bucle stop→start). `readEngine()` / `saveEngine()`; `src/main.tsx` importa `App` (Pi) de forma **estática** y carga `src/opencode/App.tsx` con `React.lazy` + `Suspense`, así que el chunk de Pi no crece (en `dist/assets` el shell de opencode sale como chunk aparte).
 
 **Reparto** (detalle en el plan §3.4):
 
