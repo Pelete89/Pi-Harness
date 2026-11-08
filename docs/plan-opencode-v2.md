@@ -475,4 +475,14 @@ Con esto, tras compactar la barra **baja** (el siguiente `step.ended` trae el pr
 
 **Verificado** (servidor desechable con copia de la BD, 13 PASS): utilidades `wsUrlFor` y errores; crear PTY con `cwd` propio (`/bin/bash -l`, pid>0) y verlo en `listPtys`; ticket **sin** cabecera → 403 y **con** cabecera → ticket; conexión WS real con `echo hola$((1+1))` → `hola2` en la salida y meta frame con `cursor=0`; `PUT size`; cierre del socket y `DELETE` (después `GET` → 404 `PtyNotFoundError`).
 
-**Pendiente de probar a mano**: el render de xterm en WebKitGTK (colores, `fit()` al abrir y al arrastrar el sidebar) y que no queden procesos al cerrar la app con la terminal abierta.
+**Cierre de la app con la terminal abierta — comprobado (2026-11-08)**: no queda nada. La webview no llega a ejecutar su limpieza (muere de golpe), pero el PTY vive dentro del `opencode serve` que la app posee y ese proceso se mata al salir (`RunEvent::Exit` → grupo de procesos), arrastrando el shell. Verificación usada:
+
+```bash
+ps -eo pid,ppid,etime,args | grep -E "[t]arget/debug/pi-harness|[b]inaries/opencode"   # vacío
+ps -eo pid,ppid,etime,args | grep -E "[b]ash -l|[z]sh -l"                              # vacío
+ps -eo stat,pid,ppid,args | awk '$1 ~ /^Z/'                                            # sin zombis
+```
+
+El único `opencode` vivo era el **servicio de la app de escritorio** (`~/.config/ai.opencode.desktop/cli/2.2.5-x64/opencode-cli serve --service`), ajeno a este proyecto.
+
+**Pendiente de probar a mano**: el render de xterm en WebKitGTK (colores, `fit()` al abrir y al arrastrar el sidebar).
