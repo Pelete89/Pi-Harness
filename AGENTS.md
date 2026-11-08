@@ -108,7 +108,7 @@ La app puede llevar **dos motores**: Pi (el de siempre, por defecto) y **opencod
 
 **Cambiar de motor en caliente**: entrada **«Motor opencode»** al final del menú `⋮` (`components/OptionsMenu.tsx`, prop `onSwitchEngine`; el handler vive en `App.tsx` y hace `pi.shutdown()` → `saveEngine("opencode")` → recarga). Desde el shell de opencode, el botón **«volver a pi»** hace lo simétrico (`oc_stop` → recarga). Además, atajo **solo de dev** `Ctrl+Shift+E` en `src/main.tsx` (`import.meta.env.DEV`), que alterna sin pasar por los botones. La recarga es de la webview, no de la app: el proceso de Tauri y su estado no se reinician.
 
-**Estado**: **O0a, O0b, O1 y O2 hechas** (2026-11-08). O2 = chat con el adaptador de eventos (`src/opencode/lib/adapters.ts`): carga por API, eventos durables y deltas amortiguados a 100 ms. Falta el envío de prompts y los permisos (O3/O4). Medidas del spike en `docs/plan-opencode.md` §13 y trampas en §14. Siguiente: O1.
+**Estado**: **O0a, O0b, O1, O2 y O4 hechas** (2026-11-08). O2 = chat con el adaptador de eventos (`lib/adapters.ts`); O4 = permisos (`PermissionDialog`, `PermissionsPanel`, cola por id y resync). Los agentes por defecto permiten `*`: el diálogo solo salta con reglas explícitas, `read *.env` o plugins. Falta el envío de prompts (O3). Medidas del spike en `docs/plan-opencode.md` §13 y trampas en §14. Siguiente: O1.
 
 ## COMMANDS
 | Action | Command |

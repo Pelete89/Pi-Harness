@@ -828,3 +828,14 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 **Verificado con datos reales** (copia de la BD del usuario servida por un `opencode serve` temporal, sin tocar la original): una sesión de 47 mensajes → **84 `UiMessage`** (42 texto, 41 tools, 1 shell), 38 con razonamiento, 40 tools con resultado y **6 truncadas**. Simulación de turno en vivo: deltas de texto, `tool.input.*` (texto parcial → objeto), `tool.success` con `content` y fin de `streaming` en `step.ended`. `tsc` y build limpios (shell de opencode: 30,2 kB).
 
 **Nota**: una sesión con `text` vacío y solo razonamiento (turno con tools) se pinta como mensaje con razonamiento + tarjetas, igual que en Pi.
+
+### O4 — Permisos y reglas guardadas: hecha
+
+- `src/opencode/lib/permissions.ts`: `listPermissionRequests` (por location), `listSessionPermissions` (resync al abrir), `replyPermission` (`once`/`always`/`reject` + `message`), `listSavedRules`, `deleteSavedRule`, `updateSavedRule`, `permissionSummary`.
+- `src/opencode/PermissionDialog.tsx`: modal `z-[90]` que **no se cierra con Esc** (el turno está bloqueado; hay que decidir), con recursos, `message` y las filas de `metadata` que sean escalares. `PERMITIR UNA VEZ` / `PERMITIR SIEMPRE` (solo si el servidor manda `save[]`) / `RECHAZAR` con motivo opcional en un segundo paso.
+- `src/opencode/PermissionsPanel.tsx`: reglas guardadas del proyecto con borrado (escudo de la cabecera). En el plan era una pestaña de Ajustes; el shell aún no tiene Ajustes (O7), así que es un panel propio.
+- `src/opencode/App.tsx`: cola de permisos por id (`permission.asked` → encolar; `permission.replied` → quitar; al abrir sesión, `GET …/permission` para los que quedaron pendientes antes de arrancar).
+
+**Hallazgo importante sobre cuándo se pide permiso**: los agentes por defecto permiten casi todo (`build` y `plan` llevan `{action:"*",resource:"*",effect:"allow"}`), así que **el diálogo no salta con `bash`/`edit` normales**. Sí salta con reglas explícitas (`permissions` en `opencode.json`), con `read` de `*.env` (el default pide) y con herramientas/plugins que lo pidan. Verificado: `POST /api/session/:id/permission` con `{action:"read", resources:["/tmp/secret.env"], agent:"build"}` devuelve `effect:"ask"` y aparece en `GET …/permission`; tras `reply` desaparece.
+
+**`always` necesita `save[]`**: `Permission.reply` solo persiste la regla si `request.save?.length > 0`; sin `save` se comporta como `once`. El botón «permitir siempre» se oculta en ese caso y se explica por qué.

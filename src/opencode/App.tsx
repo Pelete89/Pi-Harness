@@ -19,12 +19,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Cpu, RefreshCw, RotateCcw, Square } from "lucide-react";
+import { Cpu, RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
 import { loadSidebarWidth, saveSidebarWidth } from "../lib/prefs";
 import { readEngine, saveEngine } from "../lib/engine";
 import { inTauri, pickFolder } from "../lib/platform";
 import type { EngineStatus, SessionStatsPayload, UiMessage } from "../types";
 import Chat from "../components/Chat";
+import PermissionDialog from "./PermissionDialog";
+import PermissionsPanel from "./PermissionsPanel";
 import SessionStats from "../components/SessionStats";
 import Sidebar from "./Sidebar";
 import { OcClient, waitForServer, type ServerHandle, type ServerInfo } from "./lib/api";
@@ -43,6 +45,15 @@ import {
   type OcProject,
   type OcSession,
 } from "./lib/sessions";
+import {
+  deleteSavedRule,
+  listSavedRules,
+  listSessionPermissions,
+  replyPermission,
+  type OcPermissionDecision,
+  type OcPermissionRequest,
+  type OcSavedRule,
+} from "./lib/permissions";
 import {
   applyEvent,
   eventPayload,
@@ -142,6 +153,13 @@ export default function OpenCodeApp() {
   const [notice, setNotice] = useState<string | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
   const [pinRequest, setPinRequest] = useState(0);
+  const [permissions, setPermissions] = useState<OcPermissionRequest[]>([]);
+  const [permissionBusy, setPermissionBusy] = useState(false);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [rules, setRules] = useState<OcSavedRule[]>([]);
+  const [rulesLoading, setRulesLoading] = useState(false);
+  const [rulesError, setRulesError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController>(); // noqa: se inicializa en start()
   const sessionRef = useRef<OcSession | null>(null);
@@ -238,6 +256,60 @@ export default function OpenCodeApp() {
     }
   }, [client]);
 
+  const enqueuePermission = useCallback((request: OcPermissionRequest) => {
+    setPermissions((previous) =>
+      previous.some((item) => item.id === request.id) ? previous : [...previous, request],
+    );
+  }, []);
+
+  /** Responde la primera de la cola y la quita. */
+  const decidePermission = useCallback(
+    async (decision: OcPermissionDecision, message?: string) => {
+      const current = permissions[0];
+      if (!client || !current || permissionBusy) return;
+      setPermissionBusy(true);
+      setPermissionError(null);
+      try {
+        await replyPermission(client, current.sessionID, current.id, decision, message);
+        setPermissions((previous) => previous.filter((item) => item.id !== current.id));
+        if (decision === "always" && rulesOpen) void loadRules();
+      } catch (cause) {
+        setPermissionError(String((cause as Error)?.message ?? cause));
+      } finally {
+        setPermissionBusy(false);
+      }
+    },
+    // `loadRules` se define más abajo; la referencia se resuelve al invocar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [client, permissions, permissionBusy, rulesOpen],
+  );
+
+  const loadRules = useCallback(async () => {
+    if (!client) return;
+    setRulesLoading(true);
+    setRulesError(null);
+    try {
+      setRules(await listSavedRules(client));
+    } catch (cause) {
+      setRulesError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setRulesLoading(false);
+    }
+  }, [client]);
+
+  const removeRule = useCallback(
+    async (rule: OcSavedRule) => {
+      if (!client) return;
+      try {
+        await deleteSavedRule(client, rule.id);
+        setRules((previous) => previous.filter((item) => item.id !== rule.id));
+      } catch (cause) {
+        setRulesError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client],
+  );
+
   const openSession = useCallback(
     async (next: OcSession) => {
       if (!client) return;
@@ -246,11 +318,14 @@ export default function OpenCodeApp() {
       replaceMessages([]);
       try {
         await loadMessages(client, next.id);
+        // Permisos que quedaron pendientes antes de abrir la app.
+        const pending = await listSessionPermissions(client, next.id);
+        pending.forEach(enqueuePermission);
       } catch (cause) {
         setError(String((cause as Error)?.message ?? cause));
       }
     },
-    [client, loadMessages, replaceMessages],
+    [client, loadMessages, replaceMessages, enqueuePermission],
   );
 
   // ---- Arranque -----------------------------------------------------------
@@ -357,6 +432,19 @@ export default function OpenCodeApp() {
         const { type, data } = eventPayload(event);
         const sessionID = data.sessionID ?? null;
 
+        // Permisos: bloquean el turno hasta que se responden.
+        if (type === "permission.asked") {
+          enqueuePermission(data as unknown as OcPermissionRequest);
+          return;
+        }
+        if (type === "permission.replied") {
+          const requestID = (data as { requestID?: string }).requestID;
+          if (requestID) {
+            setPermissions((previous) => previous.filter((item) => item.id !== requestID));
+          }
+          return;
+        }
+
         // Estado de ejecución (busy): señales durables de abrir/cerrar turno.
         if (type === "session.execution.started" && sessionID) {
           setBusyIds((previous) => new Set(previous).add(sessionID));
@@ -416,7 +504,7 @@ export default function OpenCodeApp() {
         flushTimer.current = null;
       }
     };
-  }, [handle, phase, client, directory, search, load, flush, scheduleFlush, replaceMessages, refreshSession, loadMessages]);
+  }, [handle, phase, client, directory, search, load, flush, scheduleFlush, replaceMessages, refreshSession, loadMessages, enqueuePermission]);
 
   // ---- Acciones -----------------------------------------------------------
 
@@ -495,6 +583,7 @@ export default function OpenCodeApp() {
     window.location.reload();
   }, []);
 
+  /** Encola una petición (deduplicando por id; la misma puede llegar por SSE y por resync). */
   const reloadThread = useCallback(() => {
     if (client && sessionRef.current) void loadMessages(client, sessionRef.current.id);
   }, [client, loadMessages]);
@@ -547,6 +636,17 @@ export default function OpenCodeApp() {
 
   const headerAction = (
     <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => {
+          setRulesOpen(true);
+          void loadRules();
+        }}
+        title="Permisos guardados (permitir siempre)"
+        className="rounded p-1 text-zinc-500 transition hover:bg-zinc-900 hover:text-amber-400"
+      >
+        <Shield size={14} />
+      </button>
       <button
         type="button"
         onClick={reloadThread}
@@ -656,6 +756,27 @@ export default function OpenCodeApp() {
           </div>
         </div>
       </main>
+
+      {permissions[0] && (
+        <PermissionDialog
+          request={permissions[0]}
+          position={1}
+          total={permissions.length}
+          busy={permissionBusy}
+          error={permissionError}
+          onDecide={(decision, message) => void decidePermission(decision, message)}
+        />
+      )}
+
+      {rulesOpen && (
+        <PermissionsPanel
+          rules={rules}
+          loading={rulesLoading}
+          error={rulesError}
+          onDelete={(rule) => void removeRule(rule)}
+          onClose={() => setRulesOpen(false)}
+        />
+      )}
     </div>
   );
 }
