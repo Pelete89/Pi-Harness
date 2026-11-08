@@ -297,3 +297,49 @@ Total orientativo: **2–3 semanas** hasta V6 incluida; PTY y V7 aparte.
 | V5B | `GET/POST /api/pty` · `GET /api/pty/:id/connect` | `{location, data: Pty.Info}` · WebSocket con ticket |
 | V6 | `GET /api/integration` · `POST …/connect/{key,oauth,command}` | `Integration.Info`, `Integration.Attempt` |
 | V7 | `GET/POST/DELETE /api/worktree` · `/api/mcp/*` | — |
+
+---
+
+## 9. Resultado de V0 (QA de v1, 2026-11-08)
+
+Harness automático (`node --experimental-transform-types` + un loader mínimo para imports sin extensión) contra un `opencode serve` desechable con una **copia** de la BD real (`sqlite3` backup), más comprobaciones en vivo sobre la app.
+
+### Automático: 26 PASS · 0 FAIL
+
+| Bloque | Comprobado |
+|---|---|
+| A | proyectos (3), sesiones (9), búsqueda de sesiones, filtro `archived` |
+| B | tres sesiones con mensajes (9/47/12) → `toUiMessages` sin ids duplicados, tools con `toolId`/`name`, texto siempre string, recarga **idempotente** |
+| C | streaming simulado: deltas → «Hola», input parcial → objeto, `ended` cierra `streaming`, payload en `data` |
+| D | export Markdown (2 983 car., con razonamiento) y JSON válido con el mismo número de mensajes |
+| E | búsqueda en el hilo y búsqueda sin acentos (`nino` → `niño`) |
+| F | 11 modelos gratis, crear sesión con modelo, `switchModel` (204 y sesión actualizada) |
+| G | cola (2), cancelación (queda 1), interrupción |
+| H | permiso real (`read` de `*.env` → `effect: ask`), pendiente, `reply reject` lo retira, reglas legibles |
+| I | fallo del turno: `execution.failed` real (`provider.no-route`) → ⚠️; `step.failed` cierra el mensaje y añade aviso; **sin duplicar** si llegan los dos (4 PASS) |
+
+### En vivo: 3 PASS
+
+| Punto | Resultado |
+|---|---|
+| Un solo servidor y sin ciclos stop/start | ✅ 1 proceso `opencode … serve` hijo de la app; 1 parada en todo el log |
+| Matar el servidor a mano | ✅ `[opencode] el servidor terminó (código Some(130))` (watcher → `oc://exited`), sin huérfanos ni hijos del proceso |
+| Sin errores de webview en el log | ✅ ninguno (`Uncaught`/`TypeError`) |
+
+### Incidencias encontradas y corregidas
+
+1. **`session.step.failed` no se manejaba** (solo `execution.failed`): un fallo a mitad de stream dejaba el mensaje en `streaming` para siempre y sin aviso. Ahora cierra el mensaje y añade `⚠️`, y `execution.failed` **no duplica** el aviso si ya hay uno del mismo turno.
+
+### Corrección de una hipótesis anterior
+
+La prueba de turno completo **funcionó** por opencode (`26 eventos`, sin fallo): la cuota gratis estaba disponible. El `429` que medimos antes con `curl`/Node **no era la cuota agotada**, sino el filtro por cliente del gateway (documentado en `docs/plan-modelos-opencode.md` §1.2). Se ajusta esa lectura: el 429 de terceros es determinista; la cuota real solo la consume opencode y no se puede medir desde `curl`.
+
+### Pendiente de comprobación manual (requiere clics)
+
+1. Abrir 3 sesiones y confirmar el hilo en pantalla (los datos ya están validados).
+2. `⟳` (recargar hilo) dos veces → sin duplicados visibles.
+3. Chip «en cola» + ✕, y `Esc` para interrumpir.
+4. Diálogo de permisos en pantalla (el flujo API está validado; falta ver el modal real).
+5. Export con diálogo nativo y pegado del Markdown.
+6. Menú `⋮` → «Volver a Pi» y vuelta por el menú de Pi (sin ciclos).
+7. Con la app en estado de error tras matar el servidor: pulsar **REINTENTAR**.

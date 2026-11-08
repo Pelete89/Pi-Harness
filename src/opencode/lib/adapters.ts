@@ -583,7 +583,32 @@ export function applyEvent(messages: UiMessage[], event: OcEvent): ApplyResult {
       };
     }
 
+    case "session.step.failed": {
+      // Fallo dentro de un paso (proveedor a mitad de stream): se cierra el
+      // mensaje en curso y se deja el aviso, con id estable por mensaje para no
+      // duplicar si el servidor también emite `execution.failed` detrás.
+      const position = messageID ? assistantAt(messages, messageID) : -1;
+      const id = `fail:${messageID ?? "turn"}`;
+      let next = messages;
+      if (position !== -1) {
+        const current = next[position];
+        if (current.kind === "text") {
+          next = replace(next, position, { ...current, streaming: false });
+        }
+      }
+      if (next.some((message) => message.id === id)) return { messages: next, changed: next !== messages };
+      return {
+        messages: [...next, textMessage(id, "assistant", `⚠️ ${errorText(data.error)}`, Date.now())],
+        changed: true,
+      };
+    }
+
     case "session.execution.failed": {
+      // Sin `step.failed` previo (p. ej. modelo no disponible) el turno no llegó
+      // a empezar: el aviso es lo único que se puede pintar.
+      if (messages.some((message) => message.id.startsWith("fail:"))) {
+        return { messages, changed: false };
+      }
       const text = `⚠️ ${errorText(data.error)}`;
       const id = `exec-error:${event.id ?? Date.now()}`;
       return { messages: [...messages, textMessage(id, "assistant", text, Date.now())], changed: true };
