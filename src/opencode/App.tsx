@@ -269,7 +269,7 @@ export default function OpenCodeApp() {
         </div>
 
         <p className="font-mono text-[0.6875rem] text-zinc-600">
-          motor: {readEngine()} · bandera: pi-harness:engine · plan: docs/plan-opencode.md
+          motor: {readEngine()} · Ctrl+Shift+E alterna (dev) · plan: docs/plan-opencode.md
         </p>
       </div>
     </div>

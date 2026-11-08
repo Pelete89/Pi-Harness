@@ -10,6 +10,7 @@ import Sidebar from "./components/Sidebar";
 import ToolStatusPanel from "./components/ToolStatus";
 import { exportJson, exportMarkdown, suggestedFileName } from "./lib/export";
 import { onPiEvent, pi } from "./lib/pi";
+import { saveEngine } from "./lib/engine";
 import {
   applyFont,
   loadFont,
@@ -541,6 +542,24 @@ export default function App() {
     );
   };
 
+  /**
+   * Cambia al motor opencode sin reiniciar la app (rama `opencode`).
+   *
+   * Para el sidecar de Pi antes de recargar: el shell de opencode no lo conoce y,
+   * si no, los dos motores convivirían. La recarga de la webview es instantánea;
+   * la elección vive en `sessionStorage` (ver `lib/engine.ts`).
+   */
+  const switchToOpenCode = () => {
+    pi.shutdown()
+      .catch(() => {
+        // Si el sidecar ya no está, da igual: lo importante es no dejarlo vivo.
+      })
+      .then(() => {
+        saveEngine("opencode");
+        window.location.reload();
+      });
+  };
+
   const saveExport = (kind: "md" | "json") => {
     if (messages.length === 0) return;
     const meta = exportMeta();
@@ -648,6 +667,7 @@ export default function App() {
             onSettings={() => setSettingsOpen(true)}
             onSaveMarkdown={() => saveExport("md")}
             onSaveJson={() => saveExport("json")}
+            onSwitchEngine={switchToOpenCode}
           />
         }
       />

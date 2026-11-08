@@ -106,6 +106,8 @@ La app puede llevar **dos motores**: Pi (el de siempre, por defecto) y **opencod
 
 **Modelos gratis**: el gateway de opencode solo sirve su cuota gratuita a su propio cliente (medido; ver `docs/plan-modelos-opencode.md`). Por eso los modelos gratis **no** se pueden usar desde Pi con un `models.json` y sí desde el shell de opencode. En v1 de la rama: solo modelos `cost = 0` del proveedor `opencode`, leídos de `GET /api/model`.
 
+**Cambiar de motor en caliente**: entrada **«Motor opencode»** al final del menú `⋮` (`components/OptionsMenu.tsx`, prop `onSwitchEngine`; el handler vive en `App.tsx` y hace `pi.shutdown()` → `saveEngine("opencode")` → recarga). Desde el shell de opencode, el botón **«volver a pi»** hace lo simétrico (`oc_stop` → recarga). Además, atajo **solo de dev** `Ctrl+Shift+E` en `src/main.tsx` (`import.meta.env.DEV`), que alterna sin pasar por los botones. La recarga es de la webview, no de la app: el proceso de Tauri y su estado no se reinician.
+
 **Estado**: **O0a y O0b hechas** (2026-11-08). El shell arranca el servidor, espera `/api/info`, se suscribe a la SSE y lista los últimos eventos; no hay sidebar ni chat (O1/O2). Medidas del spike en `docs/plan-opencode.md` §13 y trampas en §14. Siguiente: O1.
 
 ## COMMANDS

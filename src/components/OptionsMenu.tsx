@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ClipboardCopy,
+  Cpu,
   Download,
   FileJson,
   Monitor,
@@ -37,6 +38,11 @@ interface Props {
   onSaveJson: () => void;
   /** Abre el diálogo de ajustes (`components/SettingsDialog.tsx`). */
   onSettings: () => void;
+  /**
+   * Cambia al motor opencode (rama `opencode`): para el sidecar de Pi, guarda la
+   * elección de sesión y recarga. Sin prop, la opción aparece como «pronto».
+   */
+  onSwitchEngine?: () => void;
 }
 
 /** Ancho del menú en px; debe coincidir con la clase `w-52` de la lista. */
@@ -54,6 +60,7 @@ export default function OptionsMenu({
   onSaveMarkdown,
   onSaveJson,
   onSettings,
+  onSwitchEngine,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -83,6 +90,12 @@ export default function OptionsMenu({
       onSelect: hasMessages ? onSaveJson : undefined,
     },
     { key: "settings", label: "Ajustes", icon: <Settings size={13} />, onSelect: onSettings },
+    {
+      key: "engine-opencode",
+      label: "Motor opencode",
+      icon: <Cpu size={13} />,
+      onSelect: onSwitchEngine,
+    },
   ];
 
   // El tema se persiste y se aplica al momento (variables CSS, sin re-render

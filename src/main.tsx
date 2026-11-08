@@ -2,7 +2,7 @@ import ReactDOM from "react-dom/client";
 import { lazy, Suspense } from "react";
 import App from "./App";
 import { applyTheme, getStoredTheme } from "./lib/theme";
-import { readEngine } from "./lib/engine";
+import { readEngine, saveEngine } from "./lib/engine";
 import "./index.css";
 
 // Tema antes del primer render: sin destello del tema contrario al arrancar.
@@ -29,7 +29,38 @@ function Boot({ label }: { label: string }) {
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 
-if (readEngine() === "opencode") {
+const engine = readEngine();
+
+/**
+ * Atajo **solo de desarrollo**: `Ctrl+Shift+E` alterna entre los dos motores sin
+ * cerrar la app (escribe la elección de sesión y recarga). No entra en la build
+ * de producción (`import.meta.env.DEV`) y no toca `App.tsx`.
+ */
+function installEngineToggle(current: "pi" | "opencode") {
+  if (!import.meta.env.DEV) return;
+  window.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey || !event.shiftKey || event.key.toLowerCase() !== "e") return;
+    event.preventDefault();
+    void (async () => {
+      // Al salir de opencode hay que parar el servidor: el shell de Pi no lo conoce
+      // y el proceso lo posee Rust (si no, seguiría vivo hasta cerrar la app).
+      if (current === "opencode") {
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("oc_stop");
+        } catch {
+          // Sin Tauri o sin servidor: se recarga igual.
+        }
+      }
+      saveEngine(current === "opencode" ? "pi" : "opencode");
+      window.location.reload();
+    })();
+  });
+}
+
+installEngineToggle(engine);
+
+if (engine === "opencode") {
   root.render(
     <Suspense fallback={<Boot label="cargando motor opencode…" />}>
       <OpenCodeApp />
