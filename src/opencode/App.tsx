@@ -24,12 +24,20 @@ import OptionsMenu from "../components/OptionsMenu";
 import SettingsDialog from "./SettingsDialog";
 import { exportJson, exportMarkdown, suggestedFileName } from "../lib/export";
 import { copyToClipboard } from "../utils";
-import { applyFont, loadFont, loadSidebarWidth, saveSidebarWidth } from "../lib/prefs";
+import {
+  applyFont,
+  loadFont,
+  loadInfoWidth,
+  loadSidebarWidth,
+  saveInfoWidth,
+  saveSidebarWidth,
+} from "../lib/prefs";
 import { readEngine, saveEngine } from "../lib/engine";
 import { inTauri, pickFolder, saveText } from "../lib/platform";
 import type { EngineStatus, SessionStatsPayload, UiMessage, UiTextMessage } from "../types";
 import Chat from "../components/Chat";
 import Composer from "./Composer";
+import SessionInfoPanel from "./SessionInfoPanel";
 import PermissionDialog from "./PermissionDialog";
 import PermissionsPanel from "./PermissionsPanel";
 import SessionStats from "../components/SessionStats";
@@ -53,6 +61,7 @@ import {
   createSession,
   getLocation,
   getSession,
+  getContext,
   listMessages,
   listProjects,
   listSessions,
@@ -62,6 +71,15 @@ import {
   type OcProject,
   type OcSession,
 } from "./lib/sessions";
+import {
+  activateSkill,
+  listCommands,
+  listSkills,
+  paletteItems,
+  runCommand,
+  type OcCommand,
+  type OcSkill,
+} from "./lib/commands";
 import {
   cancelInboxItem,
   interruptSession,
@@ -229,6 +247,11 @@ export default function OpenCodeApp() {
   const [font, setFont] = useState(loadFont);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchRequest, setSearchRequest] = useState(0);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [infoWidth, setInfoWidth] = useState(loadInfoWidth);
+  const [contextMessages, setContextMessages] = useState<number | null>(null);
+  const [commands, setCommands] = useState<OcCommand[]>([]);
+  const [skills, setSkills] = useState<OcSkill[]>([]);
   const [models, setModels] = useState<OcModel[]>([]);
   const [preferredModel, setPreferredModel] = useState<string | null>(
     () => readStoredModel(readStoredDirectory() ?? ""),
@@ -405,6 +428,10 @@ export default function OpenCodeApp() {
         // Permisos que quedaron pendientes antes de abrir la app.
         const pending = await listSessionPermissions(client, next.id);
         pending.forEach(enqueuePermission);
+        // Mensajes activos tras la última compactación (ficha de la sesión).
+        void getContext(client, next.id)
+          .then((active) => setContextMessages(active.length))
+          .catch(() => setContextMessages(null));
       } catch (cause) {
         setError(String((cause as Error)?.message ?? cause));
       }
@@ -492,6 +519,26 @@ export default function OpenCodeApp() {
     });
     return () => controller.abort();
   }, [client, phase, directory, search, load]);
+
+  // Comandos y skills del proyecto (paleta `/`).
+  useEffect(() => {
+    if (!client || phase !== "ready" || !directory) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const [nextCommands, nextSkills] = await Promise.all([
+          listCommands(client, directory, controller.signal).catch(() => []),
+          listSkills(client, directory, controller.signal).catch(() => []),
+        ]);
+        if (controller.signal.aborted) return;
+        setCommands(nextCommands);
+        setSkills(nextSkills);
+      } catch {
+        // sin comandos la paleta queda vacía; el compositor sigue funcionando
+      }
+    })();
+    return () => controller.abort();
+  }, [client, phase, directory]);
 
   // Modelos disponibles (solo gratis en v1) + preferencia por proyecto.
   useEffect(() => {
@@ -892,6 +939,40 @@ export default function OpenCodeApp() {
     [client, activeModel, directory, showNotice],
   );
 
+  /** `/comando argumentos` → callback del servidor (no pasa por el modelo). */
+  const runCommandAction = useCallback(
+    async (name: string, text: string) => {
+      const current = sessionRef.current;
+      if (!client || !current) return;
+      setError(null);
+      try {
+        await runCommand(client, current.id, { name, text, delivery });
+        showNotice(`COMANDO: /${name}`);
+        setPinRequest((n) => n + 1);
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client, delivery, showNotice],
+  );
+
+  /** Activa una skill y, si había texto detrás, lo envía como prompt. */
+  const activateSkillAction = useCallback(
+    async (id: string, text?: string) => {
+      const current = sessionRef.current;
+      if (!client || !current) return;
+      setError(null);
+      try {
+        await activateSkill(client, current.id, id);
+        showNotice(`SKILL: ${id}`);
+        if (text) await send(text);
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client, showNotice, send],
+  );
+
   const reloadThread = useCallback(() => {
     if (client && sessionRef.current) void loadMessages(client, sessionRef.current.id);
   }, [client, loadMessages]);
@@ -945,6 +1026,8 @@ export default function OpenCodeApp() {
           : null,
     };
   }, [session, messages, activeModel]);
+
+  const palette = useMemo(() => paletteItems(commands, skills), [commands, skills]);
 
   const headerAction = (
     <div className="flex items-center gap-1">
@@ -1032,14 +1115,32 @@ export default function OpenCodeApp() {
         {session ? (
           <>
             <SessionHeader session={session} home={home} />
-            <Chat
-              messages={messages}
-              busy={busy}
-              status={status}
-              pinRequest={pinRequest}
-              searchRequest={searchRequest}
-              assistantLabel="OPENCODE"
-            />
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <Chat
+                messages={messages}
+                busy={busy}
+                status={status}
+                pinRequest={pinRequest}
+                searchRequest={searchRequest}
+                assistantLabel="OPENCODE"
+              />
+              <SessionInfoPanel
+                open={infoOpen}
+                onClose={() => setInfoOpen(false)}
+                session={session}
+                model={activeModel}
+                variant={effectiveVariant}
+                messages={messages}
+                contextMessages={contextMessages}
+                status={status}
+                home={home}
+                width={infoWidth}
+                onWidthChange={(width) => {
+                  setInfoWidth(width);
+                  saveInfoWidth(width);
+                }}
+              />
+            </div>
             <Composer
               disabled={!client}
               busy={busy}
@@ -1047,10 +1148,15 @@ export default function OpenCodeApp() {
               onDeliveryChange={setDelivery}
               onSend={(text) => void send(text)}
               onInterrupt={() => void interrupt()}
+              palette={palette}
+              onRunCommand={(name, text) => void runCommandAction(name, text)}
+              onActivateSkill={(id, text) => void activateSkillAction(id, text)}
               queued={queued}
               onCancelQueued={(id) => void cancelQueued(id)}
               notice={notice}
               error={error}
+              infoOpen={infoOpen}
+              onToggleInfo={() => setInfoOpen((value) => !value)}
             />
             <div className="mx-auto w-full max-w-[56rem] px-4 pb-2">
               <SessionStats stats={stats} busy={busy} />

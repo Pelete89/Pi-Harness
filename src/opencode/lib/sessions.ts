@@ -231,6 +231,19 @@ export function listMessages(
   });
 }
 
+/** Mensajes activos tras la última compactación (`GET …/context`). */
+export async function getContext(
+  client: OcClient,
+  sessionID: string,
+  signal?: AbortSignal,
+): Promise<OcMessage[]> {
+  const response = await client.request<{ data: OcMessage[] }>(
+    `/api/session/${encodeURIComponent(sessionID)}/context`,
+    { signal },
+  );
+  return response.data ?? [];
+}
+
 // ---------------------------------------------------------------------------
 // Utilidades de presentación
 // ---------------------------------------------------------------------------

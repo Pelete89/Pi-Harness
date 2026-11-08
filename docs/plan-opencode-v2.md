@@ -343,3 +343,21 @@ La prueba de turno completo **funcionó** por opencode (`26 eventos`, sin fallo)
 5. Export con diálogo nativo y pegado del Markdown.
 6. Menú `⋮` → «Volver a Pi» y vuelta por el menú de Pi (sin ciclos).
 7. Con la app en estado de error tras matar el servidor: pulsar **REINTENTAR**.
+
+---
+
+## 10. Estado: V1 y V3 hechas (2026-11-08)
+
+### V1 — Ficha de sesión y contexto
+
+- `src/opencode/SessionInfoPanel.tsx`: panel flotante a la derecha (no estrecha el hilo), redimensionable con el asa del borde izquierdo y **ancho compartido con Pi** (`pi-harness:infoWidth`). Secciones: identidad (`id` con botón de copiar, `slug`, `parentID`, `projectID`, directorio, versión), fechas, modelo/variante/contexto/salida, mensajes (operador/asistente/tools/comandos/**en contexto**) y consumo (in/out/razonamiento/caché/total/coste + barra de contexto).
+- `lib/sessions.ts`: `getContext()` (`GET /api/session/:id/context`) → número de mensajes activos tras la última compactación, que se lee al abrir la sesión.
+- Botón de la esquina del cuadro de prompt (mismo gesto que Pi).
+
+### V3 — Skills y comandos `/`
+
+- `lib/commands.ts`: `listCommands`, `listSkills`, `runCommand` (`POST …/command`), `activateSkill` (`POST /api/experimental/session/:id/skill`), `paletteItems` y `filterPalette` (sin acentos, ordena por prefijo > nombre > descripción).
+- `src/opencode/CommandPalette.tsx`: lista flotante sobre el compositor con etiqueta `cmd`/`skill`, `↑`/`↓`, `Tab`/`Enter` y `Esc`.
+- `Composer`: al escribir `/` se abre; elegir un **comando** deja `/nombre ` para añadir argumentos y ejecutarlo con `Enter`; elegir una **skill** la activa al momento (y si hay texto detrás, lo envía como prompt).
+
+**Verificado** contra un servidor real con el `opencode.json` del usuario: 3 comandos (`init`, `review`, `goal`), 2 skills (`OpenCode`, `Report`), paleta unificada (5), filtros, `runCommand('init')` y `activateSkill('opencode')` → **9 PASS · 0 FAIL**. `tsc` y build limpios (shell: 66,7 kB, sigue en chunk aparte).
