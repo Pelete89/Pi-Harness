@@ -389,3 +389,17 @@ La prueba de turno completo **funcionó** por opencode (`26 eventos`, sin fallo)
    - `shellOutputText()` extrae `output.output` y `truncated` del objeto (el evento en vivo sí traía string);
    - `components/ErrorBoundary.tsx` envuelve los dos shells en `main.tsx`: un error de render pinta mensaje, pila, árbol de componentes y botones «recargar»/«reintentar render» en vez de dejar la ventana en negro.
 3. `compaction` del transcript se sigue ignorando (sin marcador visual): el aviso de la acción y la barra de contexto ya lo cuentan.
+
+---
+
+## 13. Formularios (preguntas del agente) — implementados (2026-11-08)
+
+Incidencia reportada tras V4: al compactar, la app dejaba de responder y ponía **«Question»**. No era un cuelgue de la UI: el agente había creado un **formulario** (`form.created`) y el turno se quedó esperando una respuesta que la app no sabía pedir. Los formularios estaban planificados en O4 pero se habían quedado fuera (solo se hizo el diálogo de permisos).
+
+- `src/opencode/lib/forms.ts`: `listSessionForms`, `replyForm`, `cancelForm`, `initialValue` y `answerComplete` (obligatorios, ocultos y `external` excluidos). Tipos de campo: `string` (con `options` → radios), `number`/`integer`, `boolean`, `multiselect`, `external` (solo abre la URL).
+- `src/opencode/FormDialog.tsx`: modal `z-[85]` que **no se cierra con Esc** (hay que responder o cancelar), con posición en la cola (`1/N`), validación de obligatorios y botón «responder» deshabilitado si falta algo. Cancelar avisa al servidor (`DELETE …?message=`), así el modelo sabe que no hubo respuesta.
+- `App`: cola por id (`form.created` → encolar; `form.replied`/`form.cancelled` → quitar), **resync** con `GET /api/session/:id/form` al abrir sesión y al reconectar la SSE.
+
+**Verificado** contra servidor real: crear formulario por API (mismo camino que el tool `question`), listarlo, `answerComplete` con obligatorio vacío → false, `initialValue` por tipo, `replyForm` y `cancelForm` dejan la lista vacía → **7 PASS · 0 FAIL**.
+
+**Para un formulario ya pendiente**: al abrir de nuevo la sesión (o recargar) aparece el diálogo.

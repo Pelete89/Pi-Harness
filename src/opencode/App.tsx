@@ -38,6 +38,7 @@ import type { EngineStatus, SessionStatsPayload, UiMessage, UiTextMessage } from
 import Chat from "../components/Chat";
 import Composer from "./Composer";
 import SessionInfoPanel from "./SessionInfoPanel";
+import FormDialog from "./FormDialog";
 import PermissionDialog from "./PermissionDialog";
 import PermissionsPanel from "./PermissionsPanel";
 import SessionStats from "../components/SessionStats";
@@ -88,6 +89,13 @@ import {
   sendPrompt,
   type OcDelivery,
 } from "./lib/prompt";
+import {
+  cancelForm,
+  listSessionForms,
+  replyForm,
+  type OcForm,
+  type OcFormAnswer,
+} from "./lib/forms";
 import {
   deleteSavedRule,
   listSavedRules,
@@ -237,6 +245,9 @@ export default function OpenCodeApp() {
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
   const [pinRequest, setPinRequest] = useState(0);
   const [permissions, setPermissions] = useState<OcPermissionRequest[]>([]);
+  const [forms, setForms] = useState<OcForm[]>([]);
+  const [formBusy, setFormBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -424,12 +435,15 @@ export default function OpenCodeApp() {
       sessionRef.current = next;
       setSession(next);
       setQueued([]);
+      setForms([]);
       replaceMessages([]);
       try {
         await loadMessages(client, next.id);
         // Permisos que quedaron pendientes antes de abrir la app.
         const pending = await listSessionPermissions(client, next.id);
         pending.forEach(enqueuePermission);
+        // Formularios pendientes (preguntas del agente que bloquean el turno).
+        setForms(await listSessionForms(client, next.id));
         // Mensajes activos tras la última compactación (ficha de la sesión).
         void getContext(client, next.id)
           .then((active) => setContextMessages(active.length))
@@ -655,6 +669,22 @@ export default function OpenCodeApp() {
           if (inboxID) setQueued((previous) => previous.filter((entry) => entry.id !== inboxID));
           return;
         }
+        if (type === "form.created") {
+          const incoming = (data as { form?: OcForm }).form;
+          if (incoming && incoming.sessionID === sessionRef.current?.id) {
+            const form = incoming;
+            setForms((previous) =>
+              previous.some((item) => item.id === form.id) ? previous : [...previous, form],
+            );
+          }
+          return;
+        }
+        if (type === "form.replied" || type === "form.cancelled") {
+          const id = (data as { id?: string }).id;
+          if (id) setForms((previous) => previous.filter((item) => item.id !== id));
+          return;
+        }
+
         if (type === "session.compaction.started") {
           showNotice("COMPACTANDO…");
           return;
@@ -704,7 +734,12 @@ export default function OpenCodeApp() {
       onReconnect: () => {
         // Los deltas son efímeros: al reconectar se resincroniza desde la API.
         if (client && sessionRef.current) {
-          void loadMessages(client, sessionRef.current.id).catch(() => undefined);
+          const id = sessionRef.current.id;
+          void loadMessages(client, id).catch(() => undefined);
+          // Un formulario o un permiso pendiente puede haberse emitido sin nosotros.
+          void listSessionForms(client, id)
+            .then(setForms)
+            .catch(() => undefined);
         }
         refreshList();
       },
@@ -962,6 +997,41 @@ export default function OpenCodeApp() {
     },
     [client, activeModel, directory, showNotice],
   );
+
+  /** Responde el formulario de cabeza y lo quita de la cola. */
+  const replyCurrentForm = useCallback(
+    async (answer: OcFormAnswer) => {
+      const current = forms[0];
+      if (!client || !current || formBusy) return;
+      setFormBusy(true);
+      setFormError(null);
+      try {
+        await replyForm(client, current.sessionID, current.id, answer);
+        setForms((previous) => previous.filter((item) => item.id !== current.id));
+      } catch (cause) {
+        setFormError(String((cause as Error)?.message ?? cause));
+      } finally {
+        setFormBusy(false);
+      }
+    },
+    [client, forms, formBusy],
+  );
+
+  /** Cancela el formulario (el modelo recibe que no hubo respuesta). */
+  const cancelCurrentForm = useCallback(async () => {
+    const current = forms[0];
+    if (!client || !current || formBusy) return;
+    setFormBusy(true);
+    setFormError(null);
+    try {
+      await cancelForm(client, current.sessionID, current.id, "cancelado desde PI // HARNESS");
+      setForms((previous) => previous.filter((item) => item.id !== current.id));
+    } catch (cause) {
+      setFormError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setFormBusy(false);
+    }
+  }, [client, forms, formBusy]);
 
   /** `/comando argumentos` → callback del servidor (no pasa por el modelo). */
   const runCommandAction = useCallback(
@@ -1245,6 +1315,18 @@ export default function OpenCodeApp() {
           </div>
         </div>
       </main>
+
+      {forms[0] && (
+        <FormDialog
+          form={forms[0]}
+          position={1}
+          total={forms.length}
+          busy={formBusy}
+          error={formError}
+          onReply={(answer) => void replyCurrentForm(answer)}
+          onCancel={() => void cancelCurrentForm()}
+        />
+      )}
 
       {permissions[0] && (
         <PermissionDialog
