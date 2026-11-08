@@ -204,7 +204,9 @@ Módulo nuevo `src-tauri/src/opencode.rs` (resolver binario, spawn, handshake, d
 
 #### Empaquetado mientras la bandera esté apagada
 
-El binario de opencode entra como `externalBin` **solo** en un conf de variante: `src-tauri/tauri.opencode.conf.json` (merge patch; los arrays se **reemplazan**, así que debe repetir `["binaries/node", "binaries/opencode"]`). Así `main` sigue publicando paquetes sin el binario extra y la rama produce un artefacto de prueba con él. `scripts/fetch-opencode.mjs` descarga + verifica SHA-256 + sello (patrón de `linux-fetch-node.mjs`).
+El binario de opencode entra como `externalBin` **solo** en un conf de variante: `src-tauri/tauri.opencode.conf.json` (merge patch; los arrays se **reemplazan**, así que debe repetir `["binaries/node", "binaries/opencode"]`). Así `main` sigue publicando paquetes sin el binario extra y la rama produce un artefacto de prueba con él.
+
+> **Superado (2026-11-08, D-V14):** al integrar la rama en `main` el binario va **siempre dentro** (`externalBin` en `tauri.conf.json` y en `tauri.macos.conf.json`) y el conf de variante se eliminó. Ver `docs/plan-opencode-v2.md` §20. `scripts/fetch-opencode.mjs` descarga + verifica SHA-256 + sello (patrón de `linux-fetch-node.mjs`).
 
 Restricciones de empaquetado (rev. 4):
 - `externalBin` vive en la **raíz de `bundle`** de `tauri.conf.json`, no en `bundle.linux` (como dice AGENTS.md hoy). El patch debe tocar `bundle.externalBin`.
@@ -575,7 +577,7 @@ Cada fase deja la app arrancable y verificable. Esfuerzo: S ≤ 1 d, M 2–3 d, 
 | **D-O13** | Credenciales en UI | (a) mostrar solo metadatos (label, tipo, integración); (b) mostrar el secreto con "revelar" | **(a)**: `GET /api/credential` devuelve el secreto; no pintarlo evita fugas por captura |
 | **D-O14** | Puerto de desarrollo | 1422 (1420 y 1421 ocupados) | **1422** con `strictPort`, cambiado en `build.devUrl` (patch) y en `vite.config.ts` a la vez (§3.4) |
 | **D-O15** | Cuándo se extrae la interfaz `Engine` | (a) antes de empezar (refactor grande de `App.tsx`); (b) **después** de que el shell de opencode funcione | **(b)**: extraer la interfaz de dos implementaciones reales es más seguro que adivinarla; (a) son 3–5 días de refactor con riesgo sobre lo que ya funciona |
-| **D-O16** | Empaquetado mientras la bandera esté apagada | (a) meter `binaries/opencode` en `tauri.conf.json` desde el principio; (b) **conf de variante** `tauri.opencode.conf.json` solo para builds de la rama | **(b)**: las releases de `main` no engordan ni cambian |
+| **D-O16** | Empaquetado mientras la bandera esté apagada | (a) meter `binaries/opencode` en `tauri.conf.json` desde el principio; (b) **conf de variante** `tauri.opencode.conf.json` solo para builds de la rama | **(b)**: las releases de `main` no engordan ni cambian. **Superada por D-V14** al integrar: el binario va dentro (`.deb` ~172 MB) |
 | **D-O17** | Selección de motor | (a) solo variable de entorno de build; (b) **`localStorage` + `VITE_ENGINE`** | **(b)**: permite probar los dos motores con el mismo binario de dev, sin rebuild |
 | **D-O18** | Aislamiento de datos (BD y credenciales) | (a) BD compartida por defecto (XDG): sesiones y login compartidos con la TUI y la app oficial; (b) `OPENCODE_DB` propio de la app: sesiones y credenciales separadas, hay que reconectar cada proveedor; (c) `XDG_DATA_HOME` propio: aísla también el resto del estado de opencode | **Decidir con el usuario antes de O0b.** Recomendación **(a)** para v1: reutiliza login y sesiones sin fricción, y las sesiones de la app aparecen en la TUI. (b) o (c) solo si se quiere separar. El nombre de la BD depende del canal (`database-path.ts`) |
 | **D-O19** | Parada del servidor | (a) `start_kill()` (SIGKILL, como el sidecar de Pi hoy); (b) cerrar stdin → espera de 3 s → `killpg` | **(b)**: cierre limpio con SQLite WAL y espera corta; (a) corta escrituras en curso |

@@ -1,10 +1,11 @@
 # PI // HARNESS
 
 Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) y **macOS 11+**
-(Apple Silicon e Intel) que proporciona un harness gráfico minimalista para el
-**Pi coding agent**. Integra directamente el core nativo
-`@earendil-works/pi-coding-agent@1.5.0` dentro de una app **Tauri v2**
-(Rust + WebKitGTK en Linux, WKWebView en macOS), con UI oscura industrial.
+(Apple Silicon e Intel) que proporciona un harness gráfico minimalista para agentes de
+código. Integra el core nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app
+**Tauri v2** (Rust + WebKitGTK en Linux, WKWebView en macOS), con UI oscura industrial, y
+lleva un **segundo motor** — [opencode](https://opencode.ai) — conmutable en caliente desde
+la cabecera del sidebar.
 
 ## Características
 
@@ -42,6 +43,12 @@ Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) y **macOS
   - con el agente ocupado, escribir envía un **STEER** (interrumpe el turno actual y redirige)
   - `ABORTAR` → `session.abort()`
 - **Estado del runtime**: modelo activo, nivel de thinking, ID de sesión, busy/idle.
+- **Segundo motor: opencode** (conmutador `pi | opencode` bajo el título): chat propio con
+  streaming SSE, permisos, cola/steer, **modelos gratis** de OpenCode Zen, variantes
+  («thinking»), ficha de sesión, paleta `/` de comandos y skills, compactación, shell `!`,
+  **terminal PTY** integrada (xterm), **formularios** del agente, **diff y revert** por turno,
+  **proveedores y login** (API key probada antes de guardar, OAuth con device code),
+  **subagentes** y **agentes** (`build`/`plan`), estado de **MCP** y **worktrees** del proyecto.
 
 ## Arquitectura
 
@@ -72,6 +79,10 @@ Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) y **macOS
 - Los comandos que (re)crean sesión (`pi_init`, `pi_new_session`, `pi_open_session`)
   **bloquean hasta el evento `ready`** del sidecar y devuelven su payload (diseño
   determinista, sin races de eventos). El bus de eventos se usa solo para streaming.
+- **opencode no es una librería**: Rust lanza `opencode serve --stdio --port 0` como proceso
+  hijo (handshake `{"url": …}`, contraseña generada por la app) y **React habla HTTP + SSE**
+  con él. El shell de opencode vive en `src/opencode/` y se carga con `React.lazy`, así que
+  el chunk de Pi no crece. Solo un motor está vivo a la vez.
 
 ### Protocolo JSON/stdio
 
@@ -104,8 +115,11 @@ npm install                 # deps JS (incluye @earendil-works/pi-coding-agent)
 npm run tauri-dev           # build del sidecar + tauri dev (Vite en :1421)
 ```
 
-En macOS, antes del primer `tauri dev` o build, ejecuta `node scripts/macos-fetch-node.mjs`
-(descarga el Node que va dentro de la app).
+Antes del primer `tauri dev`/build hacen falta los binarios que el bundle mete dentro
+(`externalBin`): el Node oficial (`node scripts/linux-fetch-node.mjs` en Linux,
+`node scripts/macos-fetch-node.mjs` en macOS) y el de opencode
+(`node scripts/fetch-opencode.mjs`, idempotente y con SHA-256). Los scripts de build de
+producción ya los preparan solos.
 
 Otros comandos:
 
@@ -141,7 +155,8 @@ scripts/macos-build.sh                              # universal: .app + .dmg
 TARGET=aarch64-apple-darwin scripts/macos-build.sh  # solo arm64
 ```
 
-El Node oficial (22.23.4) va dentro de la app y se verifica por SHA-256. La firma es ad hoc
+El Node oficial (22.23.4) y el binario de **opencode** van dentro de la app (`.deb` ~172 MB y
+`.AppImage` ~240 MB en x86_64), y se verifican por SHA-256. La firma es ad hoc
 (uso propio): distribuir a terceros exige Developer ID y notarización (diferido, ver
 `docs/plan-macos.md`).
 

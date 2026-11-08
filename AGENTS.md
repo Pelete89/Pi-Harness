@@ -1,7 +1,7 @@
 # PROJECT KNOWLEDGE BASE
 
 **Generated:** 2026-11-05
-**Actualizado:** 2026-11-08 — **segundo motor opencode (rama `opencode`)**: andamiaje O0a (selector de motor, split de tipos, `lib/platform.ts`, `ToolCard` con estado `streaming`, módulo Rust vacío). Antes: login de proveedores (H1), render del chat (fases 0–7), export (N1), búsqueda (N2), tema (N4), tamaño de fuente; N3 (editar/reenviar) pendiente.
+**Actualizado:** 2026-11-08 — **segundo motor opencode integrado en `main`** (antes rama `opencode`, ya fusionada): engine completo (chat, permisos, composer, modelos gratis, thinking, ficha, `/`, compactar, shell `!`, **terminal PTY**, **formularios**, **diff/revert**, **proveedores/login**, **subagentes/agentes/MCP** y **worktrees**), conmutable desde la cabecera del sidebar y **empaquetado dentro del binario**. Antes: login de proveedores de Pi (H1), render del chat (fases 0–7), export (N1), búsqueda (N2), tema (N4), tamaño de fuente; N3 (editar/reenviar) pendiente.
 
 Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-login.md` (proveedores/credenciales), `docs/plan-opencode.md` (segundo motor opencode; **leer antes de tocar `src/opencode/`**), `docs/plan-opencode-v2.md` (lo que queda fuera de v1: ficha, diff/revert, skills/comandos, compactación, PTY, proveedores, empaquetado), `docs/plan-modelos-opencode.md` (por qué los modelos gratis de Zen solo funcionan desde opencode), `docs/plan-nuevas-funciones.md` (lo siguiente de Pi, sin implementar) y este archivo (arquitectura y trampas).
 
@@ -32,7 +32,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   ├── stage-sidecar.mjs       # copia el sidecar y las deps de Pi a src-tauri/sidecar/ (lo llama build-sidecar)
 │   ├── macos-fetch-node.mjs    # Node oficial 22.23.4 por arquitectura → src-tauri/binaries/ (+ lipo)
 │   ├── linux-fetch-node.mjs    # Node oficial 22.23.4 por arquitectura → src-tauri/binaries/ (x64+arm64)
-│   ├── fetch-opencode.mjs      # release pineada de opencode + SHA256SUMS → src-tauri/binaries/ (rama `opencode`)
+│   ├── fetch-opencode.mjs      # release pineada de opencode + SHA256SUMS → src-tauri/binaries/ (va en el paquete)
 │   ├── macos-build.sh          # macOS: PATH fijo + Node empaquetado + tauri build universal (--opencode: + binario)
 │   ├── linux-build.sh          # Ubuntu: PATH de cargo + shim GNU de cp + build-node + tauri build (--opencode: idem)
 │   └── release.sh              # compila y publica la release en la plataforma actual (ver NOTES)
@@ -43,7 +43,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   ├── types/
 │   │   ├── ui.ts               # compartido: UiMessage, ToolState, ModelInfo, SessionStatsPayload, EngineStatus
 │   │   └── pi.ts               # protocolo de Pi: PiEvent, ReadyPayload, TranscriptEntry, Auth*
-│   ├── opencode/               # SEGUNDO MOTOR (rama `opencode`): shell, lib/{api,events}.ts
+│   ├── opencode/               # SEGUNDO MOTOR: shell + lib/ (api, events, adapters, pty, diff, integrations…)
 │   ├── utils.ts                # timeAgo, hhmm/fullDate, toolSummary, copyToClipboard, READ_COLUMN
 │   ├── index.css               # Tailwind + estilos base (dark-only)
 │   ├── lib/
@@ -70,7 +70,6 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
     ├── Cargo.toml              # tauri 2, tokio, tauri-plugin-dialog 2.8, tauri-plugin-opener 2.7
     ├── tauri.conf.json         # devUrl :1421, ventana 1280×820, bundle deb+appimage, resources sidecar/
     ├── tauri.macos.conf.json   # solo macOS: app+dmg, icns, externalBin node, firma ad hoc, macOS 11+
-    ├── tauri.opencode.conf.json # variante de la rama: externalBin node + opencode (solo con --opencode)
     ├── Info.plist              # solo macOS: permisos TCC de Escritorio, Documentos y Descargas
     ├── build.rs
     ├── capabilities/default.json # core:default para la ventana main
@@ -79,13 +78,13 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
     ├── sidecar/                # GENERADO (ignorado): pi-bridge + node_modules de Pi (stage-sidecar.mjs)
     └── src/
         ├── main.rs             # bin entry → pi_harness_lib::run()
-        ├── opencode.rs         # segundo motor (rama `opencode`): proceso y ciclo de vida (O0a: solo el módulo)
+        ├── opencode.rs         # segundo motor: proceso `serve --stdio`, handshake, resolución del binario
         └── lib.rs              # Bridge + comandos pi_*, resolución de Node, PATH, diálogos, RunEvent::Exit
 ```
 
-## SEGUNDO MOTOR (rama `opencode`)
+## SEGUNDO MOTOR (opencode, integrado en `main`)
 
-La app puede llevar **dos motores**: Pi (el de siempre, por defecto) y **opencode** (servidor HTTP + SSE, no una librería). El segundo se está construyendo en la rama `opencode` según `docs/plan-opencode.md`; el plan es la referencia y este bloque solo resume las reglas que no se pueden romper.
+La app lleva **dos motores**: Pi (el de siempre, por defecto) y **opencode** (servidor HTTP + SSE, no una librería). El segundo se construyó en la rama `opencode` (fusionada en `main` el 2026-11-08) siguiendo `docs/plan-opencode.md` y `docs/plan-opencode-v2.md`; esos planes son la referencia y este bloque solo resume las reglas que no se pueden romper.
 
 **Cómo se enciende** (por defecto, apagado):
 
@@ -102,7 +101,7 @@ La app puede llevar **dos motores**: Pi (el de siempre, por defecto) y **opencod
 
 **Rust**: `src-tauri/src/opencode.rs` es independiente del `Bridge` de Pi (no comparte estado y **no hace HTTP**: el health y la API los llama React). En O0b llegan `oc_start`/`oc_stop` con: binario resuelto por `OPENCODE_BIN` → junto al ejecutable → `src-tauri/binaries/opencode-<triple>` → PATH; `serve --stdio` con `OPENCODE_PASSWORD` generado en Rust; handshake `{"url"}` leído de stdout; drenaje de stdout y stderr; `stdin` **abierto** (cerrarlo es la orden de salida); parada en orden (stdin → espera 3 s → `killpg`), nunca `start_kill()` directo; `RunEvent::Exit` para el hijo. El password no se registra nunca.
 
-**Empaquetado**: `externalBin` va en la **raíz de `bundle`** (no en `bundle.linux`), y en un conf de variante (`src-tauri/tauri.opencode.conf.json`) para que las releases de `main` no engordan mientras la bandera esté apagada. El binario se busca junto al ejecutable (`usr/bin/opencode`), no en `resource_dir()`.
+**Empaquetado**: `externalBin` va en la **raíz de `bundle`** (no en `bundle.linux`) e incluye **`binaries/node` y `binaries/opencode`** en `tauri.conf.json` **y** en `tauri.macos.conf.json` (los arrays se reemplazan). El binario de opencode va **dentro** (decisión del usuario): `.deb` ~172 MB y `.AppImage` ~240 MB en x86_64. Se busca junto al ejecutable (`usr/bin/opencode`), no en `resource_dir()`.
 
 **Modelos gratis**: el gateway de opencode solo sirve su cuota gratuita a su propio cliente (medido; ver `docs/plan-modelos-opencode.md`). Por eso los modelos gratis **no** se pueden usar desde Pi con un `models.json` y sí desde el shell de opencode. En v1 de la rama: solo modelos `cost = 0` del proveedor `opencode`, leídos de `GET /api/model`.
 
@@ -119,12 +118,12 @@ La app puede llevar **dos motores**: Pi (el de siempre, por defecto) y **opencod
 | Run (dev) | `npm run tauri-dev` (build-sidecar + `tauri dev`) |
 | Typecheck | `npx tsc --noEmit` |
 | Build (frontend) | `npm run build` (`tsc && vite build`) |
-| Build (production, Linux) | `scripts/linux-build.sh` (PATH de cargo + shim GNU `cp` + `build-node` + `tauri build` → deb/appimage); `--bundles deb` para solo el .deb; `--opencode` añade el binario del segundo motor (merge patch de `tauri.opencode.conf.json`). `npm run tauri-build` equivalente, pero sin los arreglos (ver NOTES) |
+| Build (production, Linux) | `scripts/linux-build.sh` (PATH de cargo + shim GNU `cp` + `build-node` + `tauri build` → deb/appimage); `--bundles deb` para solo el .deb; el binario del segundo motor va siempre (fetch + `externalBin`). `npm run tauri-build` equivalente, pero sin los arreglos (ver NOTES) |
 | Check (Rust) | `cd src-tauri && cargo check` |
 | Regenerate icon | `npm run gen-icon` |
 | Node empaquetado (macOS) | `node scripts/macos-fetch-node.mjs` (una vez; lo necesitan `tauri dev` y `tauri build`) |
 | Node empaquetado (Linux) | `npm run build-node` (`scripts/linux-fetch-node.mjs`; lo corre `scripts/linux-build.sh` antes de `tauri build`) |
-| Binario de opencode (rama `opencode`) | `npm run fetch-opencode` (`scripts/fetch-opencode.mjs`: release pineada + `SHA256SUMS` → `src-tauri/binaries/opencode-<triple>`) |
+| Binario de opencode (va en el paquete) | `npm run fetch-opencode` (`scripts/fetch-opencode.mjs`: release pineada + `SHA256SUMS` → `src-tauri/binaries/opencode-<triple>`) |
 | QA del motor opencode | `QA_URL=http://127.0.0.1:4995 QA_PASSWORD=pw npm run qa-opencode` (contra un `opencode serve` desechable; ver `scripts/qa-opencode.mjs`) |
 | Run (dev, segundo motor) | `npm run tauri-dev-opencode` (`VITE_ENGINE=opencode tauri dev`; sin compilar el sidecar de Pi) |
 | Build (production, macOS) | `scripts/macos-build.sh` (universal, .app + .dmg); `TARGET=aarch64-apple-darwin scripts/macos-build.sh` para arm64 |
@@ -226,7 +225,7 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Node empaquetado y PATH (macOS, D-M3/D-M4/D-M9)**: `resolve_node` busca en este orden `PI_NODE_BIN` → Node empaquetado junto al ejecutable (`Contents/MacOS/node` en macOS, `usr/bin/node` en el `.deb`/`.AppImage`, fijado en `EXE_DIR` al arrancar) → `src-tauri/binaries/node-<triple>` (dev) → directorios del PATH del sidecar → rutas típicas. Exige `node -v` ≥ 22.19 (límite de 20 s, porque la primera ejecución de un binario recién creado tarda varios segundos). Cada candidato rechazado deja `se descarta` en el log. El sidecar recibe el PATH de `$SHELL -lic` (con marcadores, para leer `~/.zshrc`, donde está p. ej. `~/.pi/agent/bin` con `rg`) más los directorios de Homebrew y del sistema. Así el agente ve `git`, `rg` y `npm` aunque la app se abra desde el Dock.
 * **Node empaquetado en Linux (Opción C, 2026-11-07)**: en Linux **no** se depende de `nodejs` de los repos (en Ubuntu 22.04/24.04/24.10 es < 22.19 y Pi lo rechaza). Se empaqueta el Node oficial 22.23.4 (x64 + arm64) en `src-tauri/binaries/` con `scripts/linux-fetch-node.mjs` (verifica SHA-256 contra SHASUMS256.txt, idempotente por sello). `externalBin: ["binaries/node"]` en la **raíz de `bundle`** de `tauri.conf.json` hace que Tauri copie el binario junto al ejecutable (`usr/bin/node` en el paquete). El `.deb` lleva `Conflicts: nodejs` (no `Depends: nodejs`) para evitar conflicto de archivos si el usuario ya tiene el paquete `nodejs` instalado; `Depends` solo trae `libwebkit2gtk-4.1-0, libgtk-3-0` (auto-detectados). El `.AppImage` es autónomo (no tiene `Depends`). `scripts/linux-build.sh` corre `npm run build-node` antes de `tauri build`. El binario x86_64 se stripea (`strip`) para reducir el `.deb`; el arm64 necesita `aarch64-linux-gnu-strip` (no siempre disponible). Verificado: dev resuelve `src-tauri/target/debug/node` (v22.23.4); `.deb` de 57 MB con node stripeado.
 * **Binarios generados**: `src-tauri/binaries/` (Node por arquitectura) y `src-tauri/sidecar/` (staging de Pi) no se versionan. `tauri-build` exige los ficheros de `externalBin`: en macOS, `scripts/macos-fetch-node.mjs`; en Linux, `scripts/linux-fetch-node.mjs` (lo corre `scripts/linux-build.sh`). `externalBin: ["binaries/node"]` vive en la **raíz de `bundle`** de `tauri.conf.json` (aplica a .deb y .AppImage): en macOS el Node va en `Contents/MacOS/node` (en `tauri.macos.conf.json`), y en Linux va junto al ejecutable (`usr/bin/node` en el paquete).
-* **Configuración por plataforma**: `tauri.<plataforma>.conf.json` se fusiona con JSON Merge Patch. Los arrays (`targets`, `icon`, `externalBin`, `resources`) se **reemplazan**, no se suman: hay que repetirlos completos en el archivo de plataforma. `externalBin` está en la raíz de `bundle` en `tauri.conf.json`; macOS lo tiene en su propio conf. La variante de la rama (`src-tauri/tauri.opencode.conf.json`) repite el array completo.
+* **Configuración por plataforma**: `tauri.<plataforma>.conf.json` se fusiona con JSON Merge Patch. Los arrays (`targets`, `icon`, `externalBin`, `resources`) se **reemplazan**, no se suman: hay que repetirlos completos en el archivo de plataforma. `externalBin` está en la raíz de `bundle` en `tauri.conf.json`; macOS lo tiene en su propio conf. Ambos confs repiten el array completo con `node` y `opencode`.
 * **Firma en uso propio**: `signingIdentity: "-"` (ad hoc) y `hardenedRuntime: false` (D-M11). Con *hardened runtime* activo, la *library validation* impide cargar el `.node` de `pi-tui` sin la misma firma de equipo. La firma de distribución y la notarización (M4) están diferidas.
 * **No automatizar el teclado en la app con sesiones reales**: la app restaura la última sesión al arrancar y un Return envía el prompt al modelo de esa sesión. Para pruebas de UI usa una carpeta y una sesión de prueba, o hazlas a mano.
 * **Simular el arranque desde el Dock**: `env -i HOME="$HOME" /usr/bin/open "<ruta>/Pi Harness.app"` lanza la app con el entorno mínimo de launchd; `ps -Ewwo command= -p <pid>` muestra su entorno. Para salir: `osascript -e 'tell application "Pi Harness" to quit'` (⌘Q). Para cerrar la ventana, System Events (`process "pi-harness"`, necesita permiso de accesibilidad); la app no es scriptable para cerrar ventanas.

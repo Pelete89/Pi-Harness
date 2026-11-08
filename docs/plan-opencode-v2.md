@@ -597,3 +597,12 @@ Petición del usuario antes de integrar en `main`.
 - **Retirada** la entrada del menú `⋮`: `OptionsMenu` ya no acepta `onSwitchEngine` ni `engineLabel` (y se fue el icono `Cpu`). El menú queda con búsqueda, exportar, ajustes y tema.
 - Los handlers no cambian de sitio: Pi hace `pi.shutdown()` → `saveEngine("opencode")` → recarga; opencode hace `oc_stop` → `saveEngine("pi")` → recarga. El botón «volver a pi» de la pantalla de error del shell de opencode se mantiene (es otra ruta).
 - El atajo de dev `Ctrl+Shift+E` sigue existiendo.
+
+---
+
+## 22. Integración en `main` (2026-11-08)
+
+- `main` estaba **1 commit por delante** de `origin/main` (`27f0ad8`, planes) y contenía todo el historial de la rama → **fast-forward** de `opencode` (`8009f36`) sobre `main`, sin merge commit y sin conflictos.
+- Verificado en `main`: `npx tsc --noEmit`, `npm run build` (chunk de opencode aparte, `xterm` como chunk diferido) y `cargo check`.
+- Documentación al día: `README.md` (dos motores, conmutador, binarios necesarios en dev y tamaños del paquete), `AGENTS.md` (estado, `externalBin` sin conf de variante, ubicación del conmutador) y D-O16 marcada como **superada por D-V14** en `docs/plan-opencode.md`.
+- **Pendiente**: publicar release (`release.sh --version X.Y.Z` en `main`), decidiendo si se avisa del salto de tamaño (57 → ~172 MB el `.deb`).
