@@ -71,6 +71,8 @@ export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   query?: Query;
   body?: unknown;
+  /** Cabeceras extra (p. ej. `x-opencode-ticket: 1` para el ticket del PTY). */
+  headers?: Record<string, string>;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -84,7 +86,7 @@ export class OcClient {
   }
 
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { method = "GET", query, body, signal, timeoutMs = 20_000 } = options;
+    const { method = "GET", query, body, headers, signal, timeoutMs = 20_000 } = options;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onAbort = () => controller.abort();
@@ -97,6 +99,7 @@ export class OcClient {
           Authorization: `Basic ${basicToken(this.password)}`,
           Accept: "application/json",
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...headers,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,

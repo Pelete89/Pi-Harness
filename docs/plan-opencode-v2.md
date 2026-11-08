@@ -35,7 +35,7 @@ Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
 | V3 skills y comandos `/` | ✅ hecha | §10 |
 | V4 compactación | ✅ hecha | §11 |
 | V5A shell `!` | ✅ hecha | §11 |
-| V5B terminal PTY | ⬜ pendiente | §2 |
+| V5B terminal PTY | ✅ hecha | §16 |
 | V6 proveedores/login | ⬜ pendiente | §2 |
 | V7 worktrees/MCP/subagentes | ⬜ pendiente | §2 |
 | V8 empaquetado/publicación | ⬜ pendiente | §2 |
@@ -447,3 +447,32 @@ Con esto, tras compactar la barra **baja** (el siguiente `step.ended` trae el pr
 **Desviación consciente** del plan: no hay chip por turno en el hilo; el panel muestra el **último turno** (el servidor diffea desde el mensaje de usuario más reciente). Navegar turnos queda para después.
 
 **Verificado**: parser y totales con un patch sintético; `getDiff` contra sesiones reales (5 ok y 3 `LocationNotFoundError` de sesiones cuyo directorio ya no existe, con mensaje traducido); `stageRevert(files:false)` y `clearRevert` sobre una sesión con hilo real (sin tocar disco). **`files: true` no se ha probado todavía**: hacerlo solo en un repo de prueba (`/tmp`).
+
+---
+
+## 16. V5B — Terminal PTY: hecha (2026-11-08)
+
+**Contrato comprobado** (leyendo `packages/server/src/handlers/pty.ts` y `packages/core/src/pty/protocol.ts` de la 2.2.5):
+
+| Pieza | Detalle |
+|---|---|
+| `GET /api/pty` | `{location, data: Pty[]}` |
+| `POST /api/pty` | `{command?, args?, cwd?, title?, env?}` → `Pty`. Sin `command` el servidor usa el **shell de login** de su config; `cwd` por defecto = location |
+| `PUT /api/pty/:id` | `{title?, size:{rows,cols}}` → `Pty` |
+| `DELETE /api/pty/:id` | 204 |
+| `POST /api/pty/:id/connect-token` | exige la cabecera **`x-opencode-ticket: 1`** (fuerza preflight) y origen permitido → `{ticket, expires_in}` |
+| `GET /api/pty/:id/connect?ticket=…&cursor=…` | **WebSocket**; el ticket **se consume** (uno por conexión) |
+
+**Protocolo del WebSocket**: la salida son **trozos UTF-8 crudos**; además llega un **frame de control** `0x00` + JSON `{cursor}` (cursor absoluto de la reproducción, para reanudar con `?cursor=`). La entrada es texto crudo que se escribe en el PTY. El `cursor` inicial `-1` pide reproducción completa desde el principio.
+
+**Origen**: el servidor acepta `http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost` y `http://localhost:*` (`packages/server/src/cors.ts`), o sea que el ticket se puede pedir desde la webview en dev y en producción; el `WebSocket` del navegador no puede mandar cabeceras, y no le hace falta (el ticket va en la query).
+
+**Implementación**:
+- `src/opencode/lib/pty.ts`: `listPtys`, `createPty`, `resizePty`, `removePty`, `createPtyTicket`, `openPtySocket` (pide ticket, abre WS, descarta los frames `0x00`, decodifica UTF-8 con `TextDecoder` y espera al `open` antes de devolver el `send`) y `describePtyError` (`PtyNotFoundError`/`ForbiddenError` traducidos).
+- `src/opencode/PtyPanel.tsx`: cajón inferior (45 %) dentro del contenedor del chat. Crea un PTY **por apertura** con `cwd` = directorio de la sesión, monta `@xterm/xterm` 6 **con `import()` dinámico** (chunk aparte, 83 kB gzip, solo al abrir) y `@xterm/addon-fit`; `onData` del terminal → `socket.send`, salida → `term.write`. `ResizeObserver` → `fit()` + `PUT size` con antirrebote de 250 ms. **Al cerrar (o cambiar de sesión, `key={session.id}`) cierra el socket y `DELETE` del PTY**, y al desmontar por cierre de la app el servidor muere con el proceso. Botones: reiniciar (recrea) y cerrar.
+- `OcClient.request` acepta `headers` (lo necesita el ticket).
+- Botón **«terminal»** en la cabecera de la sesión (junto a «cambios»), resaltado mientras está abierta.
+
+**Verificado** (servidor desechable con copia de la BD, 13 PASS): utilidades `wsUrlFor` y errores; crear PTY con `cwd` propio (`/bin/bash -l`, pid>0) y verlo en `listPtys`; ticket **sin** cabecera → 403 y **con** cabecera → ticket; conexión WS real con `echo hola$((1+1))` → `hola2` en la salida y meta frame con `cursor=0`; `PUT size`; cierre del socket y `DELETE` (después `GET` → 404 `PtyNotFoundError`).
+
+**Pendiente de probar a mano**: el render de xterm en WebKitGTK (colores, `fit()` al abrir y al arrastrar el sidebar) y que no queden procesos al cerrar la app con la terminal abierta.

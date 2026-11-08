@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { FileDiff, RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
+import { FileDiff, RefreshCw, RotateCcw, Shield, Square, TerminalSquare } from "lucide-react";
 import OptionsMenu from "../components/OptionsMenu";
 import SettingsDialog from "./SettingsDialog";
 import { exportJson, exportMarkdown, suggestedFileName } from "../lib/export";
@@ -39,6 +39,7 @@ import Chat from "../components/Chat";
 import Composer from "./Composer";
 import SessionInfoPanel from "./SessionInfoPanel";
 import DiffPanel from "./DiffPanel";
+import PtyPanel from "./PtyPanel";
 import FormDialog from "./FormDialog";
 import PermissionDialog from "./PermissionDialog";
 import PermissionsPanel from "./PermissionsPanel";
@@ -280,6 +281,7 @@ export default function OpenCodeApp() {
    */
   const [contextTokens, setContextTokens] = useState<number | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
+  const [ptyOpen, setPtyOpen] = useState(false);
   const [diffs, setDiffs] = useState<OcFileDiff[]>([]);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
@@ -473,6 +475,7 @@ export default function OpenCodeApp() {
       setSession(next);
       setQueued([]);
       setForms([]);
+      setPtyOpen(false);
       replaceMessages([]);
       try {
         await loadMessages(client, next.id);
@@ -1360,7 +1363,13 @@ export default function OpenCodeApp() {
       <main className="flex min-w-0 flex-1 flex-col">
         {session ? (
           <>
-            <SessionHeader session={session} home={home} onShowDiff={() => void openDiff()} />
+            <SessionHeader
+              session={session}
+              home={home}
+              onShowDiff={() => void openDiff()}
+              terminalOpen={ptyOpen}
+              onToggleTerminal={() => setPtyOpen((value) => !value)}
+            />
             <div className="relative flex min-h-0 flex-1 flex-col">
               <Chat
                 messages={messages}
@@ -1369,6 +1378,13 @@ export default function OpenCodeApp() {
                 pinRequest={pinRequest}
                 searchRequest={searchRequest}
                 assistantLabel="OPENCODE"
+              />
+              <PtyPanel
+                key={session.id}
+                client={client}
+                directory={session.location?.directory ?? null}
+                open={ptyOpen}
+                onClose={() => setPtyOpen(false)}
               />
               <SessionInfoPanel
                 open={infoOpen}
@@ -1508,10 +1524,14 @@ function SessionHeader({
   session,
   home,
   onShowDiff,
+  terminalOpen,
+  onToggleTerminal,
 }: {
   session: OcSession;
   home: string | null;
   onShowDiff: () => void;
+  terminalOpen: boolean;
+  onToggleTerminal: () => void;
 }) {
   return (
     <div className="border-b border-zinc-800 px-4 py-2.5">
@@ -1527,6 +1547,16 @@ function SessionHeader({
           className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-500 transition hover:bg-zinc-900 hover:text-amber-400"
         >
           <FileDiff size={11} /> cambios
+        </button>
+        <button
+          type="button"
+          onClick={onToggleTerminal}
+          title="Terminal del proyecto (PTY del servidor)"
+          className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] transition hover:bg-zinc-900 ${
+            terminalOpen ? "text-amber-400" : "text-zinc-500 hover:text-amber-400"
+          }`}
+        >
+          <TerminalSquare size={11} /> terminal
         </button>
         <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
           {shortPath(session.location?.directory ?? "—", home)}
