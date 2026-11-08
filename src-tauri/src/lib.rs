@@ -31,6 +31,7 @@ use tokio::sync::{oneshot, Mutex, OnceCell};
 /// Segundo motor (opencode): `oc_start` / `oc_stop` y el ciclo de vida del
 /// servidor. Ver `opencode.rs` y `docs/plan-opencode.md` §3.3.
 mod opencode;
+mod pty;
 
 pub struct Bridge {
     child: Option<Child>,
@@ -341,8 +342,11 @@ async fn wait_ready(rx: oneshot::Receiver<Result<Value, String>>) -> Result<Valu
 async fn pi_init(
     app: AppHandle,
     bridge: State<'_, Arc<Mutex<Bridge>>>,
+    pty: State<'_, pty::PtyState>,
     workspace: String,
 ) -> Result<Value, String> {
+    // El terminal solo puede abrirse dentro del workspace (D-T7).
+    pty.set_root(&workspace);
     let path_env = sidecar_path().await;
     let (node, node_version) = resolve_node(&path_env).await?;
     let script = bridge_script(&app)?;
@@ -895,6 +899,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(Arc::new(Mutex::new(Bridge::new())))
         .manage(opencode::OcState::new())
+        .manage(pty::PtyState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -921,13 +926,18 @@ pub fn run() {
             pi_auth_logout,
             pi_auth_check_key,
             opencode::oc_start,
-            opencode::oc_stop
+            opencode::oc_stop,
+            pty::commands::pty_start,
+            pty::commands::pty_write,
+            pty::commands::pty_resize,
+            pty::commands::pty_stop
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
+            handle.state::<pty::PtyState>().stop_now();
             stop_sidecar(handle);
             // Solo hay un motor activo, pero parar los dos es idempotente y barato.
             let oc = handle.state::<opencode::OcState>();
