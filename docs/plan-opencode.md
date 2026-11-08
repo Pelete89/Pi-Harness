@@ -800,6 +800,9 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 3. **`EventSource` reintenta solo**: con una URL inválida (como el 400 de arriba) entra en bucle de reconexión; el backoff propio evita el martilleo, pero conviene validar la URL antes de suscribirse.
 4. **El binario pesa 241 MiB** (Bun compilado con web UI y snapshot de modelos): el empaquetado con `--opencode` es viable pero el paquete crece de forma notable; medir antes de publicar.
 5. **`pgrep -f "opencode serve"` no encuentra el proceso**: el ejecutable es `opencode-<triple>`, así que el patrón debe ser `opencode.* serve` (o mirar el hijo de la app).
+6. **El payload de la SSE va dentro de `data`**: los eventos son `{ id, type, data: { sessionID, assistantMessageID, … }, durable? }`. Leer `event.sessionID` en la raíz devuelve `undefined` (fue un bug real de O1: el indicador de «en ejecución» nunca se encendía).
+7. **No existe `session.status` en el stream público** (era del TUI). El estado de ejecución se deriva de los eventos durables: `session.execution.started` → en ejecución; `succeeded`/`failed`/`interrupted` → termina. `GET /api/session/active` da el estado inicial.
+8. **`Omit` sobre un tipo con índice `[key: string]: unknown` colapsa los miembros** (`OcMessage` en `sessions.ts`): al extenderlo, `content`/`text` se vuelven `unknown`. En `adapters.ts` los mensajes usan una base propia sin índice.
 
 ### O1 — Proyectos, sesiones y layout: hecha
 
@@ -812,3 +815,16 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 **Verificado contra un servidor real** (smoke con Node `--experimental-transform-types`, sin UI): `waitForServer`, `getLocation`, `createSession`, `listSessions` (con `search` y `archived`), `updateSession` (renombrar), `listProjects`, `activeSessions` y `deleteSession` — todo 200 y con las formas esperadas. `tsc` y `npm run build` limpios; el shell de opencode sigue en chunk aparte (21 kB).
 
 **Nota**: una sesión creada sin modelo explícito vuelve **sin `model`** (se fija en el primer turno). El selector de modelo es O5.
+
+### O2 — Render del chat y adaptador de eventos: hecha
+
+- `src/opencode/lib/adapters.ts`:
+  - `toUiMessages()`: `assistant.content` (razonamiento + texto + tools) → `UiTextMessage` (razonamiento en `thinking`) + una `UiToolMessage` por tool; `shell` → `UiCommandMessage`; `synthetic` → texto atenuado; `idle`/`compaction` no se pintan. Resultados truncados a **6000** caracteres con `resultTruncated`.
+  - `applyEvent()`: eventos durables (step/text/reasoning/tool/execution) sobre el hilo, localizando por `assistantMessageID` y por `id` de tool.
+  - Buffer de deltas (`pushStreamEvent` / `flushBuffer`): `session.text.delta`, `session.reasoning.delta` y `session.tool.input.delta` se acumulan y se vuelcan cada **100 ms** (mismo `STREAM_FLUSH_MS` que el shell de Pi). El input parcial se parsea a objeto al cerrar (`tool.input.ended`).
+- `components/Chat.tsx`: prop nueva `assistantLabel` (por defecto `PI`; el shell pasa `OPENCODE`). Nada más cambia.
+- `src/opencode/App.tsx`: `messages` + refs (`messagesRef`, buffer, sesión activa), carga del hilo al abrir (`GET …/message?order=asc&limit=200`), SSE con deltas al buffer, **resync al reconectar**, refresco de la ficha al cerrar turno y `SessionStats` (tokens/coste con la forma de Pi) bajo el chat.
+
+**Verificado con datos reales** (copia de la BD del usuario servida por un `opencode serve` temporal, sin tocar la original): una sesión de 47 mensajes → **84 `UiMessage`** (42 texto, 41 tools, 1 shell), 38 con razonamiento, 40 tools con resultado y **6 truncadas**. Simulación de turno en vivo: deltas de texto, `tool.input.*` (texto parcial → objeto), `tool.success` con `content` y fin de `streaming` en `step.ended`. `tsc` y build limpios (shell de opencode: 30,2 kB).
+
+**Nota**: una sesión con `text` vacío y solo razonamiento (turno con tools) se pinta como mensaje con razonamiento + tarjetas, igual que en Pi.

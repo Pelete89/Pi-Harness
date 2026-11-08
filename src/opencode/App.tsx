@@ -1,10 +1,16 @@
 /**
  * Shell del motor **opencode** (rama `opencode`).
  *
- * Fase O1: proyectos, sesiones y layout. El servidor lo arranca Rust
- * (`oc_start`); aquí se espera al health (`GET /api/info`), se cargan proyectos
- * y sesiones de la API y se pinta el sidebar compartido con el panel de la
- * sesión. **El chat llega en O2** (`Chat` + adaptadores de eventos).
+ * Fases hechas: O0b (sidecar + HTTP/SSE) y O1 (proyectos, sesiones y layout).
+ * **O2**: render del chat con el adaptador de eventos.
+ *
+ * Flujo del hilo:
+ *   1. al abrir una sesión, `GET /api/session/:id/message` → `toUiMessages()`;
+ *   2. la SSE aplica los eventos durables con `applyEvent()`;
+ *   3. los deltas (`text/reasoning/tool.input`) se acumulan en un buffer y se
+ *      vuelcan al estado cada 100 ms (`flushBuffer`), como hace el shell de Pi;
+ *   4. al reconectar la SSE se **resincroniza** desde la API: los deltas son
+ *      efímeros y se pierden.
  *
  * Reglas de esta carpeta:
  *   - **No importar** `src/App.tsx`, `src/lib/pi.ts` ni `src/types/pi.ts`.
@@ -13,18 +19,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Cpu, RotateCcw, Square } from "lucide-react";
+import { Cpu, RefreshCw, RotateCcw, Square } from "lucide-react";
 import { loadSidebarWidth, saveSidebarWidth } from "../lib/prefs";
 import { readEngine, saveEngine } from "../lib/engine";
 import { inTauri, pickFolder } from "../lib/platform";
-import type { EngineStatus } from "../types";
+import type { EngineStatus, SessionStatsPayload, UiMessage } from "../types";
+import Chat from "../components/Chat";
+import SessionStats from "../components/SessionStats";
 import Sidebar from "./Sidebar";
-import { OcClient, OcApiError, waitForServer, type ServerHandle, type ServerInfo } from "./lib/api";
-import { ago, fmtCost, fmtTokens, fullDate, shortPath } from "./lib/format";
+import { OcClient, waitForServer, type ServerHandle, type ServerInfo } from "./lib/api";
+import { fmtCost, shortPath } from "./lib/format";
 import {
   activeSessions,
   createSession,
   getLocation,
+  getSession,
+  listMessages,
   listProjects,
   listSessions,
   sessionLabel,
@@ -33,18 +43,30 @@ import {
   type OcProject,
   type OcSession,
 } from "./lib/sessions";
+import {
+  applyEvent,
+  eventPayload,
+  flushBuffer,
+  isStreamEvent,
+  newBuffer,
+  pushStreamEvent,
+  toUiMessages,
+  type StreamBuffer,
+} from "./lib/adapters";
 import { listenProcessExit, subscribe, type OcEvent } from "./lib/events";
 
 const EXPECTED_VERSION = "2.2.5";
 const PAGE_SIZE = 30;
+const MESSAGE_PAGE = 200;
 const DIRECTORY_KEY = "pi-harness:oc-directory";
+/** Igual que el shell de Pi: amortigua el re-parse del Markdown. */
+const STREAM_FLUSH_MS = 100;
 
 type Phase = "starting" | "ready" | "error";
 
 /**
  * Arranca el servidor. En Tauri lo hace Rust (`oc_start`); en el navegador se
- * usa un servidor ya levantado a mano vía `VITE_OC_URL` + `VITE_OC_PASSWORD`
- * (útil para desarrollar la UI sin la ventana).
+ * usa un servidor ya levantado a mano vía `VITE_OC_URL` + `VITE_OC_PASSWORD`.
  */
 async function startServer(): Promise<ServerHandle> {
   if (inTauri()) return invoke<ServerHandle>("oc_start");
@@ -56,7 +78,6 @@ async function startServer(): Promise<ServerHandle> {
   );
 }
 
-/** Para el servidor (solo tiene sentido en Tauri). */
 async function stopServerProcess(): Promise<void> {
   if (!inTauri()) return;
   await invoke("oc_stop");
@@ -98,7 +119,7 @@ function storeDirectory(directory: string): void {
   try {
     localStorage.setItem(DIRECTORY_KEY, directory);
   } catch {
-    // sin persistencia: se queda en memoria
+    // sin persistencia
   }
 }
 
@@ -116,11 +137,18 @@ export default function OpenCodeApp() {
   const [search, setSearch] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
   const [session, setSession] = useState<OcSession | null>(null);
+  const [messages, setMessages] = useState<UiMessage[]>([]);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
+  const [pinRequest, setPinRequest] = useState(0);
 
-  const abortRef = useRef<AbortController | null>(null);
+  const abortRef = useRef<AbortController>(); // noqa: se inicializa en start()
+  const sessionRef = useRef<OcSession | null>(null);
+  const messagesRef = useRef<UiMessage[]>([]);
+  const bufferRef = useRef<StreamBuffer>(newBuffer());
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const client = useMemo(
     () => (handle ? new OcClient(handle.url, handle.password) : null),
     [handle],
@@ -128,11 +156,51 @@ export default function OpenCodeApp() {
 
   const showNotice = useCallback((text: string) => {
     setNotice(text);
-    const timer = setTimeout(() => setNotice(null), 2_500);
-    return () => clearTimeout(timer);
+    setTimeout(() => setNotice((current) => (current === text ? null : current)), 2_500);
   }, []);
 
-  /** Carga proyectos + sesiones del directorio actual. */
+  // ---- Hilo de mensajes ---------------------------------------------------
+
+  const replaceMessages = useCallback((next: UiMessage[]) => {
+    messagesRef.current = next;
+    setMessages(next);
+  }, []);
+
+  const flush = useCallback(() => {
+    if (flushTimer.current) {
+      clearTimeout(flushTimer.current);
+      flushTimer.current = null;
+    }
+    const next = flushBuffer(messagesRef.current, bufferRef.current);
+    if (next !== messagesRef.current) replaceMessages(next);
+  }, [replaceMessages]);
+
+  const scheduleFlush = useCallback(() => {
+    if (flushTimer.current) return;
+    flushTimer.current = setTimeout(() => {
+      flushTimer.current = null;
+      const next = flushBuffer(messagesRef.current, bufferRef.current);
+      if (next !== messagesRef.current) replaceMessages(next);
+    }, STREAM_FLUSH_MS);
+  }, [replaceMessages]);
+
+  /** Carga (o recarga) el hilo de una sesión desde la API. */
+  const loadMessages = useCallback(
+    async (target: OcClient, sessionID: string, signal?: AbortSignal) => {
+      const page = await listMessages(target, sessionID, {
+        order: "asc",
+        limit: MESSAGE_PAGE,
+        signal,
+      });
+      bufferRef.current = newBuffer();
+      replaceMessages(toUiMessages(page.data));
+      setPinRequest((n) => n + 1);
+    },
+    [replaceMessages],
+  );
+
+  // ---- Proyectos y sesiones ----------------------------------------------
+
   const load = useCallback(
     async (target: OcClient, dir: string, term: string, signal?: AbortSignal) => {
       const [projectList, page] = await Promise.all([
@@ -156,7 +224,37 @@ export default function OpenCodeApp() {
     [],
   );
 
-  // Arranque: servidor → health → ubicación → proyectos y sesiones.
+  /** Refresca la ficha de la sesión abierta (coste/tokens tras un turno). */
+  const refreshSession = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!client || !current) return;
+    try {
+      const fresh = await getSession(client, current.id);
+      sessionRef.current = fresh;
+      setSession(fresh);
+      setSessions((previous) => previous.map((item) => (item.id === fresh.id ? fresh : item)));
+    } catch {
+      // si la sesión ya no existe, se deja como está
+    }
+  }, [client]);
+
+  const openSession = useCallback(
+    async (next: OcSession) => {
+      if (!client) return;
+      sessionRef.current = next;
+      setSession(next);
+      replaceMessages([]);
+      try {
+        await loadMessages(client, next.id);
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client, loadMessages, replaceMessages],
+  );
+
+  // ---- Arranque -----------------------------------------------------------
+
   const start = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -167,7 +265,9 @@ export default function OpenCodeApp() {
     setInfo(null);
     setHandle(null);
     setSessions([]);
+    sessionRef.current = null;
     setSession(null);
+    replaceMessages([]);
 
     try {
       const started = await startServer();
@@ -191,9 +291,9 @@ export default function OpenCodeApp() {
       setError(describeStartError(cause));
       setPhase("error");
     }
-    // `directory`/`search` se leen al arrancar a propósito: no reinician el servidor.
+    // `directory`/`search` se leen al arrancar a propósito (no reinician el servidor).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load]);
+  }, [load, replaceMessages]);
 
   useEffect(() => {
     void start();
@@ -218,7 +318,7 @@ export default function OpenCodeApp() {
     };
   }, []);
 
-  // Recargar sesiones cuando cambie el directorio o la búsqueda.
+  // Cambio de directorio o de búsqueda → recargar la lista.
   useEffect(() => {
     if (!client || phase !== "ready" || !directory) return;
     const controller = new AbortController();
@@ -229,17 +329,17 @@ export default function OpenCodeApp() {
     return () => controller.abort();
   }, [client, phase, directory, search, load]);
 
-  // SSE: estado de las sesiones y refresco de la lista.
+  // ---- SSE ----------------------------------------------------------------
+
   useEffect(() => {
     if (!handle || phase !== "ready") return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    const refresh = () => {
+
+    const refreshList = () => {
       if (refreshTimer) return;
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
-        if (client && directory) {
-          void load(client, directory, search).catch(() => undefined);
-        }
+        if (client && directory) void load(client, directory, search).catch(() => undefined);
       }, 400);
     };
 
@@ -247,53 +347,92 @@ export default function OpenCodeApp() {
       url: handle.url,
       password: handle.password,
       onEvent: (event: OcEvent) => {
-        switch (event.type) {
-          case "session.status": {
-            const id = typeof event.sessionID === "string" ? event.sessionID : null;
-            const status = event.status as { type?: string } | undefined;
-            if (!id) return;
+        // Deltas: al buffer (los vuelca el flush de 100 ms).
+        if (isStreamEvent(event.type)) {
+          pushStreamEvent(bufferRef.current, event);
+          scheduleFlush();
+          return;
+        }
+
+        const { type, data } = eventPayload(event);
+        const sessionID = data.sessionID ?? null;
+
+        // Estado de ejecución (busy): señales durables de abrir/cerrar turno.
+        if (type === "session.execution.started" && sessionID) {
+          setBusyIds((previous) => new Set(previous).add(sessionID));
+        }
+        if (
+          type === "session.execution.succeeded" ||
+          type === "session.execution.failed" ||
+          type === "session.execution.interrupted"
+        ) {
+          if (sessionID) {
             setBusyIds((previous) => {
               const next = new Set(previous);
-              if (status?.type === "busy" || status?.type === "retry") next.add(id);
-              else next.delete(id);
+              next.delete(sessionID);
               return next;
             });
-            return;
           }
-          case "session.created":
-          case "session.renamed":
-          case "session.archived":
-          case "session.deleted":
-            refresh();
-            return;
-          default:
-            return;
+          flush();
+          if (sessionID && sessionID === sessionRef.current?.id) {
+            void refreshSession();
+            refreshList();
+          }
+        }
+
+        if (
+          type === "session.created" ||
+          type === "session.renamed" ||
+          type === "session.archived" ||
+          type === "session.deleted"
+        ) {
+          refreshList();
+        }
+
+        // Eventos del hilo: solo los de la sesión abierta.
+        if (sessionID && sessionID !== sessionRef.current?.id) return;
+        const result = applyEvent(messagesRef.current, event);
+        if (result.changed) {
+          replaceMessages(result.messages);
+          // Un cierre de turno no debe esperar al flush periódico.
+          if (type === "session.tool.success" || type === "session.tool.failed") flush();
         }
       },
-      onReconnect: () => refresh(),
+      onReconnect: () => {
+        // Los deltas son efímeros: al reconectar se resincroniza desde la API.
+        if (client && sessionRef.current) {
+          void loadMessages(client, sessionRef.current.id).catch(() => undefined);
+        }
+        refreshList();
+      },
       onError: () => undefined,
     });
+
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       close();
+      if (flushTimer.current) {
+        clearTimeout(flushTimer.current);
+        flushTimer.current = null;
+      }
     };
-  }, [handle, phase, client, directory, search, load]);
+  }, [handle, phase, client, directory, search, load, flush, scheduleFlush, replaceMessages, refreshSession, loadMessages]);
 
-  const selectSession = useCallback((next: OcSession) => {
-    setSession(next);
-  }, []);
+  // ---- Acciones -----------------------------------------------------------
 
   const newSession = useCallback(async () => {
     if (!client || !directory) return;
     try {
       const created = await createSession(client, { directory });
       setSessions((previous) => [created, ...previous]);
+      sessionRef.current = created;
       setSession(created);
+      replaceMessages([]);
       showNotice("SESIÓN CREADA");
     } catch (cause) {
       setError(String((cause as Error)?.message ?? cause));
     }
-  }, [client, directory, showNotice]);
+  }, [client, directory, showNotice, replaceMessages]);
 
   const loadMore = useCallback(async () => {
     if (!client || !directory || !cursor || loadingMore) return;
@@ -321,8 +460,10 @@ export default function OpenCodeApp() {
     storeDirectory(dir);
     setSessions([]);
     setSession(null);
+    sessionRef.current = null;
+    replaceMessages([]);
     setSearch("");
-  }, []);
+  }, [replaceMessages]);
 
   const addProject = useCallback(async () => {
     try {
@@ -354,12 +495,67 @@ export default function OpenCodeApp() {
     window.location.reload();
   }, []);
 
+  const reloadThread = useCallback(() => {
+    if (client && sessionRef.current) void loadMessages(client, sessionRef.current.id);
+  }, [client, loadMessages]);
+
+  // ---- Derivados ----------------------------------------------------------
+
   const busy = busyIds.size > 0;
   const status: EngineStatus =
     phase !== "ready" ? (phase === "error" ? "error" : "starting") : busy ? "busy" : "idle";
 
+  const stats: SessionStatsPayload | null = useMemo(() => {
+    if (!session) return null;
+    let user = 0;
+    let assistant = 0;
+    let tools = 0;
+    for (const message of messages) {
+      if (message.kind === "tool") {
+        tools += 1;
+        continue;
+      }
+      if (message.kind === "text") {
+        if (message.role === "user") user += 1;
+        else assistant += 1;
+      }
+    }
+    const tokens = session.tokens;
+    const cacheRead = tokens?.cache?.read ?? 0;
+    const cacheWrite = tokens?.cache?.write ?? 0;
+    const input = tokens?.input ?? 0;
+    const output = tokens?.output ?? 0;
+    return {
+      sessionFile: null,
+      sessionId: session.id,
+      userMessages: user,
+      assistantMessages: assistant,
+      toolCalls: tools,
+      toolResults: tools,
+      totalMessages: messages.length,
+      tokens: {
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        total: input + output + cacheRead + cacheWrite + (tokens?.reasoning ?? 0),
+      },
+      cost: session.cost ?? 0,
+      contextUsage: null,
+    };
+  }, [session, messages]);
+
   const headerAction = (
     <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={reloadThread}
+        disabled={!session}
+        title="Recargar el hilo desde el servidor"
+        className="rounded p-1 text-zinc-500 transition hover:bg-zinc-900 hover:text-amber-400 disabled:opacity-30"
+      >
+        <RefreshCw size={14} />
+      </button>
       <button
         type="button"
         onClick={() => void switchToPi()}
@@ -395,7 +591,7 @@ export default function OpenCodeApp() {
         onAddProject={() => void addProject()}
         sessions={sessions}
         activeId={session?.id ?? null}
-        onSelect={selectSession}
+        onSelect={(next) => void openSession(next)}
         onNew={() => void newSession()}
         onSearch={setSearch}
         hasMore={cursor !== null}
@@ -413,35 +609,47 @@ export default function OpenCodeApp() {
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <div className="flex-1 overflow-y-auto overscroll-contain">
-          {session ? (
-            <SessionPanel session={session} home={home} />
-          ) : (
-            <div className="grid h-full place-items-center px-6">
-              <div className="max-w-md space-y-2 text-center">
-                <div className="font-mono text-[0.75rem] uppercase tracking-[0.3em] text-amber-400">
-                  opencode · {info?.version ?? "?"}
-                </div>
-                <p className="text-sm text-zinc-400">
-                  Selecciona una sesión del sidebar o crea una nueva. El chat se conecta en la
-                  fase O2.
-                </p>
-              </div>
+        {session ? (
+          <>
+            <SessionHeader session={session} home={home} />
+            <Chat
+              messages={messages}
+              busy={busy}
+              status={status}
+              pinRequest={pinRequest}
+              assistantLabel="OPENCODE"
+            />
+            <div className="mx-auto w-full max-w-[56rem] px-4 pb-2">
+              <SessionStats stats={stats} busy={busy} />
             </div>
-          )}
-        </div>
+          </>
+        ) : (
+          <div className="grid flex-1 place-items-center px-6">
+            <div className="max-w-md space-y-2 text-center">
+              <div className="font-mono text-[0.75rem] uppercase tracking-[0.3em] text-amber-400">
+                opencode · {info?.version ?? "?"}
+              </div>
+              <p className="text-sm text-zinc-400">
+                Selecciona una sesión del sidebar o crea una nueva. El envío de prompts llega en
+                la fase O3.
+              </p>
+            </div>
+          </div>
+        )}
 
-        <div className="border-t border-zinc-800/80 px-4 py-2">
+        <div className="border-t border-zinc-800/80 px-4 py-1.5">
           <div className="mx-auto flex max-w-4xl items-center gap-3 font-mono text-[0.6875rem] text-zinc-500">
             {notice ? (
               <span className="text-amber-400">{notice}</span>
             ) : (
               <>
-                <span>{handle ? shortPath(handle.url, null) : "—"}</span>
-                <span>·</span>
                 <span>{sessions.length} sesiones</span>
                 <span>·</span>
                 <span>{busyIds.size} en ejecución</span>
+                <span>·</span>
+                <span>{fmtCost(session?.cost)}</span>
+                <span>·</span>
+                <span>{session ? shortPath(session.location?.directory ?? "—", home) : "—"}</span>
                 <span className="ml-auto">{readEngine()}</span>
               </>
             )}
@@ -453,34 +661,21 @@ export default function OpenCodeApp() {
 }
 
 // ---------------------------------------------------------------------------
-// Panel de la sesión (el chat llega en O2)
+// Cabecera de la sesión abierta
 // ---------------------------------------------------------------------------
 
-function SessionPanel({ session, home }: { session: OcSession; home: string | null }) {
-  const row = (label: string, value: string) => (
-    <div className="flex justify-between gap-4">
-      <dt className="text-zinc-600">{label}</dt>
-      <dd className="max-w-[70%] break-all text-right text-zinc-300">{value}</dd>
-    </div>
-  );
-
+function SessionHeader({ session, home }: { session: OcSession; home: string | null }) {
   return (
-    <div className="mx-auto max-w-3xl px-6 py-8">
-      <h1 className="text-base leading-snug text-zinc-100">{sessionLabel(session)}</h1>
-      <div className="mt-1 font-mono text-[0.6875rem] text-zinc-600">{session.id}</div>
-
-      <dl className="mt-5 space-y-1 rounded border border-zinc-800 bg-zinc-900/30 p-4 font-mono text-[0.75rem]">
-        {row("directorio", shortPath(session.location?.directory ?? "—", home))}
-        {row("modelo", sessionModelKey(session) ?? "sin modelo")}
-        {row("creada", fullDate(session.time.created))}
-        {row("actualizada", `${ago(session.time.updated)} (${fullDate(session.time.updated)})`)}
-        {row("tokens", fmtTokens(sessionTokenTotal(session)))}
-        {row("coste", fmtCost(session.cost))}
-      </dl>
-
-      <p className="mt-5 font-mono text-[0.75rem] text-zinc-600">
-        El hilo de mensajes llega en la fase O2 (adaptador de eventos + render).
-      </p>
+    <div className="border-b border-zinc-800 px-4 py-2.5">
+      <div className="mx-auto flex max-w-[56rem] items-baseline gap-3">
+        <h1 className="min-w-0 truncate text-sm text-zinc-100">{sessionLabel(session)}</h1>
+        <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
+          {sessionModelKey(session) ?? "sin modelo"}
+        </span>
+        <span className="ml-auto shrink-0 font-mono text-[0.6875rem] text-zinc-600">
+          {shortPath(session.location?.directory ?? "—", home)}
+        </span>
+      </div>
     </div>
   );
 }
@@ -526,7 +721,7 @@ function StatusScreen({
           </div>
           <div className="flex gap-2">
             <dt className="w-20 text-zinc-600">versión</dt>
-            <dd>{info?.version ?? handle?.version ?? "—"}</dd>
+            <dd>{info?.version ?? handle?.version ?? EXPECTED_VERSION}</dd>
           </div>
         </dl>
 

@@ -1,0 +1,606 @@
+/**
+ * Adaptador de mensajes y eventos de opencode → `UiMessage` (fase O2).
+ *
+ * Dos caminos:
+ * - **Carga/resync**: `toUiMessages()` convierte la lista que devuelve
+ *   `GET /api/session/:id/message`. Es la fuente de verdad tras reconectar.
+ * - **En vivo**: `applyEvent()` aplica los eventos **durables** (fronteras:
+ *   `session.text.ended`, `tool.called/success/failed`, `step.started`…) y
+ *   `pushStreamEvent()` acumula los **deltas** (efímeros) en un buffer que el
+ *   shell vuelca al estado cada 100 ms (`flushBuffer`).
+ *
+ * Regla de correlación: el mensaje en curso se localiza por `assistantMessageID`
+ * (nunca por posición del array) y la herramienta por su `id`.
+ *
+ * Los eventos llegan **envueltos**: `{ id, type, data: { …campos } }`. El
+ * payload está en `data`, no en la raíz.
+ */
+
+import type { UiCommandMessage, UiMessage, UiTextMessage, UiToolMessage } from "../../types";
+import type { OcEvent } from "./events";
+import type { OcMessage } from "./sessions";
+
+/** Recorte de resultados, igual que el sidecar de Pi. */
+export const RESULT_LIMIT = 6000;
+
+// ---------------------------------------------------------------------------
+// Formas del servidor (solo lo que usamos)
+// ---------------------------------------------------------------------------
+
+interface OcToolState {
+  status?: string;
+  input?: unknown;
+  content?: { type?: string; text?: string }[];
+  metadata?: Record<string, unknown>;
+  error?: { message?: string; type?: string };
+}
+
+interface OcPart {
+  type?: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  state?: OcToolState;
+  time?: { created?: number; ran?: number; completed?: number };
+}
+
+/** Base propia: `OcMessage` tiene índice `[key: string]: unknown` y `Omit` sobre
+ *  un tipo con índice colapsa los miembros declarados (se perdería `content`). */
+interface OcBase {
+  id: string;
+  type: string;
+  time?: { created?: number; completed?: number };
+}
+
+interface OcAssistantMessage extends OcBase {
+  content?: OcPart[];
+  agent?: string;
+  model?: { providerID?: string; id?: string; variant?: string };
+  cost?: number;
+  tokens?: Record<string, unknown>;
+  finish?: string;
+  error?: { message?: string };
+  time?: { created?: number; completed?: number };
+}
+
+interface OcUserMessage extends OcBase {
+  text?: string;
+}
+
+interface OcShellMessage extends OcBase {
+  command?: string;
+  status?: string;
+  exit?: number;
+  output?: string;
+}
+
+interface OcSyntheticMessage extends OcBase {
+  text?: string;
+  description?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Payload de un evento
+// ---------------------------------------------------------------------------
+
+/** Campos de `data` que usamos. Todos opcionales: cada evento trae los suyos. */
+export interface OcEventPayload {
+  sessionID?: string;
+  assistantMessageID?: string;
+  ordinal?: number;
+  delta?: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  content?: { type?: string; text?: string }[];
+  metadata?: Record<string, unknown>;
+  error?: { message?: string; type?: string } | string;
+  finish?: string;
+  cost?: number;
+  tokens?: Record<string, unknown>;
+  started?: number;
+  start?: number;
+  agent?: string;
+  model?: { providerID?: string; id?: string; variant?: string };
+}
+
+/** `{ type, data }` de un evento del stream (el payload va dentro de `data`). */
+export function eventPayload(event: OcEvent): { type: string; data: OcEventPayload } {
+  const raw = (event as { data?: unknown }).data;
+  const data = raw && typeof raw === "object" ? (raw as OcEventPayload) : ({} as OcEventPayload);
+  return { type: event.type, data };
+}
+
+/** Eventos cuyo contenido son fragmentos que se acumulan (no van al estado). */
+export function isStreamEvent(type: string): boolean {
+  return (
+    type === "session.text.delta" ||
+    type === "session.reasoning.delta" ||
+    type === "session.tool.input.delta"
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Conversión de mensajes
+// ---------------------------------------------------------------------------
+
+function textMessage(
+  id: string,
+  role: "user" | "assistant",
+  text: string,
+  at?: number,
+  thinking?: string,
+): UiTextMessage {
+  return {
+    kind: "text",
+    id,
+    role,
+    text,
+    ...(thinking ? { thinking } : {}),
+    ...(at ? { at } : {}),
+  };
+}
+
+function partsOf(message: OcAssistantMessage): OcPart[] {
+  return Array.isArray(message.content) ? message.content : [];
+}
+
+/** Texto plano de `state.content` (se ignoran las partes que no son texto). */
+function contentText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => (typeof part === "object" && part && (part as { text?: string }).text) || "")
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Resumen corto del `metadata` de progreso de una herramienta. */
+function progressText(metadata: Record<string, unknown> | undefined): string | undefined {
+  if (!metadata) return undefined;
+  const title = metadata.title ?? metadata.message ?? metadata.summary;
+  if (typeof title === "string" && title.trim()) return title;
+  const calls = metadata.toolCalls;
+  if (Array.isArray(calls) && calls.length > 0) {
+    return calls
+      .map((call) => {
+        if (typeof call !== "object" || !call) return "";
+        const record = call as { tool?: string; status?: string };
+        return [record.tool, record.status].filter(Boolean).join(" ");
+      })
+      .filter(Boolean)
+      .join(", ");
+  }
+  try {
+    return JSON.stringify(metadata).slice(0, 200);
+  } catch {
+    return undefined;
+  }
+}
+
+function errorText(error: OcEventPayload["error"]): string {
+  if (!error) return "error desconocido";
+  if (typeof error === "string") return error;
+  return error.message ?? error.type ?? "error desconocido";
+}
+
+function truncate(text: string, limit = RESULT_LIMIT): { body: string; cut: boolean } {
+  if (text.length <= limit) return { body: text, cut: false };
+  return { body: text.slice(0, limit), cut: true };
+}
+
+function statusOf(state: OcToolState | undefined): UiToolMessage["status"] {
+  switch (state?.status) {
+    case "streaming":
+      return "streaming";
+    case "running":
+      return "running";
+    case "error":
+      return "error";
+    case "completed":
+      return "done";
+    default:
+      return "running";
+  }
+}
+
+/** Un `part.type === "tool"` → tarjeta `UiToolMessage`. */
+function toolMessage(assistantID: string, part: OcPart): UiToolMessage {
+  const state = part.state ?? {};
+  const result = truncate(contentText(state.content));
+  const created = part.time?.created;
+  const completed = part.time?.completed;
+  const id = part.id ?? `${assistantID}:tool`;
+  return {
+    kind: "tool",
+    id: `${assistantID}:${id}`,
+    toolId: id,
+    name: part.name ?? "herramienta",
+    args: state.input ?? "",
+    status: statusOf(state),
+    ...(result.body ? { result: result.body } : {}),
+    ...(result.cut ? { resultTruncated: true } : {}),
+    ...(progressText(state.metadata) ? { progress: progressText(state.metadata) } : {}),
+    ...(created && completed ? { durationMs: completed - created } : {}),
+    ...(created ? { at: created } : {}),
+  };
+}
+
+function commandMessage(message: OcShellMessage): UiCommandMessage {
+  const status = message.status === "running" ? "running" : message.status === "error" ? "error" : "done";
+  return {
+    kind: "command",
+    id: message.id,
+    command: message.command ?? "",
+    status,
+    ...(message.output ? { output: message.output } : {}),
+    ...(typeof message.exit === "number" ? { exitCode: message.exit } : {}),
+    ...(message.time?.created ? { at: message.time.created } : {}),
+  };
+}
+
+/**
+ * Lista del servidor → hilo de la UI.
+ *
+ * Un mensaje del asistente puede traer razonamiento, texto y varias
+ * herramientas: el razonamiento y el texto van juntos en un `UiTextMessage`
+ * (el razonamiento se pinta plegado) y cada herramienta detrás, en el orden en
+ * que el modelo las pidió. `idle` no se pinta.
+ */
+export function toUiMessages(list: OcMessage[]): UiMessage[] {
+  const out: UiMessage[] = [];
+
+  for (const raw of list) {
+    switch (raw.type) {
+      case "user": {
+        const message = raw as OcUserMessage;
+        if (typeof message.text === "string" && message.text.length > 0) {
+          out.push(textMessage(message.id, "user", message.text, message.time?.created));
+        }
+        break;
+      }
+      case "assistant": {
+        const message = raw as OcAssistantMessage;
+        const parts = partsOf(message);
+        const thinking = parts
+          .filter((part) => part.type === "reasoning")
+          .map((part) => part.text ?? "")
+          .filter(Boolean)
+          .join("\n\n");
+        const text = parts
+          .filter((part) => part.type === "text")
+          .map((part) => part.text ?? "")
+          .filter(Boolean)
+          .join("\n\n");
+
+        if (text || thinking) {
+          out.push(textMessage(message.id, "assistant", text, message.time?.created, thinking));
+        }
+        for (const part of parts) {
+          if (part.type === "tool") out.push(toolMessage(message.id, part));
+        }
+        if (message.error?.message) {
+          out.push(textMessage(`${message.id}:error`, "assistant", `⚠️ ${message.error.message}`, message.time?.created));
+        }
+        break;
+      }
+      case "shell": {
+        out.push(commandMessage(raw as OcShellMessage));
+        break;
+      }
+      case "synthetic": {
+        const message = raw as OcSyntheticMessage;
+        const body = [message.description, message.text].filter(Boolean).join("\n\n");
+        if (body) out.push(textMessage(message.id, "assistant", body, message.time?.created));
+        break;
+      }
+      default:
+        // `idle`, `compaction`, `modelSelected`… no se pintan en el hilo.
+        break;
+    }
+  }
+
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Buffer de deltas (efímeros)
+// ---------------------------------------------------------------------------
+
+export interface StreamBuffer {
+  /** assistantMessageID → ordinal → texto acumulado. */
+  text: Map<string, Map<number, string>>;
+  thinking: Map<string, Map<number, string>>;
+  /** toolId → entrada parcial (JSON a medias). */
+  input: Map<string, string>;
+}
+
+export function newBuffer(): StreamBuffer {
+  return { text: new Map(), thinking: new Map(), input: new Map() };
+}
+
+export function bufferEmpty(buffer: StreamBuffer): boolean {
+  return buffer.text.size === 0 && buffer.thinking.size === 0 && buffer.input.size === 0;
+}
+
+function append(map: Map<string, Map<number, string>>, id: string, ordinal: number, delta: string) {
+  const byOrdinal = map.get(id) ?? new Map<number, string>();
+  byOrdinal.set(ordinal, (byOrdinal.get(ordinal) ?? "") + delta);
+  map.set(id, byOrdinal);
+}
+
+function joined(byOrdinal: Map<number, string> | undefined): string {
+  if (!byOrdinal) return "";
+  return [...byOrdinal.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, value]) => value)
+    .join("");
+}
+
+/**
+ * Acumula un delta en el buffer. Devuelve `true` si el evento era un delta
+ * (y por tanto no debe pasar por `applyEvent`).
+ */
+export function pushStreamEvent(buffer: StreamBuffer, event: OcEvent): boolean {
+  if (!isStreamEvent(event.type)) return false;
+  const { type, data } = eventPayload(event);
+  const delta = typeof data.delta === "string" ? data.delta : "";
+
+  if (type === "session.tool.input.delta") {
+    if (data.id) buffer.input.set(data.id, (buffer.input.get(data.id) ?? "") + delta);
+    return true;
+  }
+
+  const messageID = data.assistantMessageID;
+  if (!messageID) return true;
+  const ordinal = typeof data.ordinal === "number" ? data.ordinal : 0;
+  if (type === "session.text.delta") append(buffer.text, messageID, ordinal, delta);
+  else append(buffer.thinking, messageID, ordinal, delta);
+  return true;
+}
+
+function replace(messages: UiMessage[], index: number, next: UiMessage): UiMessage[] {
+  const copy = messages.slice();
+  copy[index] = next;
+  return copy;
+}
+
+/**
+ * Vuelca el buffer al hilo y lo vacía. Devuelve el mismo array si no había nada
+ * que aplicar (para no re-renderizar).
+ */
+export function flushBuffer(messages: UiMessage[], buffer: StreamBuffer): UiMessage[] {
+  if (bufferEmpty(buffer)) return messages;
+
+  const index = new Map(messages.map((message, position) => [message.id, position]));
+  let next = messages;
+
+  for (const [messageID, byOrdinal] of buffer.text) {
+    const value = joined(byOrdinal);
+    if (!value) continue;
+    const position = index.get(messageID);
+    if (position === undefined) continue;
+    const current = next[position];
+    if (current.kind !== "text") continue;
+    const text = current.streaming ? current.text + value : current.text || value;
+    next = replace(next, position, { ...current, text });
+  }
+
+  for (const [messageID, byOrdinal] of buffer.thinking) {
+    const value = joined(byOrdinal);
+    if (!value) continue;
+    const position = index.get(messageID);
+    if (position === undefined) continue;
+    const current = next[position];
+    if (current.kind !== "text") continue;
+    const thinking = current.thinking ? current.thinking + value : value;
+    next = replace(next, position, { ...current, thinking });
+  }
+
+  for (const [toolId, value] of buffer.input) {
+    const position = next.findIndex((message) => message.kind === "tool" && message.toolId === toolId);
+    if (position === -1) continue;
+    const current = next[position];
+    if (current.kind !== "tool") continue;
+    next = replace(next, position, { ...current, args: value, status: "streaming" });
+  }
+
+  buffer.text.clear();
+  buffer.thinking.clear();
+  buffer.input.clear();
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Eventos durables
+// ---------------------------------------------------------------------------
+
+export interface ApplyResult {
+  messages: UiMessage[];
+  changed: boolean;
+}
+
+function assistantAt(messages: UiMessage[], messageID: string): number {
+  return messages.findIndex((message) => message.id === messageID && message.kind === "text");
+}
+
+function toolAt(messages: UiMessage[], toolId: string): number {
+  return messages.findIndex((message) => message.kind === "tool" && message.toolId === toolId);
+}
+
+function ensureAssistant(messages: UiMessage[], messageID: string, at?: number): UiMessage[] {
+  if (assistantAt(messages, messageID) !== -1) return messages;
+  return [...messages, textMessage(messageID, "assistant", "", at)].map((message) =>
+    message.id === messageID && message.kind === "text" ? { ...message, streaming: true } : message,
+  );
+}
+
+/**
+ * Aplica un evento **no-delta** al hilo. Devuelve el mismo array si el evento no
+ * afecta a los mensajes (la app decide si re-renderizar).
+ */
+export function applyEvent(messages: UiMessage[], event: OcEvent): ApplyResult {
+  const { type, data } = eventPayload(event);
+  const messageID = data.assistantMessageID;
+
+  switch (type) {
+    case "session.step.started": {
+      if (!messageID) return { messages, changed: false };
+      const next = ensureAssistant(messages, messageID, data.started);
+      return { messages: next, changed: next !== messages };
+    }
+
+    case "session.text.started":
+    case "session.reasoning.started": {
+      if (!messageID) return { messages, changed: false };
+      const next = ensureAssistant(messages, messageID);
+      return { messages: next, changed: next !== messages };
+    }
+
+    case "session.text.ended": {
+      if (!messageID) return { messages, changed: false };
+      const next = ensureAssistant(messages, messageID);
+      const position = assistantAt(next, messageID);
+      if (position === -1) return { messages, changed: false };
+      const current = next[position];
+      if (current.kind !== "text") return { messages, changed: false };
+      const text = typeof data.text === "string" ? data.text : current.text;
+      const updated = replace(next, position, { ...current, text, streaming: true });
+      return { messages: updated, changed: true };
+    }
+
+    case "session.reasoning.ended": {
+      if (!messageID) return { messages, changed: false };
+      const next = ensureAssistant(messages, messageID);
+      const position = assistantAt(next, messageID);
+      if (position === -1) return { messages, changed: false };
+      const current = next[position];
+      if (current.kind !== "text") return { messages, changed: false };
+      const thinking = typeof data.text === "string" ? data.text : current.thinking;
+      return { messages: replace(next, position, { ...current, thinking }), changed: true };
+    }
+
+    case "session.step.ended": {
+      if (!messageID) return { messages, changed: false };
+      const position = assistantAt(messages, messageID);
+      if (position === -1) return { messages, changed: false };
+      const current = messages[position];
+      if (current.kind !== "text") return { messages, changed: false };
+      return { messages: replace(messages, position, { ...current, streaming: false }), changed: true };
+    }
+
+    case "session.tool.input.started": {
+      if (!data.id) return { messages, changed: false };
+      const toolId = data.id;
+      if (toolAt(messages, toolId) !== -1) return { messages, changed: false };
+      const tool: UiToolMessage = {
+        kind: "tool",
+        id: `${messageID ?? "tool"}:${toolId}`,
+        toolId,
+        name: data.name ?? "herramienta",
+        args: "",
+        status: "streaming",
+        ...(typeof data.ordinal === "number" ? {} : {}),
+      };
+      return { messages: [...messages, tool], changed: true };
+    }
+
+    case "session.tool.input.ended": {
+      const position = data.id ? toolAt(messages, data.id) : -1;
+      if (position === -1) return { messages, changed: false };
+      const current = messages[position];
+      if (current.kind !== "tool") return { messages, changed: false };
+      return {
+        messages: replace(messages, position, {
+          ...current,
+          args: typeof data.text === "string" ? parseInput(data.text) : current.args,
+          status: "running",
+        }),
+        changed: true,
+      };
+    }
+
+    case "session.tool.called": {
+      const position = data.id ? toolAt(messages, data.id) : -1;
+      if (position === -1) return { messages, changed: false };
+      const current = messages[position];
+      if (current.kind !== "tool") return { messages, changed: false };
+      return {
+        messages: replace(messages, position, {
+          ...current,
+          args: data.input ?? current.args,
+          status: "running",
+        }),
+        changed: true,
+      };
+    }
+
+    case "session.tool.progress": {
+      const position = data.id ? toolAt(messages, data.id) : -1;
+      if (position === -1) return { messages, changed: false };
+      const current = messages[position];
+      if (current.kind !== "tool") return { messages, changed: false };
+      const progress = progressText(data.metadata);
+      return {
+        messages: replace(messages, position, { ...current, ...(progress ? { progress } : {}) }),
+        changed: Boolean(progress),
+      };
+    }
+
+    case "session.tool.success": {
+      const position = data.id ? toolAt(messages, data.id) : -1;
+      if (position === -1) return { messages, changed: false };
+      const current = messages[position];
+      if (current.kind !== "tool") return { messages, changed: false };
+      const result = truncate(contentText(data.content));
+      return {
+        messages: replace(messages, position, {
+          ...current,
+          status: "done",
+          result: result.body,
+          ...(result.cut ? { resultTruncated: true } : {}),
+          progress: undefined,
+        }),
+        changed: true,
+      };
+    }
+
+    case "session.tool.failed": {
+      const position = data.id ? toolAt(messages, data.id) : -1;
+      if (position === -1) return { messages, changed: false };
+      const current = messages[position];
+      if (current.kind !== "tool") return { messages, changed: false };
+      const partial = truncate(contentText(data.content));
+      const body = [errorText(data.error), partial.body].filter(Boolean).join("\n\n");
+      return {
+        messages: replace(messages, position, {
+          ...current,
+          status: "error",
+          result: body,
+          progress: undefined,
+        }),
+        changed: true,
+      };
+    }
+
+    case "session.execution.failed": {
+      const text = `⚠️ ${errorText(data.error)}`;
+      const id = `exec-error:${event.id ?? Date.now()}`;
+      return { messages: [...messages, textMessage(id, "assistant", text, Date.now())], changed: true };
+    }
+
+    default:
+      return { messages, changed: false };
+  }
+}
+
+/** El input parcial llega como texto JSON; si parsea, se muestra estructurado. */
+function parseInput(value: string): unknown {
+  const text = value.trim();
+  if (!text) return "";
+  try {
+    return JSON.parse(text);
+  } catch {
+    return value;
+  }
+}

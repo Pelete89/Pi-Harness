@@ -27,6 +27,8 @@ interface Props {
    * `Ctrl+F` se escucha aquí mismo, así que teclear no re-renderiza `App`.
    */
   searchRequest?: number;
+  /** Etiqueta del hablante del asistente (Pi por defecto; el shell de opencode pasa "OPENCODE"). */
+  assistantLabel?: string;
 }
 
 export default function Chat({
@@ -35,6 +37,7 @@ export default function Chat({
   status,
   pinRequest = 0,
   searchRequest = 0,
+  assistantLabel = "PI",
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   /** El usuario está pegado al final (a menos de NEAR_BOTTOM_PX del fondo). */
@@ -227,7 +230,7 @@ export default function Chat({
                     {fromUser ? (
                       <span className="text-zinc-400">OPERADOR</span>
                     ) : (
-                      <span className="text-amber-500">PI</span>
+                      <span className="text-amber-500">{assistantLabel}</span>
                     )}
                     {m.streaming && busy && (
                       <span className="font-mono text-[0.6875rem] tracking-normal text-zinc-600">
