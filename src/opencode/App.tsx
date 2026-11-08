@@ -37,12 +37,15 @@ import Sidebar from "./Sidebar";
 import { OcClient, waitForServer, type ServerHandle, type ServerInfo } from "./lib/api";
 import { fmtCost, shortPath } from "./lib/format";
 import {
+  DEFAULT_VARIANT,
   defaultModel,
   findModel,
   freeModels,
   listModels,
   modelKey as modelRefKey,
+  resolveVariant,
   switchModel,
+  variantsOf,
   type OcModel,
 } from "./lib/models";
 import {
@@ -92,6 +95,8 @@ const MESSAGE_PAGE = 200;
 const DIRECTORY_KEY = "pi-harness:oc-directory";
 /** Modelo elegido por proyecto (v1: solo gratis). */
 const MODEL_KEY_PREFIX = "pi-harness:oc-model:";
+/** Variante («thinking») elegida por proyecto y modelo. */
+const VARIANT_KEY_PREFIX = "pi-harness:oc-variant:";
 /** Igual que el shell de Pi: amortigua el re-parse del Markdown. */
 const STREAM_FLUSH_MS = 100;
 
@@ -156,6 +161,26 @@ function readStoredModel(directory: string): string | null {
   }
 }
 
+function variantStorageKey(directory: string, modelKey: string): string {
+  return `${VARIANT_KEY_PREFIX}${directory}:${modelKey}`;
+}
+
+function readStoredVariant(directory: string, modelKey: string): string | null {
+  try {
+    return localStorage.getItem(variantStorageKey(directory, modelKey));
+  } catch {
+    return null;
+  }
+}
+
+function storeVariant(directory: string, modelKey: string, variant: string): void {
+  try {
+    localStorage.setItem(variantStorageKey(directory, modelKey), variant);
+  } catch {
+    // sin persistencia
+  }
+}
+
 function storeModel(directory: string, key: string): void {
   try {
     localStorage.setItem(MODEL_KEY_PREFIX + directory, key);
@@ -208,6 +233,7 @@ export default function OpenCodeApp() {
   const [preferredModel, setPreferredModel] = useState<string | null>(
     () => readStoredModel(readStoredDirectory() ?? ""),
   );
+  const [preferredVariant, setPreferredVariant] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController>(); // noqa: se inicializa en start()
   const sessionRef = useRef<OcSession | null>(null);
@@ -224,6 +250,10 @@ export default function OpenCodeApp() {
   const effectiveModelKey =
     session?.model ? `${session.model.providerID}/${session.model.id}` : preferredModel;
   const activeModel = findModel(models, effectiveModelKey);
+
+  /** Variante efectiva: la de la sesión abierta o la preferencia del proyecto. */
+  const effectiveVariant = resolveVariant(activeModel, session?.model?.variant ?? preferredVariant);
+  const variantOptions = variantsOf(activeModel);
 
   const showNotice = useCallback((text: string) => {
     setNotice(text);
@@ -476,6 +506,7 @@ export default function OpenCodeApp() {
         const stored = readStoredModel(directory);
         if (stored && available.some((model) => modelRefKey(model) === stored)) {
           setPreferredModel(stored);
+          setPreferredVariant(readStoredVariant(directory, stored) ?? DEFAULT_VARIANT);
           return;
         }
         const fallback = await defaultModel(client, directory, controller.signal);
@@ -483,6 +514,7 @@ export default function OpenCodeApp() {
         if (fallback) {
           const key = modelRefKey(fallback);
           setPreferredModel(key);
+          setPreferredVariant(readStoredVariant(directory, key) ?? DEFAULT_VARIANT);
           storeModel(directory, key);
         }
       } catch {
@@ -626,7 +658,15 @@ export default function OpenCodeApp() {
       const chosen = findModel(models, effectiveModelKey);
       const created = await createSession(client, {
         directory,
-        ...(chosen ? { model: { providerID: chosen.providerID, id: chosen.id } } : {}),
+        ...(chosen
+          ? {
+              model: {
+                providerID: chosen.providerID,
+                id: chosen.id,
+                variant: resolveVariant(chosen, preferredVariant),
+              },
+            }
+          : {}),
       });
       setSessions((previous) => [created, ...previous]);
       sessionRef.current = created;
@@ -636,7 +676,7 @@ export default function OpenCodeApp() {
     } catch (cause) {
       setError(String((cause as Error)?.message ?? cause));
     }
-  }, [client, directory, models, effectiveModelKey, showNotice, replaceMessages]);
+  }, [client, directory, models, effectiveModelKey, preferredVariant, showNotice, replaceMessages]);
 
   const loadMore = useCallback(async () => {
     if (!client || !directory || !cursor || loadingMore) return;
@@ -769,12 +809,19 @@ export default function OpenCodeApp() {
       if (directory) storeModel(directory, key);
 
       const current = sessionRef.current;
+      const variant = resolveVariant(
+        model,
+        readStoredVariant(directory, key) ?? current?.model?.variant ?? preferredVariant,
+      );
+      setPreferredVariant(variant);
+      storeVariant(directory, key, variant);
+
       if (!client || !current) return;
       try {
-        await switchModel(client, current.id, { providerID: model.providerID, id: model.id });
+        await switchModel(client, current.id, { providerID: model.providerID, id: model.id, variant });
         const updated: OcSession = {
           ...current,
-          model: { providerID: model.providerID, id: model.id, variant: "default" },
+          model: { providerID: model.providerID, id: model.id, variant },
         };
         sessionRef.current = updated;
         setSession(updated);
@@ -814,6 +861,36 @@ export default function OpenCodeApp() {
       })
       .catch((cause) => setError(String((cause as Error)?.message ?? cause)));
   };
+
+  /** Cambia el «thinking» (variante del modelo) de la sesión abierta. */
+  const changeVariant = useCallback(
+    async (variant: string) => {
+      const model = activeModel;
+      setPreferredVariant(variant);
+      if (directory && model) storeVariant(directory, modelRefKey(model), variant);
+
+      const current = sessionRef.current;
+      if (!client || !current || !model) return;
+      try {
+        await switchModel(client, current.id, {
+          providerID: model.providerID,
+          id: model.id,
+          variant,
+        });
+        const updated: OcSession = {
+          ...current,
+          model: { providerID: model.providerID, id: model.id, variant },
+        };
+        sessionRef.current = updated;
+        setSession(updated);
+        setSessions((previous) => previous.map((item) => (item.id === updated.id ? updated : item)));
+        showNotice(`THINKING: ${variant}`);
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client, activeModel, directory, showNotice],
+  );
 
   const reloadThread = useCallback(() => {
     if (client && sessionRef.current) void loadMessages(client, sessionRef.current.id);
@@ -937,6 +1014,9 @@ export default function OpenCodeApp() {
         models={models}
         modelKey={effectiveModelKey}
         onModelChange={(key) => void changeModel(key)}
+        variant={effectiveVariant}
+        variantOptions={variantOptions}
+        onVariantChange={(variant) => void changeVariant(variant)}
         status={status}
         busyIds={busyIds}
         version={info?.version ?? handle?.version ?? null}

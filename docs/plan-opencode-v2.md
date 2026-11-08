@@ -56,7 +56,7 @@ Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
 **Datos que puede enseñar sin endpoints nuevos**
 - título, `id`, `slug`, `parentID`, directorio (`location.directory`), `projectID`;
 - `time.created` / `time.updated` / `archived`;
-- modelo (`provider/id`, variante), agente;
+- modelo (`provider/id`), variante («thinking») y agente;
 - coste y tokens de la sesión (`session.cost`, `session.tokens`), nº de mensajes y de tools (del hilo en memoria);
 - `version` del registro de sesión.
 

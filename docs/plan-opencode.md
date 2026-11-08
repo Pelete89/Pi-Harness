@@ -33,7 +33,7 @@ Decisión del usuario: el objetivo es **integrar los modelos gratis de Zen en la
 - **Modelos:** solo los del proveedor `opencode` con coste 0, leídos de `GET /api/model` en cada arranque (hoy: `big-pickle` y los `*-free`; la lista rota). Los de pago quedan fuera de v1; ya los usa Pi con `opencode-go`.
 - **Sin login.** Sin clave ni conexión, opencode habilita el proveedor con `apiKey: "public"` y deshabilita los de pago (`packages/core/src/plugin/provider/opencode.ts`, líneas 474–495). La app no configura nada y **no debe** definir `OPENCODE_API_KEY` ni `disableFree`.
 - **Ojo con la BD compartida (D-O18):** si la BD tiene una credencial, opencode deja de usar `public` y habilita los de pago. Los gratis siguen funcionando con esa clave, y el filtro por coste evita mostrar los de pago en v1.
-- **Fuera de v1:** O6 (proveedores y login), variantes de modelo y selector de agente (O5 reducida), y la mayor parte de O7.
+- **Fuera de v1:** O6 (proveedores y login), selector de agente y la mayor parte de O7. **Las variantes («thinking») se añadieron después de la QA de v1** (ver §13, O5): la UI las ofrece si el modelo las tiene.
 - **Términos:** la pregunta a opencode sobre si una app de terceros puede usar el tier gratis **no bloquea el desarrollo**, pero sí la distribución. Se contesta antes de publicar.
 
 ---
@@ -857,7 +857,8 @@ Con esto la rama cubre el ciclo completo de v1 salvo O5 (selector de modelo, sol
 - `src/opencode/lib/models.ts`: `listModels` (`GET /api/model`, con `location[directory]`), `defaultModel`, `switchModel` (`POST /api/session/:id/model`), `freeModels`/`isFree` (solo `cost[].input/output === 0`), `modelKey`, `findModel`, `fmtLimit`.
 - `src/opencode/Sidebar.tsx`: desplegable de modelo en el pie (reutiliza `Dropdown` con búsqueda), con bocadillo de contexto, salida máxima, «gratis» y razonamiento.
 - `src/opencode/App.tsx`: carga de modelos al entrar en un directorio, **preferencia por proyecto** en `localStorage` (`pi-harness:oc-model:<directorio>`), `POST …/model` para la sesión abierta, modelo elegido al **crear** sesión, y contexto del pie calculado con `limit.context` del modelo (antes salía `—`).
-- Sin variantes ni selector de agente en v1 (rev. 5): el servidor las expone y quedan para después.
+- **Variantes («thinking»)**: añadidas tras la QA de v1. `variantsOf`/`resolveVariant`/`isVariantSupported` en `lib/models.ts`; segundo desplegable en el pie (`thinking: …`) con `default` + `model.variants[]`, deshabilitado si el modelo no tiene ninguna. Se persiste por **proyecto y modelo** (`pi-harness:oc-variant:<dir>:<provider/id>`) y al cambiar de modelo se conserva si la nueva lo admite, si no vuelve a `default`. El servidor acepta cualquier `variant` (204) sin validarla, así que la UI solo ofrece las reales.
+- **Selector de agente**: sigue fuera de v1.
 
 **Verificado**: con una BD sin credenciales, `GET /api/model` devuelve **solo gratis** (11 hoy, cambia con el catálogo); por defecto `opencode/big-pickle`; crear sesión con modelo lo fija; `switchModel` responde 204 y `GET /api/session/:id` lo refleja. `tsc` y build limpios (shell: 48,8 kB).
 

@@ -111,6 +111,32 @@ export function freeModels(models: OcModel[]): OcModel[] {
   return models.filter(isFree);
 }
 
+/** Variante que representa «sin ajustar» (el servidor la acepta siempre). */
+export const DEFAULT_VARIANT = "default";
+
+/**
+ * Variantes que ofrece un modelo, con `default` delante.
+ *
+ * Son el equivalente al «thinking» de Pi: opencode las traduce a
+ * `reasoningEffort` (`low`, `high`, `max`…). Un modelo sin variantes solo tiene
+ * `default`, y ahí el selector queda deshabilitado.
+ */
+export function variantsOf(model: OcModel | null | undefined): string[] {
+  const own = (model?.variants ?? []).map((variant) => variant.id);
+  return [DEFAULT_VARIANT, ...own];
+}
+
+/** ¿El modelo admite esa variante? (`default` siempre). */
+export function isVariantSupported(model: OcModel | null | undefined, variant: string): boolean {
+  if (variant === DEFAULT_VARIANT) return true;
+  return (model?.variants ?? []).some((item) => item.id === variant);
+}
+
+/** Variante válida para `model` a partir de una preferencia (o `default`). */
+export function resolveVariant(model: OcModel | null | undefined, variant: string | null): string {
+  return variant && isVariantSupported(model, variant) ? variant : DEFAULT_VARIANT;
+}
+
 /** 200000 → `"200k"`; 1048576 → `"1.0M"`. */
 export function fmtLimit(n: number | null | undefined): string {
   if (n == null) return "—";

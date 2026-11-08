@@ -41,6 +41,10 @@ interface Props {
   /** `provider/id` del modelo elegido (o `null`). */
   modelKey: string | null;
   onModelChange: (key: string) => void;
+  /** Variante del modelo («thinking»): `default`, `low`, `high`… */
+  variant: string;
+  variantOptions: string[];
+  onVariantChange: (variant: string) => void;
 
   status: EngineStatus;
   /** Sesiones en ejecución según `GET /api/session/active` + `session.status`. */
@@ -310,6 +314,19 @@ export default function Sidebar(p: Props) {
           searchable
           searchPlaceholder="buscar modelo…"
           onChange={p.onModelChange}
+        />
+        <Dropdown
+          items={p.variantOptions.map((variant) => ({ key: variant, label: variant }))}
+          value={p.variant}
+          prefix="thinking: "
+          placeholder="thinking: —"
+          title={
+            p.variantOptions.length > 1
+              ? "Nivel de razonamiento del modelo (variante)"
+              : "Este modelo no admite niveles de razonamiento"
+          }
+          disabled={p.variantOptions.length <= 1}
+          onChange={p.onVariantChange}
         />
         <div className="mt-1.5 flex items-center gap-2 font-mono text-[0.6875rem]">
           <Led status={p.status} />
