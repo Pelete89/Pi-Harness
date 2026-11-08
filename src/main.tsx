@@ -1,6 +1,7 @@
 import ReactDOM from "react-dom/client";
 import { lazy, Suspense } from "react";
 import App from "./App";
+import ErrorBoundary from "./components/ErrorBoundary";
 import { applyTheme, getStoredTheme } from "./lib/theme";
 import { readEngine, saveEngine } from "./lib/engine";
 import "./index.css";
@@ -62,10 +63,16 @@ installEngineToggle(engine);
 
 if (engine === "opencode") {
   root.render(
-    <Suspense fallback={<Boot label="cargando motor opencode…" />}>
-      <OpenCodeApp />
-    </Suspense>,
+    <ErrorBoundary label="motor opencode">
+      <Suspense fallback={<Boot label="cargando motor opencode…" />}>
+        <OpenCodeApp />
+      </Suspense>
+    </ErrorBoundary>,
   );
 } else {
-  root.render(<App />);
+  root.render(
+    <ErrorBoundary label="motor pi">
+      <App />
+    </ErrorBoundary>,
+  );
 }

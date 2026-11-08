@@ -71,7 +71,13 @@ interface OcShellMessage extends OcBase {
   command?: string;
   status?: string;
   exit?: number;
-  output?: string;
+  /**
+   * OJO: en `GET /api/session/:id/message` las salidas del shell llegan como
+   * objeto `{output, cursor, size, truncated}`; en vivo (`session.shell.ended`)
+   * el objeto va en `data.output`. Si se pinta el objeto tal cual, React lanza
+   * «Objects are not valid as a React child» y la app queda en negro.
+   */
+  output?: string | { output?: string; truncated?: boolean; cursor?: number; size?: number };
 }
 
 interface OcSyntheticMessage extends OcBase {
@@ -252,13 +258,22 @@ function shellStatus(status: string | undefined, exit: number | undefined): UiCo
   }
 }
 
+/** Texto de la salida, sea `string` (en vivo) u objeto (transcript). */
+function shellOutputText(output: OcShellMessage["output"]): string {
+  if (typeof output === "string") return output;
+  return typeof output?.output === "string" ? output.output : "";
+}
+
 function commandMessage(message: OcShellMessage): UiCommandMessage {
+  const text = shellOutputText(message.output);
+  const truncated = typeof message.output === "object" && Boolean(message.output?.truncated);
   return {
     kind: "command",
     id: message.id,
     command: message.command ?? "",
     status: shellStatus(message.status, message.exit),
-    ...(message.output ? { output: message.output } : {}),
+    ...(text ? { output: text } : {}),
+    ...(truncated ? { truncated: true } : {}),
     ...(typeof message.exit === "number" ? { exitCode: message.exit } : {}),
     ...(message.time?.created ? { at: message.time.created } : {}),
   };
@@ -314,9 +329,9 @@ export function toUiMessages(list: OcMessage[]): UiMessage[] {
         break;
       }
       case "synthetic": {
-        const message = raw as OcSyntheticMessage;
-        const body = [message.description, message.text].filter(Boolean).join("\n\n");
-        if (body) out.push(textMessage(message.id, "assistant", body, message.time?.created));
+        // Los `synthetic` son instrucciones para el modelo, no para el usuario:
+        // el shell, por ejemplo, deja aquí el envoltorio `<shell …>salida</shell>`
+        // que ya se ve en su tarjeta. Pintarlos duplicaba ese texto.
         break;
       }
       default:

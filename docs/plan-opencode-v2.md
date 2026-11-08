@@ -379,3 +379,13 @@ La prueba de turno completo **funcionó** por opencode (`26 eventos`, sin fallo)
 - `Composer`: un texto que empieza por `!` se ejecuta como shell y no pasa por el modelo; el placeholder y la ayuda lo mencionan.
 
 **Verificado** contra servidor real: `!echo hola-v45 && exit 3` → eventos `started`/`ended`, tarjeta con salida y `exit 3` en estado `error`, y la misma tarjeta en el transcript; `compactSession` aceptada y `getContext` sigue respondiendo → **7 PASS · 0 FAIL**.
+
+---
+
+## 12. Incidencias de V4/V5A (2026-11-08)
+
+1. **Texto del shell duplicado encima del compositor.** El servidor añade a la conversación un mensaje `synthetic` con el envoltorio `The following shell command was executed by the user: <shell …>salida</shell>` (contenido para el modelo). Se pintaba como texto del asistente. **Fix**: los `synthetic` ya no se renderizan (son instrucciones para el modelo; la salida ya está en la tarjeta del comando).
+2. **Pantalla en negro al aceptar la compactación.** La recarga del hilo (que dispara `session.compaction.ended`) trae el mensaje `shell` del transcript con `output` como **objeto** `{output, cursor, size, truncated}` —no como string—, y `commandMessage` lo copiaba tal cual a `UiCommandMessage.output`. React lanza «Objects are not valid as a React child» y, al no haber límite de error, **desmonta la app entera**: ventana negra. **Fix doble**:
+   - `shellOutputText()` extrae `output.output` y `truncated` del objeto (el evento en vivo sí traía string);
+   - `components/ErrorBoundary.tsx` envuelve los dos shells en `main.tsx`: un error de render pinta mensaje, pila, árbol de componentes y botones «recargar»/«reintentar render» en vez de dejar la ventana en negro.
+3. `compaction` del transcript se sigue ignorando (sin marcador visual): el aviso de la acción y la barra de contexto ya lo cuentan.
