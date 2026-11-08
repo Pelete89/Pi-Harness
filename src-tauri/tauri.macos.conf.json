@@ -2,7 +2,7 @@
   "bundle": {
     "targets": ["app", "dmg"],
     "icon": ["icons/icon.icns", "icons/icon.png"],
-    "externalBin": ["binaries/node"],
+    "externalBin": ["binaries/node", "binaries/opencode"],
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-",

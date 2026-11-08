@@ -37,7 +37,8 @@
       "sidecar/"
     ],
     "externalBin": [
-      "binaries/node"
+      "binaries/node",
+      "binaries/opencode"
     ],
     "linux": {
       "deb": {

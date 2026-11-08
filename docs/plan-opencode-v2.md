@@ -39,7 +39,7 @@ Esfuerzo: S ≤ 1 día · M 2–3 · L 4–5.
 | V6 proveedores/login | ✅ hecha | §17 |
 | V7 subagentes/agentes/MCP | ✅ hecha | §18 |
 | V7 worktrees (reducida) | ✅ hecha | §19 |
-| V8 empaquetado/publicación | ⬜ pendiente | §2 |
+| V8 empaquetado | ✅ hecha (binario dentro); publicación en `main` | §20 |
 | Extra: formularios del agente | ✅ hecha (no estaba en el plan; bloqueaba el turno) | §13 |
 | Extra: `ErrorBoundary` + corrección del % de contexto | ✅ hechas | §12, §14 |
 
@@ -560,3 +560,28 @@ Se hizo en el orden recomendado por el plan (subagentes → agentes → MCP) y s
 **UI**: botón **«RAMAS»** junto a «AÑADIR» en el sidebar → `WorktreeDialog`: lista con etiqueta `repo`/`worktree`/`abierto`, crear (nombre + ramas como chips), **abrir** (cambia el directorio de la app) y **borrar** (dos pasos; si el borrado falla, «forzar borrado» con el aviso de perder cambios). Nunca deja borrar el worktree abierto. Cuando el directorio abierto es un worktree, el sidebar muestra **«worktree de <repo> · volver»** (base persistida en `pi-harness:oc-worktree-base`).
 
 **Verificado** (15 PASS): proyecto perezoso, ramas, lista con el repo, crear con nombre y con rama existente, rama inexistente → mensaje de git legible, borrado limpio, borrado sucio → error + `forceRequired` false, forzar, **sesión creada dentro del worktree** y preferencias/`baseName`. QA de v1: 27 PASS · 0 FAIL · 3 SKIP.
+
+---
+
+## 20. V8 — Empaquetado con opencode dentro: hecha (2026-11-08)
+
+**Decisión del usuario (D-V14):** el binario de opencode va **dentro** del paquete (sin descarga en el primer arranque ni release aparte).
+
+**Cambios**
+- `bundle.externalBin` de `tauri.conf.json` y de `tauri.macos.conf.json` incluye **`binaries/node` y `binaries/opencode`** (los arrays se reemplazan, por eso se repiten completos en el conf de macOS).
+- **Se eliminó `src-tauri/tauri.opencode.conf.json`** y la bandera `--opencode` deja de hacer nada (se acepta por compatibilidad y se ignora). `scripts/linux-build.sh` y `scripts/macos-build.sh` **siempre** corren `scripts/fetch-opencode.mjs` (idempotente, con SHA-256) antes de `tauri build`.
+- `release.sh` no cambia: delega en los scripts por plataforma, que ya lo incluyen.
+
+**Medido en Linux x86_64 (paquetes reales)**
+
+| Paquete | Antes (solo Pi) | Ahora | Dentro |
+|---|---|---|---|
+| `.deb` | 57 MB | **172 MB** | `usr/bin/pi-harness` 17 MB · `usr/bin/opencode` **242 MB** · `usr/bin/node` 103 MB · `usr/lib/Pi Harness/sidecar` 81 MB (443 MB instalados) |
+| `.AppImage` | 57 MB | **240 MB** | lo mismo, squashfs |
+
+**Verificación end-to-end del paquete** (no solo del código):
+1. `dpkg-deb -x` y `usr/bin/opencode --version` → `opencode v2.2.5`; `usr/bin/node --version` → `v22.23.4`.
+2. Build con `VITE_ENGINE=opencode`, extraído y **lanzado con `HOME` temporal**: el log da `[opencode] lanzando /tmp/…/usr/bin/opencode` (resuelto **junto al ejecutable**, `EXE_DIR/opencode`, sin `OPENCODE_BIN`) y `[opencode] escuchando en http://127.0.0.1:33809`; `ps` confirma `usr/bin/opencode serve --stdio --port 0`. Después se rehizo el `.deb` **sin** `VITE_ENGINE` para dejar el artefacto con Pi por defecto (el motor se cambia desde el menú).
+3. El AppImage también responde: `--appimage-extract` + `squashfs-root/usr/bin/opencode --version` → `opencode v2.2.5`.
+
+**Publicación**: sigue sin hacerse desde esta rama (`release.sh` exige `main` limpia). Cuando la rama se integre, el `.deb`/`.dmg` crecerán a ~170/240 MB; conviene avisarlo en las notas de la release.

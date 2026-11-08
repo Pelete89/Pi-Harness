@@ -2,16 +2,15 @@
 # Build de Linux/Ubuntu: PATH fijo, shim de `cp` de GNU y `tauri build`.
 # Uso: scripts/linux-build.sh                    → .deb + .AppImage (targets de tauri.conf.json)
 #      scripts/linux-build.sh --bundles deb      → solo .deb (argumentos para `tauri build`)
-#      scripts/linux-build.sh --opencode         → incluye el binario de opencode (rama `opencode`)
+#      (el binario de opencode va SIEMPRE dentro en esta rama: ver tauri.conf.json)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# `--opencode` es nuestro (no de tauri build): empaqueta también el binario del
-# segundo motor. Se traduce a un `--config` con el merge patch de la rama.
-OPENCODE=0
+# `--opencode` se acepta por compatibilidad pero ya no hace nada: el binario del
+# segundo motor está en `bundle.externalBin` de `tauri.conf.json`.
 ARGS=()
 for arg in "$@"; do
-  if [ "$arg" = "--opencode" ]; then OPENCODE=1; else ARGS+=("$arg"); fi
+  if [ "$arg" != "--opencode" ]; then ARGS+=("$arg"); fi
 done
 if [ ${#ARGS[@]} -gt 0 ]; then set -- "${ARGS[@]}"; else set --; fi
 
@@ -43,14 +42,8 @@ fi
 echo "[build] preparando Node empaquetado"
 npm run build-node
 
-if [ "$OPENCODE" = "1" ]; then
-  echo "[build] preparando binario de opencode"
-  node scripts/fetch-opencode.mjs
-fi
+echo "[build] preparando binario de opencode (sidecar del segundo motor)"
+node scripts/fetch-opencode.mjs
 
 echo "[build] tauri build $*"
-if [ "$OPENCODE" = "1" ]; then
-  npm run tauri-build -- "$@" --config src-tauri/tauri.opencode.conf.json
-else
-  npm run tauri-build -- "$@"
-fi
+npm run tauri-build -- "$@"
