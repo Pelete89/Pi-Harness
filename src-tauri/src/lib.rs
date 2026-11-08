@@ -931,7 +931,7 @@ pub fn run() {
             stop_sidecar(handle);
             // Solo hay un motor activo, pero parar los dos es idempotente y barato.
             let oc = handle.state::<opencode::OcState>();
-            tauri::async_runtime::block_on(opencode::stop(&oc.0));
+            tauri::async_runtime::block_on(opencode::stop(&oc.0, "exit"));
         }
     });
 }

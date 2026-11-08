@@ -175,12 +175,12 @@ pub async fn oc_start(app: AppHandle, state: State<'_, OcState>) -> Result<OcSta
 /// Para el servidor (cerrar stdin → esperar → matar el grupo si no sale).
 #[tauri::command]
 pub async fn oc_stop(state: State<'_, OcState>) -> Result<(), String> {
-    stop(&state.0).await;
+    stop(&state.0, "comando").await;
     Ok(())
 }
 
 /// Parada ordenada, reutilizable desde `RunEvent::Exit`.
-pub async fn stop(slot: &Arc<Mutex<Option<Process>>>) {
+pub async fn stop(slot: &Arc<Mutex<Option<Process>>>, reason: &str) {
     let mut guard = slot.lock().await;
     let Some(mut process) = guard.take() else {
         return;
@@ -192,7 +192,7 @@ pub async fn stop(slot: &Arc<Mutex<Option<Process>>>) {
         .await
         .is_ok()
     {
-        eprintln!("[opencode] parado por EOF");
+        eprintln!("[opencode] parado por EOF (origen: {reason})");
         return;
     }
 
