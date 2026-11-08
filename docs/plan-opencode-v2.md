@@ -255,7 +255,7 @@ Total orientativo: **2–3 semanas** hasta V6 incluida; PTY y V7 aparte.
 ## 5. Verificación transversal
 
 - `npx tsc --noEmit`, `npm run build`, `cd src-tauri && cargo check`.
-- **Pruebas contra un servidor desechable**: `XDG_DATA_HOME`/`XDG_STATE_HOME`/`OPENCODE_DB` en `/tmp` y `opencode serve --port <libre>`; los smoke con `node --experimental-transform-types` funcionaron bien para validar la capa `lib/*` sin UI.
+- **QA repetible**: `npm run qa-opencode` (`scripts/qa-opencode.mjs`) valida la capa `src/opencode/lib/*` contra un servidor desechable: proyectos/sesiones, hilo e invariantes, streaming, export, búsqueda, modelos, cola/interrupción, permisos y los dos caminos de fallo. Necesita `QA_URL` y `QA_PASSWORD`; el resolver de `scripts/qa/resolver.mjs` imita a Vite con los imports sin extensión.
 - **Nunca** probar `revert/stage` con `files: true` en un repo real hasta tener el diálogo de confirmación.
 - Capturas **de ventana** por el portal de GNOME y borrarlas al terminar.
 - Añadir a `docs/plan-opencode.md` §14 cualquier trampa nueva (contrato de eventos, errores del gateway).

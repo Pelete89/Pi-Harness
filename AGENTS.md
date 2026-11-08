@@ -125,6 +125,7 @@ La app puede llevar **dos motores**: Pi (el de siempre, por defecto) y **opencod
 | Node empaquetado (macOS) | `node scripts/macos-fetch-node.mjs` (una vez; lo necesitan `tauri dev` y `tauri build`) |
 | Node empaquetado (Linux) | `npm run build-node` (`scripts/linux-fetch-node.mjs`; lo corre `scripts/linux-build.sh` antes de `tauri build`) |
 | Binario de opencode (rama `opencode`) | `npm run fetch-opencode` (`scripts/fetch-opencode.mjs`: release pineada + `SHA256SUMS` → `src-tauri/binaries/opencode-<triple>`) |
+| QA del motor opencode | `QA_URL=http://127.0.0.1:4995 QA_PASSWORD=pw npm run qa-opencode` (contra un `opencode serve` desechable; ver `scripts/qa-opencode.mjs`) |
 | Run (dev, segundo motor) | `npm run tauri-dev-opencode` (`VITE_ENGINE=opencode tauri dev`; sin compilar el sidecar de Pi) |
 | Build (production, macOS) | `scripts/macos-build.sh` (universal, .app + .dmg); `TARGET=aarch64-apple-darwin scripts/macos-build.sh` para arm64 |
 | Release: crear | `scripts/release.sh --version X.Y.Z` (o sin `--version` para que pregunte) |
