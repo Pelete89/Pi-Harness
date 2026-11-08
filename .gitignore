@@ -1,10 +1,30 @@
+# Dependencias y artefactos de JS
 node_modules
 dist
+*.tsbuildinfo
+
+# Rust / Tauri
 src-tauri/target
-pi-bridge/*.mjs
-*.log
-.DS_Store
-# Generados (M1.11): esquemas de Tauri, staging del sidecar y binarios empaquetados
 src-tauri/gen/
+
+# Generados por los scripts de build (M1.11)
+# - pi-bridge/*.mjs: bundle de esbuild del sidecar
+# - src-tauri/sidecar/: staging de Pi + node_modules (lo crea stage-sidecar.mjs)
+# - src-tauri/binaries/: Node y opencode por arquitectura (los descargan los fetch-*.mjs)
+pi-bridge/*.mjs
 src-tauri/sidecar/
 src-tauri/binaries/
+
+# Registros y basura de sistema/editor
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.orig
+*.rej
+
+# Secretos y configuración local (nunca se versionan)
+.env
+.env.*
+!.env.example

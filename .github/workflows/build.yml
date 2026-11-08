@@ -69,11 +69,18 @@ jobs:
       - name: Sidecar
         run: npm run build-sidecar
 
-      # tauri.macos.conf.json declara externalBin: ["binaries/node"], así que el
-      # binario tiene que existir antes de compilar (lo verifica por SHA-256).
-      - name: Node empaquetado
+      # `externalBin` de tauri.conf.json pide `binaries/node` y `binaries/opencode`:
+      # los dos tienen que existir antes de compilar (se verifican por SHA-256).
+      - name: Node empaquetado (Linux)
+        if: matrix.platform == 'ubuntu-22.04'
+        run: node scripts/linux-fetch-node.mjs
+
+      - name: Node empaquetado (macOS)
         if: matrix.platform == 'macos-latest'
         run: node scripts/macos-fetch-node.mjs
+
+      - name: Binario de opencode (ambas plataformas)
+        run: node scripts/fetch-opencode.mjs
 
       - uses: tauri-apps/tauri-action@v0
         env:
