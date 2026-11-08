@@ -33,6 +33,15 @@ import Sidebar from "./Sidebar";
 import { OcClient, waitForServer, type ServerHandle, type ServerInfo } from "./lib/api";
 import { fmtCost, shortPath } from "./lib/format";
 import {
+  defaultModel,
+  findModel,
+  freeModels,
+  listModels,
+  modelKey as modelRefKey,
+  switchModel,
+  type OcModel,
+} from "./lib/models";
+import {
   activeSessions,
   createSession,
   getLocation,
@@ -77,6 +86,8 @@ const EXPECTED_VERSION = "2.2.5";
 const PAGE_SIZE = 30;
 const MESSAGE_PAGE = 200;
 const DIRECTORY_KEY = "pi-harness:oc-directory";
+/** Modelo elegido por proyecto (v1: solo gratis). */
+const MODEL_KEY_PREFIX = "pi-harness:oc-model:";
 /** Igual que el shell de Pi: amortigua el re-parse del Markdown. */
 const STREAM_FLUSH_MS = 100;
 
@@ -133,6 +144,22 @@ function readStoredDirectory(): string | null {
   }
 }
 
+function readStoredModel(directory: string): string | null {
+  try {
+    return localStorage.getItem(MODEL_KEY_PREFIX + directory);
+  } catch {
+    return null;
+  }
+}
+
+function storeModel(directory: string, key: string): void {
+  try {
+    localStorage.setItem(MODEL_KEY_PREFIX + directory, key);
+  } catch {
+    // sin persistencia
+  }
+}
+
 function storeDirectory(directory: string): void {
   try {
     localStorage.setItem(DIRECTORY_KEY, directory);
@@ -170,6 +197,10 @@ export default function OpenCodeApp() {
   const [delivery, setDelivery] = useState<OcDelivery>("steer");
   const [queued, setQueued] = useState<{ id: string; text: string }[]>([]);
   const [sending, setSending] = useState(false);
+  const [models, setModels] = useState<OcModel[]>([]);
+  const [preferredModel, setPreferredModel] = useState<string | null>(
+    () => readStoredModel(readStoredDirectory() ?? ""),
+  );
 
   const abortRef = useRef<AbortController>(); // noqa: se inicializa en start()
   const sessionRef = useRef<OcSession | null>(null);
@@ -181,6 +212,11 @@ export default function OpenCodeApp() {
     () => (handle ? new OcClient(handle.url, handle.password) : null),
     [handle],
   );
+
+  /** Modelo efectivo: el de la sesión abierta o la preferencia del proyecto. */
+  const effectiveModelKey =
+    session?.model ? `${session.model.providerID}/${session.model.id}` : preferredModel;
+  const activeModel = findModel(models, effectiveModelKey);
 
   const showNotice = useCallback((text: string) => {
     setNotice(text);
@@ -415,6 +451,35 @@ export default function OpenCodeApp() {
     return () => controller.abort();
   }, [client, phase, directory, search, load]);
 
+  // Modelos disponibles (solo gratis en v1) + preferencia por proyecto.
+  useEffect(() => {
+    if (!client || phase !== "ready" || !directory) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const available = freeModels(await listModels(client, directory, controller.signal));
+        if (controller.signal.aborted) return;
+        setModels(available);
+
+        const stored = readStoredModel(directory);
+        if (stored && available.some((model) => modelRefKey(model) === stored)) {
+          setPreferredModel(stored);
+          return;
+        }
+        const fallback = await defaultModel(client, directory, controller.signal);
+        if (controller.signal.aborted) return;
+        if (fallback) {
+          const key = modelRefKey(fallback);
+          setPreferredModel(key);
+          storeModel(directory, key);
+        }
+      } catch {
+        // sin modelos la UI sigue funcionando (el selector queda deshabilitado)
+      }
+    })();
+    return () => controller.abort();
+  }, [client, phase, directory]);
+
   // ---- SSE ----------------------------------------------------------------
 
   useEffect(() => {
@@ -546,7 +611,11 @@ export default function OpenCodeApp() {
   const newSession = useCallback(async () => {
     if (!client || !directory) return;
     try {
-      const created = await createSession(client, { directory });
+      const chosen = findModel(models, effectiveModelKey);
+      const created = await createSession(client, {
+        directory,
+        ...(chosen ? { model: { providerID: chosen.providerID, id: chosen.id } } : {}),
+      });
       setSessions((previous) => [created, ...previous]);
       sessionRef.current = created;
       setSession(created);
@@ -555,7 +624,7 @@ export default function OpenCodeApp() {
     } catch (cause) {
       setError(String((cause as Error)?.message ?? cause));
     }
-  }, [client, directory, showNotice, replaceMessages]);
+  }, [client, directory, models, effectiveModelKey, showNotice, replaceMessages]);
 
   const loadMore = useCallback(async () => {
     if (!client || !directory || !cursor || loadingMore) return;
@@ -679,6 +748,33 @@ export default function OpenCodeApp() {
     [client],
   );
 
+  /** Cambia el modelo de la sesión abierta y lo recuerda para el proyecto. */
+  const changeModel = useCallback(
+    async (key: string) => {
+      const model = findModel(models, key);
+      if (!model) return;
+      setPreferredModel(key);
+      if (directory) storeModel(directory, key);
+
+      const current = sessionRef.current;
+      if (!client || !current) return;
+      try {
+        await switchModel(client, current.id, { providerID: model.providerID, id: model.id });
+        const updated: OcSession = {
+          ...current,
+          model: { providerID: model.providerID, id: model.id, variant: "default" },
+        };
+        sessionRef.current = updated;
+        setSession(updated);
+        setSessions((previous) => previous.map((item) => (item.id === updated.id ? updated : item)));
+        showNotice(`MODELO: ${model.name || model.id}`);
+      } catch (cause) {
+        setError(String((cause as Error)?.message ?? cause));
+      }
+    },
+    [client, models, directory, showNotice],
+  );
+
   const reloadThread = useCallback(() => {
     if (client && sessionRef.current) void loadMessages(client, sessionRef.current.id);
   }, [client, loadMessages]);
@@ -688,6 +784,7 @@ export default function OpenCodeApp() {
   const busy = busyIds.size > 0;
   const status: EngineStatus =
     phase !== "ready" ? (phase === "error" ? "error" : "starting") : busy ? "busy" : "idle";
+
 
   const stats: SessionStatsPayload | null = useMemo(() => {
     if (!session) return null;
@@ -709,6 +806,8 @@ export default function OpenCodeApp() {
     const cacheWrite = tokens?.cache?.write ?? 0;
     const input = tokens?.input ?? 0;
     const output = tokens?.output ?? 0;
+    const total = input + output + cacheRead + cacheWrite + (tokens?.reasoning ?? 0);
+    const contextWindow = activeModel?.limit.context ?? null;
     return {
       sessionFile: null,
       sessionId: session.id,
@@ -717,17 +816,18 @@ export default function OpenCodeApp() {
       toolCalls: tools,
       toolResults: tools,
       totalMessages: messages.length,
-      tokens: {
-        input,
-        output,
-        cacheRead,
-        cacheWrite,
-        total: input + output + cacheRead + cacheWrite + (tokens?.reasoning ?? 0),
-      },
+      tokens: { input, output, cacheRead, cacheWrite, total },
       cost: session.cost ?? 0,
-      contextUsage: null,
+      contextUsage:
+        contextWindow && contextWindow > 0
+          ? {
+              tokens: total,
+              contextWindow,
+              percent: Math.min(100, (total / contextWindow) * 100),
+            }
+          : null,
     };
-  }, [session, messages]);
+  }, [session, messages, activeModel]);
 
   const headerAction = (
     <div className="flex items-center gap-1">
@@ -792,6 +892,9 @@ export default function OpenCodeApp() {
         hasMore={cursor !== null}
         loadingMore={loadingMore}
         onLoadMore={() => void loadMore()}
+        models={models}
+        modelKey={effectiveModelKey}
+        onModelChange={(key) => void changeModel(key)}
         status={status}
         busyIds={busyIds}
         version={info?.version ?? handle?.version ?? null}

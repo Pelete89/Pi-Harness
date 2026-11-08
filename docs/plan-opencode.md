@@ -849,3 +849,14 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 **Verificado contra un servidor real** (sin gastar modelo: `resume: false` admite el mensaje sin arrancar turno): `sendPrompt` devuelve `{id, delivery, payload.text}`, `listInbox` lista los dos mensajes en cola, `updateInboxDelivery` cambia `queue→steer`, `cancelInboxItem` deja uno y `interruptSession` responde. `tsc` y build limpios (shell: 45,4 kB).
 
 Con esto la rama cubre el ciclo completo de v1 salvo O5 (selector de modelo, solo gratis) y O7 (export/búsqueda/tema/fuente, reutilizables tal cual).
+
+### O5 — Selector de modelo (solo gratis): hecha
+
+- `src/opencode/lib/models.ts`: `listModels` (`GET /api/model`, con `location[directory]`), `defaultModel`, `switchModel` (`POST /api/session/:id/model`), `freeModels`/`isFree` (solo `cost[].input/output === 0`), `modelKey`, `findModel`, `fmtLimit`.
+- `src/opencode/Sidebar.tsx`: desplegable de modelo en el pie (reutiliza `Dropdown` con búsqueda), con bocadillo de contexto, salida máxima, «gratis» y razonamiento.
+- `src/opencode/App.tsx`: carga de modelos al entrar en un directorio, **preferencia por proyecto** en `localStorage` (`pi-harness:oc-model:<directorio>`), `POST …/model` para la sesión abierta, modelo elegido al **crear** sesión, y contexto del pie calculado con `limit.context` del modelo (antes salía `—`).
+- Sin variantes ni selector de agente en v1 (rev. 5): el servidor las expone y quedan para después.
+
+**Verificado**: con una BD sin credenciales, `GET /api/model` devuelve **solo gratis** (11 hoy, cambia con el catálogo); por defecto `opencode/big-pickle`; crear sesión con modelo lo fija; `switchModel` responde 204 y `GET /api/session/:id` lo refleja. `tsc` y build limpios (shell: 48,8 kB).
+
+**Con credencial en la BD** (`D-O18`): opencode habilitaría también los de pago; el filtro por coste los deja fuera de la UI igualmente.

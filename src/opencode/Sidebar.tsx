@@ -13,6 +13,7 @@ import { clampSidebarWidth } from "../lib/prefs";
 import type { EngineStatus } from "../types";
 import Dropdown, { type DropdownItem } from "../components/Dropdown";
 import { ago, fmtCost, shortPath } from "./lib/format";
+import { fmtLimit, modelKey, type OcModel } from "./lib/models";
 import { sessionLabel, type OcProject, type OcSession } from "./lib/sessions";
 
 interface Props {
@@ -34,6 +35,12 @@ interface Props {
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
+
+  /** Modelos disponibles (solo gratis en v1). */
+  models: OcModel[];
+  /** `provider/id` del modelo elegido (o `null`). */
+  modelKey: string | null;
+  onModelChange: (key: string) => void;
 
   status: EngineStatus;
   /** Sesiones en ejecución según `GET /api/session/active` + `session.status`. */
@@ -129,6 +136,39 @@ export default function Sidebar(p: Props) {
   if (!items.some((item) => item.key === p.directory)) {
     items.unshift({ key: p.directory, label: shortPath(p.directory, p.home) });
   }
+
+  const modelItems: DropdownItem[] = p.models.map((model) => ({
+    key: modelKey(model),
+    label: model.name || model.id,
+    hint: <span className="shrink-0 text-[0.6875rem] text-zinc-500">{fmtLimit(model.limit.context)}</span>,
+    tooltip: (
+      <div className="space-y-1 font-mono text-[0.75rem]">
+        <div className="text-sm font-semibold text-zinc-100">{model.name || model.id}</div>
+        <div className="truncate text-zinc-500">
+          {model.providerID}/{model.id}
+        </div>
+        <div className="my-1.5 border-t border-zinc-800" />
+        <div className="flex justify-between gap-3">
+          <span className="text-zinc-500">Contexto</span>
+          <span className="text-zinc-200">{fmtLimit(model.limit.context)}</span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-zinc-500">Salida máx.</span>
+          <span className="text-zinc-200">{fmtLimit(model.limit.output)}</span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-zinc-500">Coste</span>
+          <span className="text-emerald-500">gratis</span>
+        </div>
+        {model.capabilities?.reasoning && (
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Razonamiento</span>
+            <span className="text-zinc-200">sí</span>
+          </div>
+        )}
+      </div>
+    ),
+  }));
 
   return (
     <aside
@@ -261,7 +301,17 @@ export default function Sidebar(p: Props) {
       </div>
 
       <div className="border-t border-zinc-800/80 px-4 pb-3 pt-2">
-        <div className="flex items-center gap-2 font-mono text-[0.6875rem]">
+        <Dropdown
+          items={modelItems}
+          value={p.modelKey}
+          placeholder="modelo: —"
+          title="Cambiar modelo (solo gratis en v1)"
+          disabled={p.models.length === 0}
+          searchable
+          searchPlaceholder="buscar modelo…"
+          onChange={p.onModelChange}
+        />
+        <div className="mt-1.5 flex items-center gap-2 font-mono text-[0.6875rem]">
           <Led status={p.status} />
           <span className="tracking-widest text-zinc-500">
             {p.status === "busy"

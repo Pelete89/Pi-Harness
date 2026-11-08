@@ -1,0 +1,120 @@
+/**
+ * Modelos del servidor de opencode (fase O5, solo gratis).
+ *
+ * En v1 solo se ofrecen los modelos con **coste 0** (`cost[].input/output === 0`),
+ * que es lo que el servidor habilita cuando no hay credenciales: sin clave,
+ * opencode deja `apiKey: "public"` y desactiva los de pago. El selector no
+ * inventa nada: pinta lo que devuelve `GET /api/model`.
+ *
+ * El modelo se cambia con `POST /api/session/:id/model`; la variante (`default`,
+ * `low`, `high`…) existe en la API pero en v1 no se elige.
+ */
+
+import type { OcClient } from "./api";
+
+export interface OcModelCost {
+  input: number;
+  output: number;
+  cache?: { read: number; write: number };
+}
+
+export interface OcModelVariant {
+  id: string;
+  name?: string;
+}
+
+/** `Model.Info` (subconjunto). */
+export interface OcModel {
+  id: string;
+  modelID?: string;
+  providerID: string;
+  name: string;
+  family?: string;
+  capabilities?: {
+    reasoning?: boolean;
+    tools?: boolean;
+    input?: string[];
+    output?: string[];
+  };
+  cost: OcModelCost[];
+  limit: { context: number; input?: number; output: number };
+  variants?: OcModelVariant[];
+  status?: string;
+  enabled?: boolean;
+}
+
+/** Referencia que viaja en la sesión. */
+export interface OcModelRefInput {
+  providerID: string;
+  id: string;
+  variant?: string;
+}
+
+/** Modelos disponibles para una ubicación (`GET /api/model`). */
+export async function listModels(
+  client: OcClient,
+  directory?: string,
+  signal?: AbortSignal,
+): Promise<OcModel[]> {
+  const response = await client.request<{ location?: unknown; data: OcModel[] }>("/api/model", {
+    query: directory ? { location: { directory } } : undefined,
+    signal,
+  });
+  return response.data ?? [];
+}
+
+/** Modelo por defecto de la ubicación (el que usaría una sesión sin modelo). */
+export async function defaultModel(
+  client: OcClient,
+  directory?: string,
+  signal?: AbortSignal,
+): Promise<OcModel | null> {
+  const response = await client.request<{ location?: unknown; data: OcModel | null }>(
+    "/api/model/default",
+    { query: directory ? { location: { directory } } : undefined, signal },
+  );
+  return response.data ?? null;
+}
+
+/** Cambia el modelo de la sesión (204 sin cuerpo). */
+export async function switchModel(
+  client: OcClient,
+  sessionID: string,
+  ref: OcModelRefInput,
+  signal?: AbortSignal,
+): Promise<void> {
+  await client.request<void>(`/api/session/${encodeURIComponent(sessionID)}/model`, {
+    method: "POST",
+    body: { model: ref },
+    signal,
+  });
+}
+
+/** `provider/id`, la clave estable para la UI y `localStorage`. */
+export function modelKey(model: OcModel | OcModelRefInput): string {
+  return `${model.providerID}/${model.id}`;
+}
+
+export function findModel(models: OcModel[], key: string | null): OcModel | null {
+  if (!key) return null;
+  return models.find((model) => modelKey(model) === key) ?? null;
+}
+
+/** ¿Coste 0? (sin `cost` se considera gratis: es lo que habilita el servidor). */
+export function isFree(model: OcModel): boolean {
+  if (!model.cost || model.cost.length === 0) return true;
+  return model.cost.every((entry) => entry.input === 0 && entry.output === 0);
+}
+
+/** Solo los modelos que v1 puede ofrecer. */
+export function freeModels(models: OcModel[]): OcModel[] {
+  return models.filter(isFree);
+}
+
+/** 200000 → `"200k"`; 1048576 → `"1.0M"`. */
+export function fmtLimit(n: number | null | undefined): string {
+  if (n == null) return "—";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
