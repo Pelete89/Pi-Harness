@@ -253,8 +253,14 @@ export default function OpenCodeApp() {
           <button
             type="button"
             onClick={() => {
-              saveEngine("pi");
-              window.location.reload();
+              // Parar el servidor antes de recargar: el shell de Pi no lo conoce y,
+              // si no, quedaría vivo hasta cerrar la app (el proceso lo posee Rust).
+              void invoke("oc_stop")
+                .catch(() => {})
+                .then(() => {
+                  saveEngine("pi");
+                  window.location.reload();
+                });
             }}
             className="rounded border border-zinc-800 px-3 py-1.5 font-mono text-[0.6875rem] uppercase tracking-[0.2em] text-zinc-500 transition hover:border-zinc-700 hover:text-zinc-300"
           >
