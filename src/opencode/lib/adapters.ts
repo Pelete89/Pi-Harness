@@ -80,11 +80,6 @@ interface OcShellMessage extends OcBase {
   output?: string | { output?: string; truncated?: boolean; cursor?: number; size?: number };
 }
 
-interface OcSyntheticMessage extends OcBase {
-  text?: string;
-  description?: string;
-}
-
 // ---------------------------------------------------------------------------
 // Payload de un evento
 // ---------------------------------------------------------------------------

@@ -6,8 +6,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# `--opencode` es nuestro (no de tauri build): empaqueta también el binario del
-# segundo motor. Se traduce a un `--config` con el merge patch de la rama.
+# `--opencode` se acepta por compatibilidad pero ya no hace nada: el binario del
+# segundo motor está en `bundle.externalBin` de `tauri.conf.json` y
+# `tauri.macos.conf.json`. Se descarta para no pasárselo a `tauri build`.
 ARGS=()
 for arg in "$@"; do
   if [ "$arg" != "--opencode" ]; then ARGS+=("$arg"); fi

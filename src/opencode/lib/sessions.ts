@@ -306,10 +306,3 @@ export function sessionModelKey(session: OcSession | null | undefined): string |
   if (!session?.model?.id) return null;
   return `${session.model.providerID}/${session.model.id}`;
 }
-
-/** Tokens de la sesión sumando caché y razonamiento, para el pie. */
-export function sessionTokenTotal(session: OcSession | null | undefined): number {
-  const t = session?.tokens;
-  if (!t) return 0;
-  return (t.input ?? 0) + (t.output ?? 0) + (t.reasoning ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0);
-}

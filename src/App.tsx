@@ -34,7 +34,6 @@ import type {
   SessionResources,
   SessionStatsPayload,
   ToolState,
-  UiCommandMessage,
   UiMessage,
   UiTextMessage,
 } from "./types";

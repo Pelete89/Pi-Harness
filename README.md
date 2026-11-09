@@ -228,31 +228,47 @@ como artefactos de la ejecución.
 
 ```
 src/
+  main.tsx              # bootstrap de React + selección de motor (opencode con lazy)
   App.tsx               # estado global + layout (sidebar / chat / ficha / composer)
   components/           # Sidebar, Chat, Markdown, CodeBlock, Thinking, ToolCard,
-                        # ToolStatus, Dropdown, SearchBar, SessionStats,
-                        # SessionInfoPanel, SettingsDialog, OptionsMenu, Highlighted,
-                        # ProvidersPanel, LoginDialog
+                        # ToolStatus, Dropdown, SearchBar, SessionStats, SessionInfoPanel,
+                        # SettingsDialog, OptionsMenu, Highlighted, ProvidersPanel,
+                        # LoginDialog, TerminalPanel, DiffPanel, ChangesPanel,
+                        # CommandBlock, EngineSwitch, ResourcesPanel, ErrorBoundary
   hooks/useAuthFlow.ts  # estado de los flujos de /login (prompts, eventos, resultado)
   lib/pi.ts             # wrappers de invoke() Tauri + suscripción a eventos
+  lib/platform.ts       # openUrl / pickFolder / saveText (compartido por los dos motores)
+  lib/terminalTransport.ts # PTY de Rust → TerminalPanel
+  lib/git.ts            # gitStatus/gitDiff del working tree (solo lectura)
+  lib/diffView.ts       # parseo del patch para el panel de cambios
+  lib/engine.ts         # bandera pi | opencode (sesión → localStorage → VITE_ENGINE)
   lib/export.ts         # conversación a Markdown / JSON
   lib/search.ts         # índice y coincidencias de la búsqueda
   lib/highlight.ts      # tramos a resaltar (sin acentos) y estilo del <mark>
   lib/theme.ts          # tema claro/oscuro/sistema
   lib/prefs.ts          # tamaño de fuente y anchos de panel persistidos
+  opencode/             # SEGUNDO MOTOR: App, Sidebar, Composer, diálogos y lib/ (api, eventos, adapters…)
   backend/piBridge.ts   # SOURCE del sidecar (excluido de tsconfig; bundeado con esbuild)
-  types.ts, utils.ts, index.css, main.tsx
+  types.ts, types/, utils.ts, index.css
 pi-bridge/piBridge.mjs  # GENERADO (esbuild) — no editar a mano
 src-tauri/
-  src/lib.rs            # Bridge: spawnea sidecar, protocolo, eventos, diálogos nativos
+  src/lib.rs            # Bridge de Pi: spawnea el sidecar, protocolo, eventos, diálogos nativos
+  src/opencode.rs       # segundo motor: `serve --stdio`, handshake y resolución del binario
+  src/pty.rs            # terminal PTY de Pi (openpty, shell con sesión, canales)
+  src/git.rs            # estado, diff e historial del repo (solo lectura)
   tauri.conf.json       # devUrl :1421, bundle deb+appimage
-  tauri.macos.conf.json # solo macOS: app+dmg, icns, externalBin node, firma ad hoc
+  tauri.macos.conf.json # solo macOS: app+dmg, icns, externalBin (Node + opencode), firma ad hoc
   Info.plist            # solo macOS: permisos TCC
 scripts/
   release.sh            # compila y publica la release de la plataforma actual
   linux-build.sh        # build .deb/.AppImage en Ubuntu (PATH de cargo + shim de cp)
   macos-build.sh        # build universal en macOS
-  macos-fetch-node.mjs  # Node oficial empaquetado por arquitectura
+  linux-fetch-node.mjs  # Node oficial empaquetado (Linux x64/arm64)
+  macos-fetch-node.mjs  # Node oficial empaquetado (macOS arm64/x64 + universal)
+  fetch-opencode.mjs    # binario de opencode (macOS: también el universal por lipo)
+  stage-sidecar.mjs     # staging de Pi en src-tauri/sidecar/
+  gen-icon.mjs          # icono de la app
+  qa-opencode.mjs       # QA del motor opencode contra un servidor desechable
 ```
 
 ## Notas
@@ -264,12 +280,11 @@ scripts/
 - **Sesiones**: se leen del almacenamiento real de Pi (`~/.pi/agent/sessions/…`);
   el sidebar no fabrica datos.
 - **Credenciales**: `Ajustes → Proveedores` usa `ModelRuntime.login/logout` del core y escribe
-  en `~/.pi/agent/auth.json` (el mismo fichero que el CLI, con bloqueo entre procesos). El login
-  **no valida** la API key: el error aparece en el primer uso del modelo.
+  en `~/.pi/agent/auth.json` (el mismo fichero que el CLI, con bloqueo entre procesos). La API key
+  **se prueba antes de guardarla** (petición mínima con la clave candidata); si falla, el error sale
+  ahí y el prompt sigue abierto.
 - **Shutdown graceful**: `shutdown` o cierre de stdin solo apaga el sidecar cuando no
   hay comandos en vuelo (`inFlight === 0`).
 - **Debug**: `nohup npm run tauri-dev > /tmp/pi-harness-dev.log 2>&1 &` — el log trae
   líneas `[bridge] <- …` (protocolo) y `[pi-bridge] …` (stderr del sidecar).
 - Documentación para agentes de IA: [`AGENTS.md`](./AGENTS.md).
-
-<!-- prueba del panel de cambios -->

@@ -799,7 +799,7 @@ Si el spike sale limpio, O0b–O2 son mecánicas. Si falla, el punto de fallo di
 
 ### O1 — Proyectos, sesiones y layout: hecha
 
-- `src/opencode/lib/sessions.ts`: `listSessions` (directory/search/archived/order + cursor), `createSession`, `getSession`, `updateSession` (título/archivar), `deleteSession`, `activeSessions`, `listProjects`, `getLocation`, `listMessages` (para O2) y helpers de presentación (`sessionLabel`, `sessionModelKey`, `sessionTokenTotal`).
+- `src/opencode/lib/sessions.ts`: `listSessions` (directory/search/archived/order + cursor), `createSession`, `getSession`, `updateSession` (título/archivar), `deleteSession`, `activeSessions`, `listProjects`, `getLocation`, `listMessages` (para O2) y helpers de presentación (`sessionLabel`, `sessionModelKey`).
 - `src/opencode/lib/format.ts`: `ago` (epoch ms), `shortPath`, `fmtTokens`, `fmtCost`, `fullDate`. No se toca `utils.ts`: sus helpers trabajan con ISO.
 - `src/opencode/Sidebar.tsx`: copia adaptada (mismos estilos y asa de redimensionado) con dropdown de proyecto, búsqueda delegada al servidor (300 ms), lista paginada por cursor («cargar más»), punto ámbar si la sesión está en ejecución, LED de estado y versión del servidor al pie.
 - `src/opencode/App.tsx`: estado completo (`phase`, `handle`, `location`, `projects`, `sessions`, `cursor`, `session`, `busyIds`), efectos de carga, SSE (`session.status` → `busyIds`; `created/renamed/archived/deleted` → refresco con debounce) y panel de sesión (el chat llega en O2). Pantalla de estado para arranque/parada/errores. `switchToPi` y parada manual.

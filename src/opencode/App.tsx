@@ -77,7 +77,6 @@ import {
   listSessions,
   sessionLabel,
   sessionModelKey,
-  sessionTokenTotal,
   type OcProject,
   type OcSession,
 } from "./lib/sessions";
