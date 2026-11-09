@@ -160,9 +160,17 @@ en linuxdeploy.
 **macOS**
 
 ```bash
-scripts/macos-build.sh                              # universal: .app + .dmg
-TARGET=aarch64-apple-darwin scripts/macos-build.sh  # solo arm64
+scripts/macos-build.sh                  # universal (arm64 + x86_64): .app + .dmg
+scripts/macos-arm64-build.sh            # nativo Apple Silicon (~mitad de tamaño)
+scripts/macos-build.sh --arm64 --bundles app   # solo el .app, sin .dmg
 ```
+
+`--arm64` (o `TARGET=aarch64-apple-darwin`) compila **solo** `aarch64-apple-darwin` y
+pasa `--arch arm64` a los dos fetch: no descarga la slice x86_64 del Node ni la de
+opencode y se salta el `lipo`, así que tampoco hace falta Rosetta ni el target x86_64
+de Rust. Medido: `.app` **398 MB** y `.dmg` **153 MB** (universal: 750 MB / 298 MB), y
+el `.dmg` se llama `Pi Harness_<versión>_aarch64.dmg`. Las **releases** siguen siendo
+universales (`scripts/release.sh` llama al script sin banderas).
 
 El Node oficial (22.23.4) y el binario de **opencode** van dentro de la app (`.deb` ~172 MB y
 `.AppImage` ~240 MB en x86_64), y se verifican por SHA-256. La firma es ad hoc
@@ -262,7 +270,8 @@ src-tauri/
 scripts/
   release.sh            # compila y publica la release de la plataforma actual
   linux-build.sh        # build .deb/.AppImage en Ubuntu (PATH de cargo + shim de cp)
-  macos-build.sh        # build universal en macOS
+  macos-build.sh        # build en macOS (universal por defecto, --arm64 nativo)
+  macos-arm64-build.sh  # atajo: build nativo Apple Silicon (aarch64)
   linux-fetch-node.mjs  # Node oficial empaquetado (Linux x64/arm64)
   macos-fetch-node.mjs  # Node oficial empaquetado (macOS arm64/x64 + universal)
   fetch-opencode.mjs    # binario de opencode (macOS: también el universal por lipo)

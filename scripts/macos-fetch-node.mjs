@@ -4,9 +4,13 @@
  * Descarga el binario oficial de nodejs.org para arm64 y x64, verifica su SHA-256 contra
  * SHASUMS256.txt, y genera en src-tauri/binaries/ los ficheros que Tauri espera para
  * `externalBin` (`<nombre>-<triple>`):
- *   node-aarch64-apple-darwin
- *   node-x86_64-apple-darwin
- *   node-universal-apple-darwin   (lipo de las dos anteriores; build universal)
+ *   pi-harness-node-aarch64-apple-darwin
+ *   pi-harness-node-x86_64-apple-darwin
+ *   pi-harness-node-universal-apple-darwin   (lipo de las dos; build universal)
+ *
+ * Uso: node scripts/macos-fetch-node.mjs [--arch all|arm64|x64]
+ *   `all` (por defecto) prepara las dos slices y el universal. Un build nativo
+ *   (`--arch arm64`) solo descarga la suya: no baja la x64 ni hace `lipo`.
  *
  * No usa el Node de Homebrew: enlaza librerías de /opt/homebrew y no es portable (N-2).
  * Idempotente: si el sello (versión + SHA-256 del tarball) coincide, no vuelve a descargar.
@@ -63,17 +67,30 @@ function tryRun(cmd, args) {
   }
 }
 
+/** `--arch all|arm64|x64` (por defecto `all`: las dos slices + universal). */
+function parseArchArg() {
+  const index = process.argv.indexOf("--arch");
+  if (index === -1) return "all";
+  const value = process.argv[index + 1];
+  if (!["all", "arm64", "x64"].includes(value)) {
+    throw new Error(`--arch no válido: ${JSON.stringify(value)} (all | arm64 | x64)`);
+  }
+  return value;
+}
+
 async function main() {
   if (process.platform !== "darwin") {
     throw new Error("este script solo corre en macOS (prepara los binarios de Node para macOS)");
   }
+  const archArg = parseArchArg();
+  const arches = archArg === "all" ? ARCHES : ARCHES.filter((entry) => entry.arch === archArg);
   mkdirSync(OUT, { recursive: true });
 
   const sums = parseShasums((await fetchBuffer(`${BASE}/SHASUMS256.txt`)).toString("utf8"));
   const work = mkdtempSync(join(tmpdir(), "pi-node-"));
 
   try {
-    for (const { arch, triple } of ARCHES) {
+    for (const { arch, triple } of arches) {
       const file = `node-v${NODE_VERSION}-darwin-${arch}.tar.gz`;
       const expected = sums.get(file);
       if (!expected) throw new Error(`${file} no aparece en SHASUMS256.txt`);
@@ -104,20 +121,27 @@ async function main() {
     }
 
     // Universal: lipo de las dos arquitecturas (Tauri exige `<nombre>-universal-apple-darwin`).
-    const arm = join(OUT, `pi-harness-node-${ARCHES[0].triple}`);
-    const x64 = join(OUT, `pi-harness-node-${ARCHES[1].triple}`);
-    const universal = join(OUT, "pi-harness-node-universal-apple-darwin");
-    execFileSync("lipo", ["-create", arm, x64, "-output", universal]);
-    chmodSync(universal, 0o755);
-    console.log(`[node] universal: ${tryRun("lipo", ["-archs", universal]) ?? "?"}`);
+    // Solo con `--arch all`: un build nativo no necesita la fusión.
+    const arm = join(OUT, "pi-harness-node-aarch64-apple-darwin");
+    const x64 = join(OUT, "pi-harness-node-x86_64-apple-darwin");
+    if (archArg === "all") {
+      const universal = join(OUT, "pi-harness-node-universal-apple-darwin");
+      execFileSync("lipo", ["-create", arm, x64, "-output", universal]);
+      chmodSync(universal, 0o755);
+      console.log(`[node] universal: ${tryRun("lipo", ["-archs", universal]) ?? "?"}`);
+    }
 
-    // Comprobaciones: versión del binario nativo y, si hay Rosetta, de la slice x64.
-    const nativeV = tryRun(arm, ["-v"]);
-    const x64V = tryRun("arch", ["-x86_64", x64, "-v"]);
-    console.log(`[node] arm64 -v → ${nativeV ?? "no ejecutable"}`);
-    console.log(`[node] x64 (Rosetta) -v → ${x64V ?? "no disponible (instala Rosetta para probarlo)"}`);
-    if (nativeV !== `v${NODE_VERSION}`) {
-      throw new Error(`el Node arm64 no responde v${NODE_VERSION} (respondió ${nativeV})`);
+    // Comprobaciones: versión del binario arm64 (nativo) y, si hay Rosetta, la x64.
+    if (archArg !== "x64") {
+      const nativeV = tryRun(arm, ["-v"]);
+      console.log(`[node] arm64 -v → ${nativeV ?? "no ejecutable"}`);
+      if (nativeV !== `v${NODE_VERSION}`) {
+        throw new Error(`el Node arm64 no responde v${NODE_VERSION} (respondió ${nativeV})`);
+      }
+    }
+    if (archArg !== "arm64") {
+      const x64V = tryRun("arch", ["-x86_64", x64, "-v"]);
+      console.log(`[node] x64 (Rosetta) -v → ${x64V ?? "no disponible (instala Rosetta para probarlo)"}`);
     }
   } finally {
     rmSync(work, { recursive: true, force: true });

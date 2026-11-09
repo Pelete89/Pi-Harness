@@ -20,7 +20,9 @@
  * la versión. Cambiarla aquí y volver a correr el script.
  *
  * Idempotente: si el sello (versión + SHA-256 del asset) coincide, no descarga.
- * Uso: node scripts/fetch-opencode.mjs [--force]
+ * Uso: node scripts/fetch-opencode.mjs [--arch all|arm64|x64] [--force]
+ *   `all` (por defecto) baja las dos slices y, en macOS, deja el universal por
+ *   `lipo`. Un build nativo (`--arch arm64`) solo baja la suya (mitad de MB).
  */
 
 import { createHash } from "node:crypto";
@@ -83,10 +85,23 @@ function tryRun(cmd, args) {
   }
 }
 
+/** `--arch all|arm64|x64` (por defecto `all`: las dos slices + universal en macOS). */
+function parseArchArg() {
+  const index = process.argv.indexOf("--arch");
+  if (index === -1) return "all";
+  const value = process.argv[index + 1];
+  if (!["all", "arm64", "x64"].includes(value)) {
+    throw new Error(`--arch no válido: ${JSON.stringify(value)} (all | arm64 | x64)`);
+  }
+  return value;
+}
+
 async function main() {
   const platform = process.platform;
-  const targets = TARGETS[platform];
-  if (!targets) throw new Error(`plataforma no soportada: ${platform}`);
+  const all = TARGETS[platform];
+  if (!all) throw new Error(`plataforma no soportada: ${platform}`);
+  const archArg = parseArchArg();
+  const targets = archArg === "all" ? all : all.filter((entry) => entry.arch === archArg);
   const force = process.argv.includes("--force");
 
   mkdirSync(OUT, { recursive: true });
@@ -144,7 +159,8 @@ async function main() {
     // Universal: con `--target universal-apple-darwin` Tauri resuelve cada
     // `externalBin` como `<nombre>-universal-apple-darwin`, así que hay que
     // dejar también la fusión (lipo) de las dos slices, igual que el Node.
-    if (platform === "darwin") {
+    // Solo con `--arch all`: un build nativo no la necesita.
+    if (platform === "darwin" && archArg === "all") {
       const arm = join(OUT, "opencode-aarch64-apple-darwin");
       const x64 = join(OUT, "opencode-x86_64-apple-darwin");
       const universal = join(OUT, "opencode-universal-apple-darwin");
