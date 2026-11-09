@@ -231,15 +231,17 @@ mod imp {
     ) -> Result<Session, String> {
         let mut master: libc::c_int = -1;
         let mut slave: libc::c_int = -1;
-        let size = winsize(cols, rows);
+        // `mut` y punteros mutables por macOS: su `openpty` los declara `*mut`
+        // (los de Linux/glibc son `*const`; el `*mut` se convierte solo).
+        let mut size = winsize(cols, rows);
         // SAFETY: los punteros son válidos y `size` se lee solo durante la llamada.
         let rc = unsafe {
             libc::openpty(
                 &mut master,
                 &mut slave,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                &size,
+                std::ptr::null_mut(),
+                &mut size,
             )
         };
         if rc != 0 {

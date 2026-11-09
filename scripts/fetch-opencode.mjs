@@ -9,6 +9,8 @@
  *   src-tauri/binaries/opencode-aarch64-unknown-linux-gnu     (Linux arm64)
  *   src-tauri/binaries/opencode-aarch64-apple-darwin          (macOS arm64)
  *   src-tauri/binaries/opencode-x86_64-apple-darwin           (macOS x64)
+ *   src-tauri/binaries/opencode-universal-apple-darwin        (lipo de las dos;
+ *     lo exige `--target universal-apple-darwin`, que es el build por defecto)
  *
  * Por qué el binario y no un bundle: opencode es un programa Bun-compiled que
  * incluye su propio runtime, la web UI y el snapshot de modelos. `npm run
@@ -137,6 +139,42 @@ async function main() {
       }
     } else {
       console.log(`[opencode] aviso: no hay asset para ${platform}/${process.arch}`);
+    }
+
+    // Universal: con `--target universal-apple-darwin` Tauri resuelve cada
+    // `externalBin` como `<nombre>-universal-apple-darwin`, así que hay que
+    // dejar también la fusión (lipo) de las dos slices, igual que el Node.
+    if (platform === "darwin") {
+      const arm = join(OUT, "opencode-aarch64-apple-darwin");
+      const x64 = join(OUT, "opencode-x86_64-apple-darwin");
+      const universal = join(OUT, "opencode-universal-apple-darwin");
+      execFileSync("lipo", ["-create", arm, x64, "-output", universal]);
+      chmodSync(universal, 0o755);
+
+      const archs = tryRun("lipo", ["-archs", universal]) ?? "?";
+      console.log(`[opencode] universal: ${archs}`);
+      if (!archs.includes("arm64") || !archs.includes("x86_64")) {
+        throw new Error(`el binario universal no tiene las dos slices (${archs})`);
+      }
+
+      // El universal tiene que **ejecutarse** en las dos arquitecturas: arm64
+      // nativo y x64 por Rosetta (si está instalado; si no, se avisa).
+      const armV = tryRun(universal, ["--version"]);
+      const x64V = tryRun("arch", ["-x86_64", universal, "--version"]);
+      console.log(`[opencode] universal arm64 --version → ${armV ?? "no ejecutable"}`);
+      console.log(
+        `[opencode] universal x64 (Rosetta) --version → ${x64V ?? "no disponible (instala Rosetta para probarlo)"}`,
+      );
+      for (const [label, out] of [
+        ["arm64", armV],
+        ["x64", x64V],
+      ]) {
+        if (out != null && out !== `opencode v${OPENCODE_VERSION}`) {
+          throw new Error(
+            `la slice ${label} del universal no responde "opencode v${OPENCODE_VERSION}" (respondió ${JSON.stringify(out)})`,
+          );
+        }
+      }
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
