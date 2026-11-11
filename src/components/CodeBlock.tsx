@@ -129,11 +129,11 @@ export default function CodeBlock({ language, code }: Props) {
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-zinc-300">
+      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-zinc-300 whitespace-pre-wrap">
         {html ? (
-          <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
+          <code className="hljs break-words" dangerouslySetInnerHTML={{ __html: html }} />
         ) : (
-          <code>{code}</code>
+          <code className="break-words">{code}</code>
         )}
       </pre>
     </div>
