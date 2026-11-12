@@ -21,7 +21,9 @@
 # GITHUB_TOKEN (scope `repo`, o Contents: write si el token es fine-grained).
 #
 # La versión se escribe en src-tauri/tauri.conf.json (es la que nombra los
-# paquetes), package.json y package-lock.json.
+# paquetes), package.json, package-lock.json y la línea `version` de [package]
+# en src-tauri/Cargo.toml. src-tauri/Cargo.lock NO lo toca el script: lo
+# reescribe cargo al compilar, así que el commit de release acaba con 5 ficheros.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -172,7 +174,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   if [ "$ATTACH" -eq 1 ]; then
     printf '  - adjuntar a la release existente %s\n' "$TAG"
   else
-    printf '  - escribir %s en %s, %s, %s y %s\n' "$VERSION" "$CONF" "$PKG" "$LOCK" "$CARGO"
+    printf '  - escribir %s en %s, %s, %s y %s (Cargo.lock lo actualiza cargo)\n' "$VERSION" "$CONF" "$PKG" "$LOCK" "$CARGO"
     printf '  - commit "release: %s" + push + etiqueta %s\n' "$TAG" "$TAG"
     [ "$PUBLISH" -eq 1 ] || printf '  - --no-publish: no se crea la release\n'
   fi
