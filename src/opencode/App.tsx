@@ -20,9 +20,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
-import { FileDiff, FileText, RefreshCw, RotateCcw, Shield, Square, TerminalSquare } from "lucide-react";
+import { RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
 import ConfirmDialog from "../components/ConfirmDialog";
 import OptionsMenu from "../components/OptionsMenu";
+import SessionHeader from "../components/SessionHeader";
 import FilesPanel, { type FilesHandle } from "../components/FilesPanel";
 import SettingsDialog from "./SettingsDialog";
 import { exportJson, exportMarkdown, suggestedFileName } from "../lib/export";
@@ -1537,11 +1538,10 @@ export default function OpenCodeApp() {
         {session ? (
           <>
             <SessionHeader
-              session={session}
+              sessionName={sessionLabel(session)}
+              modelKey={sessionModelKey(session)}
+              projectPath={session.location?.directory ?? "—"}
               home={home}
-              onShowDiff={() => void openDiff()}
-              terminalOpen={ptyOpen}
-              onToggleTerminal={() => setPtyOpen((value) => !value)}
               filesOpen={filesOpen}
               filesDisabled={!filesRoot}
               onToggleFiles={() =>
@@ -1551,6 +1551,9 @@ export default function OpenCodeApp() {
                   return next;
                 })
               }
+              onShowDiff={() => void openDiff()}
+              terminalOpen={ptyOpen}
+              onToggleTerminal={() => setPtyOpen((value) => !value)}
             />
             <div className="relative flex min-h-0 flex-1 flex-col">
               <Chat
@@ -1813,73 +1816,6 @@ export default function OpenCodeApp() {
         }
         onCancel={() => setPendingClose(null)}
       />
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Cabecera de la sesión abierta
-// ---------------------------------------------------------------------------
-
-function SessionHeader({
-  session,
-  home,
-  onShowDiff,
-  terminalOpen,
-  onToggleTerminal,
-  filesOpen,
-  filesDisabled,
-  onToggleFiles,
-}: {
-  session: OcSession;
-  home: string | null;
-  onShowDiff: () => void;
-  terminalOpen: boolean;
-  onToggleTerminal: () => void;
-  filesOpen: boolean;
-  filesDisabled: boolean;
-  onToggleFiles: () => void;
-}) {
-  return (
-    <div className="border-b border-zinc-800 px-4 py-2.5">
-      <div className="mx-auto flex max-w-[56rem] items-baseline gap-3">
-        <h1 className="min-w-0 truncate text-sm text-zinc-100">{sessionLabel(session)}</h1>
-        <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
-          {sessionModelKey(session) ?? "sin modelo"}
-        </span>
-        <button
-          type="button"
-          onClick={onToggleFiles}
-          disabled={filesDisabled}
-          title={filesDisabled ? "Esperando al directorio de la sesión…" : "Ver los archivos del proyecto"}
-          className={`ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] transition hover:bg-zinc-900 disabled:cursor-default disabled:opacity-40 ${
-            filesOpen ? "text-amber-400" : "text-zinc-500 hover:text-amber-400"
-          }`}
-        >
-          <FileText size={11} /> archivos
-        </button>
-        <button
-          type="button"
-          onClick={onShowDiff}
-          title="Ver los cambios de archivos del último turno"
-          className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-500 transition hover:bg-zinc-900 hover:text-amber-400"
-        >
-          <FileDiff size={11} /> cambios
-        </button>
-        <button
-          type="button"
-          onClick={onToggleTerminal}
-          title="Terminal del proyecto (PTY del servidor)"
-          className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] transition hover:bg-zinc-900 ${
-            terminalOpen ? "text-amber-400" : "text-zinc-500 hover:text-amber-400"
-          }`}
-        >
-          <TerminalSquare size={11} /> terminal
-        </button>
-        <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
-          {shortPath(session.location?.directory ?? "—", home)}
-        </span>
-      </div>
     </div>
   );
 }

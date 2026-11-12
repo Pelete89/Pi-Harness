@@ -1,7 +1,7 @@
 # Plan: unificar cabecera de sesión entre motores Pi y Opencode
 
 **Fecha:** 2026-11-08
-**Estado:** Planificado (no implementado)
+**Estado:** **Implementado** el 2026-11-12 (Opción A), con tres desviaciones respecto al plan (ver §13)
 **Tipo:** Opción A — crear `SessionHeader` compartido, mover botones del composer al header en Pi
 
 ---
@@ -624,3 +624,19 @@ Estas diferencias son **inherentes a cada motor** y no afectan a la unificación
 - No se cambia el tema ni los colores.
 - No se modifica el `SessionInfoPanel` ni el `ChangesPanel`.
 - No se mueve la barra `busy/notice/error/auth` de Pi.
+
+---
+
+## 13. IMPLEMENTACIÓN (2026-11-12) — desviaciones respecto al plan
+
+Implementado con `src/components/SessionHeader.tsx` compartido. Tres cambios sobre lo planeado:
+
+1. **La ficha de sesión NO va en la cabecera** (el plan la dejaba opcional con `onToggleInfo`). Opencode ya la abre desde su compositor, así que Pi **conserva el botón `info` en el compositor** y los dos motores quedan iguales también ahí. El compositor de Pi pierde los otros tres botones y su `pr-20` pasa a `pr-10`.
+2. **Ancho `READ_COLUMN`, no `max-w-[56rem]`** (el plan decía 56rem por copiar opencode). 56rem (896 px) no casaba con la columna de opencode, que es `READ_COLUMN` (`720 / 900 / 1040`): la cabecera quedaba desalineada de su propio chat. Ahora la cabecera, el chat y el compositor comparten columna en **los dos** motores.
+3. **La ruta del proyecto se oculta por debajo de `2xl`.** Con la ruta siempre visible, a 1280 px el nombre de la sesión se truncaba a «error a…» (medido en captura), porque `modelKey` + tres botones + ruta dejaban al `h1` sin espacio. En `2xl` (≥1536) sí se muestra; el `title` sigue accesible.
+
+También se aprovechó para: `shortPath()` en `src/utils.ts` (compartido; `opencode/lib/format.ts` sigue teniendo su copia para el pie), `aria-label`/`aria-expanded` en los tres botones y `title` con la ruta completa.
+
+Archivos: **creado** `src/components/SessionHeader.tsx`; **modificados** `src/App.tsx` (cabecera nueva, tres botones fuera del compositor, `headerSession`), `src/opencode/App.tsx` (fuera la `SessionHeader` local, importa la compartida), `src/utils.ts` (`shortPath`).
+
+Verificado: `npx tsc --noEmit`, `npm run build`, captura de la ventana en Pi (cabecera alineada, compositor limpio con solo `info`) y comprobación visual en **los dos motores** (2026-11-12: confirmado que se ven igual).

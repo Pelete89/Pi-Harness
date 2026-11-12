@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FileDiff, FileText, PanelRight, Square, TerminalSquare } from "lucide-react";
+import { PanelRight, Square } from "lucide-react";
 import Chat from "./components/Chat";
 import ConfirmDialog from "./components/ConfirmDialog";
 import ChangesPanel from "./components/ChangesPanel";
 import FilesPanel, { type FilesHandle } from "./components/FilesPanel";
 import OptionsMenu from "./components/OptionsMenu";
+import SessionHeader from "./components/SessionHeader";
 import SessionInfoPanel from "./components/SessionInfoPanel";
 import SessionStats from "./components/SessionStats";
 import TerminalPanel from "./components/TerminalPanel";
@@ -746,6 +747,11 @@ export default function App() {
     doOpenSession(s);
   };
 
+  // Datos de la cabecera compartida: la sesión abierta (si la hay) manda sobre
+  // el workspace activo, porque al abrir una sesión de otro proyecto el cwd de
+  // la sesión es el real.
+  const headerSession = sessions.find((s) => s.path === activePath) ?? null;
+
   return (
     <div className="relative flex h-full bg-zinc-950 text-zinc-200">
       <Sidebar
@@ -793,6 +799,28 @@ export default function App() {
         className="relative flex min-w-0 flex-1 flex-col"
         style={{ paddingLeft: `min(${sidebarWidth}px, 40vw)` }}
       >
+        {/* Cabecera compartida con opencode: nombre de sesión, modelo y los tres
+            paneles de trabajo (archivos, cambios, terminal). La ficha sigue en
+            el compositor, igual que en el otro motor. */}
+        {activePath && (
+          <SessionHeader
+            sessionName={headerSession?.name || headerSession?.firstMessage || "(sin mensajes)"}
+            modelKey={modelKey}
+            projectPath={headerSession?.cwd || workspace}
+            home={home}
+            filesOpen={filesOpen}
+            onToggleFiles={() =>
+              setFilesOpen((value) => {
+                const next = !value;
+                if (next) setSessionInfoOpen(false);
+                return next;
+              })
+            }
+            onShowDiff={() => setDiffOpen(true)}
+            terminalOpen={terminalOpen}
+            onToggleTerminal={() => setTerminalOpen((value) => !value)}
+          />
+        )}
         <div className="relative flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <Chat
@@ -840,44 +868,8 @@ export default function App() {
                       ? "Escribe para STEER (interrompe la ejecución actual)…"
                       : "Escribe un prompt para Pi…"
                 }
-                className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-20 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
+                className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-10 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
               />
-              <button
-                onClick={() =>
-                  setFilesOpen((value) => {
-                    const next = !value;
-                    if (next) setSessionInfoOpen(false);
-                    return next;
-                  })
-                }
-                title={filesOpen ? "Cerrar el panel de archivos" : "Ver los archivos del proyecto"}
-                aria-label="Archivos"
-                aria-expanded={filesOpen}
-                className={`absolute right-20 top-2 rounded p-1 transition hover:bg-zinc-800 hover:text-amber-400 ${
-                  filesOpen ? "text-amber-400" : "text-zinc-500"
-                }`}
-              >
-                <FileText size={13} />
-              </button>
-              <button
-                onClick={() => setDiffOpen(true)}
-                title="Ver los cambios del proyecto (git)"
-                aria-label="Cambios"
-                className="absolute right-14 top-2 rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400"
-              >
-                <FileDiff size={13} />
-              </button>
-              <button
-                onClick={() => setTerminalOpen((v) => !v)}
-                title={terminalOpen ? "Cerrar la terminal" : "Abrir la terminal del proyecto"}
-                aria-label="Terminal"
-                aria-expanded={terminalOpen}
-                className={`absolute right-8 top-2 rounded p-1 transition hover:bg-zinc-800 hover:text-amber-400 ${
-                  terminalOpen ? "text-amber-400" : "text-zinc-500"
-                }`}
-              >
-                <TerminalSquare size={13} />
-              </button>
               <button
                 onClick={() =>
                   setSessionInfoOpen((value) => {

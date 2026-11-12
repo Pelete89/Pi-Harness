@@ -15,6 +15,17 @@ export function timeAgo(iso: string): string {
 export const READ_COLUMN = "max-w-[720px] xl:max-w-[900px] 2xl:max-w-[1040px]";
 
 /**
+ * Abrevia el home en una ruta: `/home/pelete/x` → `~/x`. La usan la cabecera de
+ * sesión compartida y los pies de los dos motores.
+ */
+export function shortPath(path: string, home: string | null): string {
+  if (!home) return path;
+  if (path === home) return "~";
+  if (path.startsWith(`${home}/`)) return `~${path.slice(home.length)}`;
+  return path;
+}
+
+/**
  * Copia texto al portapapeles. En WebKitGTK `navigator.clipboard` sólo existe en
  * contexto seguro; si falla (o no está), se usa el textarea + `execCommand`.
  * Devuelve `false` si no hubo forma de copiar.
