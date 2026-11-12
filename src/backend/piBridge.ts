@@ -65,8 +65,36 @@ type ActiveLogin = {
 
 let activeLogin: ActiveLogin | null = null;
 
+/** Una sola pasada de cierre: no repetir el volcado ni salir dos veces. */
+let exitGate: Promise<void> | null = null;
+
+/**
+ * Escrituras de credenciales en vuelo (p. ej. un refresh OAuth que ya gastó el
+ * token de un solo uso). Desde 1.5.2 el runtime expone `settleCredentialWrites()`:
+ * salir antes de que termine dejaría solo el token gastado en `auth.json`.
+ * Con tope de 3 s para no colgar el cierre si la red está lenta.
+ */
+async function flushCredentials(): Promise<void> {
+  const runtime = session?.modelRuntime;
+  const settle = runtime?.settleCredentialWrites;
+  if (typeof settle !== "function") return;
+  try {
+    await Promise.race([
+      settle.call(runtime),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    ]);
+  } catch {
+    /* noop: el proceso va a salir igual */
+  }
+}
+
 function maybeExit(): void {
-  if (shuttingDown && inFlight === 0) process.exit(0);
+  if (!shuttingDown || inFlight !== 0 || exitGate) return;
+  exitGate = (async () => {
+    await flushCredentials();
+    disposeSession();
+    process.exit(0);
+  })();
 }
 
 const out = (evt: Record<string, unknown>): void => {
@@ -304,49 +332,50 @@ function statsOf(s: AgentSession): Record<string, unknown> {
 /**
  * Modelo por defecto de cada proveedor (D-L13 i).
  *
- * COPIA de `defaultModelPerProvider` de pi-coding-agent 1.5.0
+ * COPIA de `defaultModelPerProvider` de pi-coding-agent 1.5.2
  * (`dist/core/model-resolver.js:10`): no se reexporta desde el índice del
  * paquete y su `exports` solo permite `.` y `./rpc-entry`, así que no se puede
  * importar. Revisar al subir la versión del SDK.
  */
 const DEFAULT_MODEL: Record<string, string> = {
-  "amazon-bedrock": "us.anthropic.claude-opus-4-6-v1",
+  "amazon-bedrock": "us.anthropic.claude-opus-5-5",
   "ant-ling": "Ring-2.6-1T",
-  anthropic: "claude-opus-4-8",
+  anthropic: "claude-opus-5-5",
   openai: "gpt-6.1-sol",
-  azure: "gpt-5.4",
+  azure: "gpt-6.1-sol",
   "openai-codex": "gpt-6.1-sol",
   radius: "balanced",
   nvidia: "nvidia/nemotron-3.5-super-vl-120b-a12b",
   deepseek: "deepseek-v4-pro",
-  google: "gemini-3.1-pro-preview",
-  "google-vertex": "gemini-3.1-pro-preview",
+  google: "gemini-4-argon",
+  "google-vertex": "gemini-4-argon",
   "github-copilot": "gpt-6.1-sol",
-  openrouter: "moonshotai/kimi-k2.6",
-  "vercel-ai-gateway": "zai/glm-5.1",
+  openrouter: "moonshotai/kimi-k2.7-code",
+  "vercel-ai-gateway": "zai/glm-5.3",
   xai: "grok-4.7",
   groq: "openai/gpt-oss-120b",
   cerebras: "gpt-oss-120b",
   zai: "glm-5.3",
   "zai-coding-cn": "glm-5.3",
   mistral: "devstral-medium-latest",
-  minimax: "MiniMax-M2.7",
-  "minimax-cn": "MiniMax-M2.7",
-  moonshotai: "kimi-k2.6",
-  "moonshotai-cn": "kimi-k2.6",
-  huggingface: "moonshotai/Kimi-K2.6",
+  minimax: "MiniMax-M3",
+  "minimax-cn": "MiniMax-M3",
+  moonshotai: "kimi-k2.7-code",
+  "moonshotai-cn": "kimi-k2.7-code",
+  huggingface: "moonshotai/Kimi-K2.7-Code",
   fireworks: "accounts/fireworks/models/kimi-k3",
   together: "moonshotai/Kimi-K3",
-  baseten: "zai-org/GLM-5.2",
-  opencode: "kimi-k2.6",
-  "opencode-go": "kimi-k3",
+  baseten: "zai-org/GLM-5.3",
+  opencode: "kimi-k2.7-code",
+  "opencode-go": "kimi-k3.1-pro",
   "kimi-coding": "kimi-for-coding",
   meta: "muse-spark-1.3",
-  "cloudflare-workers-ai": "@cf/moonshotai/kimi-k2.6",
-  "cloudflare-ai-gateway": "workers-ai/@cf/moonshotai/kimi-k2.6",
-  "qwen-token-plan": "qwen3.7-max",
-  "qwen-token-plan-cn": "qwen3.7-max",
+  "cloudflare-workers-ai": "@cf/moonshotai/kimi-k2.7-code",
+  "cloudflare-ai-gateway": "workers-ai/@cf/moonshotai/kimi-k2.7-code",
+  "qwen-token-plan": "qwen3.8-max",
+  "qwen-token-plan-cn": "qwen3.8-max",
   "qwen-token-plan-individual": "qwen3.8-max",
+  "qwen-token-plan-individual-cn": "qwen3.8-max",
   xiaomi: "mimo-v2.6-pro",
   "xiaomi-token-plan-cn": "mimo-v2.6-pro",
   "xiaomi-token-plan-ams": "mimo-v2.6-pro",
@@ -362,7 +391,8 @@ const redact = (text: string, secrets: string[]): string =>
  * la clave antes de guardarla daría un falso negativo (p. ej. Cloudflare pide
  * además el account ID). Lista **negra** a propósito: un proveedor nuevo entra
  * por el camino normal y, si falla la comprobación, siempre se puede guardar sin
- * comprobar. Medido con pi-coding-agent 1.5.0 (anexo A del plan de login).
+ * comprobar. Medido con pi-coding-agent 1.5.0 y revisado en 1.5.2 (anexo A del
+ * plan de login).
  */
 const CANNOT_PREVALIDATE = new Set([
   "amazon-bedrock",
@@ -1039,7 +1069,6 @@ rl.on("line", (line: string) => {
           shuttingDown = true;
           // Un login colgado impediría que `maybeExit()` llegue a inFlight === 0.
           activeLogin?.controller.abort();
-          disposeSession();
           maybeExit();
           break;
         default:
@@ -1059,7 +1088,6 @@ rl.on("close", () => {
   shuttingDown = true;
   // Cancela el login activo para que `maybeExit()` no espere a `inFlight`.
   activeLogin?.controller.abort();
-  disposeSession();
   maybeExit();
 });
 

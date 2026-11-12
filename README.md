@@ -2,7 +2,7 @@
 
 Aplicación de escritorio nativa para **Linux/Ubuntu** (GNOME/Wayland) y **macOS 11+**
 (Apple Silicon e Intel) que proporciona un harness gráfico minimalista para agentes de
-código. Integra el core nativo `@earendil-works/pi-coding-agent@1.5.0` dentro de una app
+código. Integra el core nativo `@earendil-works/pi-coding-agent@1.5.2` dentro de una app
 **Tauri v2** (Rust + WebKitGTK en Linux, WKWebView en macOS), con UI oscura industrial, y
 lleva un **segundo motor** — [opencode](https://opencode.ai) — conmutable en caliente desde
 la cabecera del sidebar.
@@ -78,7 +78,7 @@ la cabecera del sidebar.
                               │  esbuild desde src/backend)   │
                               │                               │
                               │ @earendil-works/             │
-                              │ pi-coding-agent@1.5.0        │
+                              │ pi-coding-agent@1.5.2        │
                               └───────────────────────────────┘
 ```
 
