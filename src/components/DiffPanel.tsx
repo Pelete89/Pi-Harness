@@ -35,6 +35,8 @@ interface Props {
   sidebar?: ReactNode;
   /** Ancho del diálogo (se ensancha si hay `sidebar`). */
   widthClass?: string;
+  /** Abre una ruta del diff en el panel de archivos. */
+  onOpenFile?: (path: string) => void;
 }
 
 const LINE_CLASS: Record<string, string> = {
@@ -59,6 +61,7 @@ export default function DiffPanel({
   note,
   sidebar,
   widthClass,
+  onOpenFile,
 }: Props) {
   useEffect(() => {
     if (!open) return;
@@ -143,7 +146,18 @@ export default function DiffPanel({
           {files.map((file) => (
             <div key={file.file} className="overflow-hidden rounded border border-zinc-800">
               <div className="flex items-center gap-2 bg-zinc-950/60 px-2 py-1 font-mono text-[0.6875rem]">
-                <span className="min-w-0 flex-1 truncate text-zinc-300">{file.file}</span>
+                {onOpenFile ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFile(file.file)}
+                    title={`Abrir ${file.file} en el panel de archivos`}
+                    className="min-w-0 flex-1 truncate text-left text-zinc-300 transition hover:text-amber-400"
+                  >
+                    {file.file}
+                  </button>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate text-zinc-300">{file.file}</span>
+                )}
                 <span className={statusTone(file.status)}>{statusLabel(file.status)}</span>
                 {file.binary ? (
                   <span className="text-zinc-500">binario</span>

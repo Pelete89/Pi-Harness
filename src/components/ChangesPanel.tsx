@@ -25,9 +25,17 @@ interface Props {
   workspace: string;
   /** Cambiarlo recarga lo que esté abierto (p. ej. al terminar un turno). */
   refreshToken?: number;
+  /** Abre una ruta del diff en el panel de archivos. */
+  onOpenFile?: (path: string) => void;
 }
 
-export default function ChangesPanel({ open, onClose, workspace, refreshToken = 0 }: Props) {
+export default function ChangesPanel({
+  open,
+  onClose,
+  workspace,
+  refreshToken = 0,
+  onOpenFile,
+}: Props) {
   const [mode, setMode] = useState<Mode>("worktree");
   const [files, setFiles] = useState<DiffFile[]>([]);
   const [branch, setBranch] = useState<string | null>(null);
@@ -202,6 +210,7 @@ export default function ChangesPanel({ open, onClose, workspace, refreshToken = 
       loading={visibleLoading}
       error={visibleError}
       sidebar={sidebar}
+      onOpenFile={onOpenFile}
       actions={
         <>
           {toggle}

@@ -29,6 +29,8 @@ interface Props {
   searchRequest?: number;
   /** Etiqueta del hablante del asistente (Pi por defecto; el shell de opencode pasa "OPENCODE"). */
   assistantLabel?: string;
+  /** Abre una ruta desde una tarjeta de herramienta en el panel de archivos. */
+  onOpenFile?: (path: string) => void;
 }
 
 export default function Chat({
@@ -38,6 +40,7 @@ export default function Chat({
   pinRequest = 0,
   searchRequest = 0,
   assistantLabel = "PI",
+  onOpenFile,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   /** El usuario está pegado al final (a menos de NEAR_BOTTOM_PX del fondo). */
@@ -134,6 +137,10 @@ export default function Chat({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        // CodeMirror (panel de archivos) ya lo gestionó, o el foco está dentro del editor.
+        if (e.defaultPrevented) return;
+        const target = e.target;
+        if (target instanceof HTMLElement && target.closest(".cm-editor")) return;
         e.preventDefault();
         setSearchOpen(true);
       } else if (e.key === "Escape" && searchOpen) {
@@ -213,7 +220,11 @@ export default function Chat({
                         : "border-amber-500/30"
                     }`}
                   >
-                    <ToolCard tool={m} highlight={m.id === focusId ? query : ""} />
+                    <ToolCard
+                      tool={m}
+                      highlight={m.id === focusId ? query : ""}
+                      onOpenFile={onOpenFile}
+                    />
                   </div>
                 );
               }

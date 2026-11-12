@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileDiff, PanelRight, Square, TerminalSquare } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { FileDiff, FileText, PanelRight, Square, TerminalSquare } from "lucide-react";
 import Chat from "./components/Chat";
+import ConfirmDialog from "./components/ConfirmDialog";
 import ChangesPanel from "./components/ChangesPanel";
+import FilesPanel, { type FilesHandle } from "./components/FilesPanel";
 import OptionsMenu from "./components/OptionsMenu";
 import SessionInfoPanel from "./components/SessionInfoPanel";
 import SessionStats from "./components/SessionStats";
@@ -90,6 +93,15 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Ficha de la sesión desplegada bajo el chat (botón del cuadro de prompt). */
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
+  /** Panel de archivos del proyecto (F1 del plan de archivos). */
+  const [filesOpen, setFilesOpen] = useState(false);
+  const filesRef = useRef<FilesHandle | null>(null);
+  /** Acción pendiente que espera a que se resuelvan los cambios sin guardar. */
+  const [pendingGuard, setPendingGuard] = useState<
+    { run: () => void; label: string; count: number } | null
+  >(null);
+  const [pendingClose, setPendingClose] = useState<number | null>(null);
+  const forceCloseRef = useRef(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
   /** Cambia al terminar un turno para que el panel abierto se recargue. */
@@ -468,7 +480,7 @@ export default function App() {
     };
   }, [workspace]);
 
-  const changeWorkspace = (ws: string) => {
+  const applyWorkspace = (ws: string) => {
     const v = ws.trim() || "~";
     setWorkspace(v);
     localStorage.setItem("pi.workspace", v);
@@ -476,6 +488,10 @@ export default function App() {
     // cierran y se olvida lo cargado (si no, se verían los cambios del anterior).
     setDiffOpen(false);
     setTerminalOpen(false);
+  };
+
+  const changeWorkspace = (ws: string) => {
+    guardEditor(() => applyWorkspace(ws), "proyecto");
   };
 
   /** Elige una carpeta con el diálogo nativo y la usa como proyecto. */
@@ -563,7 +579,7 @@ export default function App() {
    * la elección vive en `sessionStorage` (ver `lib/engine.ts`).
    */
   const [switchingEngine, setSwitchingEngine] = useState(false);
-  const switchToOpenCode = () => {
+  const doSwitchToOpenCode = () => {
     setSwitchingEngine(true);
     setTerminalOpen(false);
     pi.shutdown()
@@ -576,6 +592,10 @@ export default function App() {
       });
   };
 
+  const switchToOpenCode = () => {
+    guardEditor(doSwitchToOpenCode, "motor");
+  };
+
   const saveExport = (kind: "md" | "json") => {
     if (messages.length === 0) return;
     const meta = exportMeta();
@@ -586,6 +606,56 @@ export default function App() {
       })
       .catch((err) => setError(String((err as Error)?.message ?? err)));
   };
+
+  /** Abre una ruta en el panel de archivos (tarjetas de herramienta, árbol, diffs). */
+  const openInFiles = (path: string) => {
+    setFilesOpen(true);
+    setSessionInfoOpen(false);
+    filesRef.current?.openFile(path);
+  };
+
+  /** Ejecuta una acción salvo que haya archivos sin guardar; entonces pide confirmación. */
+  const guardEditor = (run: () => void, label: string) => {
+    const count = filesRef.current?.dirtyCount() ?? 0;
+    if (count === 0) {
+      run();
+      return;
+    }
+    setPendingGuard({ run, label, count });
+  };
+
+  /** Cierra la ventana saltándose la guarda (ya se confirmó). */
+  const closeWindow = async () => {
+    forceCloseRef.current = true;
+    try {
+      await getCurrentWindow().close();
+    } catch (cause) {
+      forceCloseRef.current = false;
+      setError(String((cause as Error)?.message ?? cause));
+    }
+  };
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (forceCloseRef.current) return;
+        const count = filesRef.current?.dirtyCount() ?? 0;
+        if (count === 0) return;
+        event.preventDefault();
+        setPendingClose(count);
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   /**
    * Transporte del terminal de Pi: el PTY vive en Rust y se abre en el workspace.
@@ -661,10 +731,19 @@ export default function App() {
       .catch((err) => setError(String((err as Error)?.message ?? err)));
   };
 
-  const openSession = (s: SessionInfo) => {
+  const doOpenSession = (s: SessionInfo) => {
     pi.openSession(s.path, s.cwd || workspace)
       .then(readyAndModels)
       .catch((err) => setError(String((err as Error)?.message ?? err)));
+  };
+
+  const openSession = (s: SessionInfo) => {
+    const cwd = s.cwd || workspace;
+    if (cwd !== workspace) {
+      guardEditor(() => doOpenSession(s), "sesión");
+      return;
+    }
+    doOpenSession(s);
   };
 
   return (
@@ -722,6 +801,7 @@ export default function App() {
               status={status}
               pinRequest={pinRequest}
               searchRequest={searchRequest}
+              onOpenFile={openInFiles}
             />
             <TerminalPanel
               open={terminalOpen}
@@ -730,6 +810,12 @@ export default function App() {
               connect={connectTerminal}
             />
           </div>
+          <FilesPanel
+            ref={filesRef}
+            open={filesOpen}
+            onClose={() => setFilesOpen(false)}
+            root={workspace}
+          />
         </div>
         <ToolStatusPanel tools={tools} />
         {/* ---- Entrada de prompts (se envía con ENTER; sin botón) ---- */}
@@ -754,8 +840,25 @@ export default function App() {
                       ? "Escribe para STEER (interrompe la ejecución actual)…"
                       : "Escribe un prompt para Pi…"
                 }
-                className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-10 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
+                className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-20 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
               />
+              <button
+                onClick={() =>
+                  setFilesOpen((value) => {
+                    const next = !value;
+                    if (next) setSessionInfoOpen(false);
+                    return next;
+                  })
+                }
+                title={filesOpen ? "Cerrar el panel de archivos" : "Ver los archivos del proyecto"}
+                aria-label="Archivos"
+                aria-expanded={filesOpen}
+                className={`absolute right-20 top-2 rounded p-1 transition hover:bg-zinc-800 hover:text-amber-400 ${
+                  filesOpen ? "text-amber-400" : "text-zinc-500"
+                }`}
+              >
+                <FileText size={13} />
+              </button>
               <button
                 onClick={() => setDiffOpen(true)}
                 title="Ver los cambios del proyecto (git)"
@@ -776,7 +879,13 @@ export default function App() {
                 <TerminalSquare size={13} />
               </button>
               <button
-                onClick={() => setSessionInfoOpen((v) => !v)}
+                onClick={() =>
+                  setSessionInfoOpen((value) => {
+                    const next = !value;
+                    if (next) setFilesOpen(false);
+                    return next;
+                  })
+                }
                 title={
                   sessionInfoOpen
                     ? "Ocultar la información de la sesión"
@@ -822,6 +931,7 @@ export default function App() {
           onClose={() => setDiffOpen(false)}
           workspace={workspace}
           refreshToken={diffRefresh}
+          onOpenFile={openInFiles}
         />
 
         <SessionInfoPanel
@@ -858,6 +968,90 @@ export default function App() {
                 ? "El motor no está disponible; reinicia la app."
                 : null
         }
+      />
+
+      <ConfirmDialog
+        open={pendingGuard !== null}
+        title="Cambios sin guardar"
+        message={
+          pendingGuard
+            ? `Hay ${pendingGuard.count} archivo(s) sin guardar en el panel de archivos. ¿Qué hago antes de cambiar de ${pendingGuard.label}?`
+            : undefined
+        }
+        actions={
+          pendingGuard
+            ? [
+                {
+                  label: "Guardar y continuar",
+                  tone: "primary",
+                  onClick: async () => {
+                    const action = pendingGuard;
+                    const ok = await filesRef.current?.saveAll();
+                    if (!ok) {
+                      setPendingGuard(null);
+                      setFilesOpen(true);
+                      setSessionInfoOpen(false);
+                      return;
+                    }
+                    setPendingGuard(null);
+                    action.run();
+                  },
+                },
+                {
+                  label: "Descartar y continuar",
+                  tone: "danger",
+                  onClick: () => {
+                    const action = pendingGuard;
+                    filesRef.current?.discardAll();
+                    setPendingGuard(null);
+                    action.run();
+                  },
+                },
+              ]
+            : []
+        }
+        onCancel={() => setPendingGuard(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingClose !== null}
+        title="Cerrar con cambios sin guardar"
+        message={
+          pendingClose !== null
+            ? `Hay ${pendingClose} archivo(s) sin guardar. Si cierras la app, se perderán.`
+            : undefined
+        }
+        actions={
+          pendingClose !== null
+            ? [
+                {
+                  label: "Guardar y cerrar",
+                  tone: "primary",
+                  onClick: async () => {
+                    const ok = await filesRef.current?.saveAll();
+                    if (!ok) {
+                      setPendingClose(null);
+                      setFilesOpen(true);
+                      setSessionInfoOpen(false);
+                      return;
+                    }
+                    setPendingClose(null);
+                    await closeWindow();
+                  },
+                },
+                {
+                  label: "Descartar y cerrar",
+                  tone: "danger",
+                  onClick: async () => {
+                    filesRef.current?.discardAll();
+                    setPendingClose(null);
+                    await closeWindow();
+                  },
+                },
+              ]
+            : []
+        }
+        onCancel={() => setPendingClose(null)}
       />
     </div>
   );

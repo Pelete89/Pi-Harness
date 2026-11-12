@@ -47,6 +47,10 @@ la cabecera del sidebar.
   (en Pi el PTY lo gestiona Rust; en opencode, su servidor).
 - **Panel de cambios**: en Pi muestra el **working tree** del proyecto (`git status`/`git diff` desde
   Rust, solo lectura, con topes y avisos); en opencode, el **diff del último turno** con revert.
+- **Panel de archivos** (los dos motores): árbol perezoso del workspace con pestañas, lectura y
+  **edición** con resaltado CodeMirror (carga diferida), `Ctrl/⌘+S` con detección de conflictos,
+  `Ctrl/⌘+P` para ir a archivo y creación de archivos. Solo el workspace y solo texto; avisa al
+  cerrar pestañas, cambiar de proyecto/motor o cerrar la app con cambios sin guardar.
 - **Estado del runtime**: modelo activo, nivel de thinking, ID de sesión, busy/idle.
 - **Segundo motor: opencode** (conmutador `pi | opencode` bajo el título): chat propio con
   streaming SSE, permisos, cola/steer, **modelos gratis** de OpenCode Zen, variantes

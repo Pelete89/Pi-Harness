@@ -18,9 +18,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
-import { FileDiff, RefreshCw, RotateCcw, Shield, Square, TerminalSquare } from "lucide-react";
+import { FileDiff, FileText, RefreshCw, RotateCcw, Shield, Square, TerminalSquare } from "lucide-react";
+import ConfirmDialog from "../components/ConfirmDialog";
 import OptionsMenu from "../components/OptionsMenu";
+import FilesPanel, { type FilesHandle } from "../components/FilesPanel";
 import SettingsDialog from "./SettingsDialog";
 import { exportJson, exportMarkdown, suggestedFileName } from "../lib/export";
 import { copyToClipboard } from "../utils";
@@ -277,6 +280,14 @@ export default function OpenCodeApp() {
   const [searchRequest, setSearchRequest] = useState(0);
   const [infoOpen, setInfoOpen] = useState(false);
   const [infoWidth, setInfoWidth] = useState(loadInfoWidth);
+  /** Panel de archivos del workspace (F1 del plan de archivos). */
+  const [filesOpen, setFilesOpen] = useState(false);
+  const filesRef = useRef<FilesHandle | null>(null);
+  const [pendingGuard, setPendingGuard] = useState<
+    { run: () => void; label: string; count: number } | null
+  >(null);
+  const [pendingClose, setPendingClose] = useState<number | null>(null);
+  const forceCloseRef = useRef(false);
   const [contextMessages, setContextMessages] = useState<number | null>(null);
   /**
    * Tokens del contexto **activo** (tamaño del último prompt enviado, de
@@ -331,6 +342,58 @@ export default function OpenCodeApp() {
     const base = worktreeBase ?? directory;
     return projects.find((project) => project.canonical === base)?.id ?? null;
   }, [directory, projects, session?.projectID, worktreeBase]);
+
+  /** Raíz del panel de archivos: el directorio real de la sesión (worktrees incluidos). */
+  const filesRoot = session?.location?.directory ?? directory;
+
+  const openInFiles = (path: string) => {
+    if (!filesRoot) return;
+    setFilesOpen(true);
+    setInfoOpen(false);
+    filesRef.current?.openFile(path);
+  };
+
+  /** Ejecuta una acción salvo que haya archivos sin guardar; entonces pide confirmación. */
+  const guardEditor = useCallback((run: () => void, label: string) => {
+    const count = filesRef.current?.dirtyCount() ?? 0;
+    if (count === 0) {
+      run();
+      return;
+    }
+    setPendingGuard({ run, label, count });
+  }, []);
+
+  const closeWindow = useCallback(async () => {
+    forceCloseRef.current = true;
+    try {
+      await getCurrentWindow().close();
+    } catch (cause) {
+      forceCloseRef.current = false;
+      setError(String((cause as Error)?.message ?? cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (forceCloseRef.current) return;
+        const count = filesRef.current?.dirtyCount() ?? 0;
+        if (count === 0) return;
+        event.preventDefault();
+        setPendingClose(count);
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   const contextWindow = activeModel?.limit.context ?? null;
   /** Contexto usado = tamaño del último prompt enviado (`step.ended`), no el acumulado. */
@@ -895,7 +958,7 @@ export default function OpenCodeApp() {
     }
   }, [client, directory, cursor, loadingMore, search]);
 
-  const changeDirectory = useCallback((dir: string) => {
+  const applyDirectory = useCallback((dir: string) => {
     setDirectory(dir);
     storeDirectory(dir);
     setSessions([]);
@@ -906,34 +969,58 @@ export default function OpenCodeApp() {
     setSearch("");
   }, [replaceMessages]);
 
+  /** Elige un proyecto: limpia el worktree y cambia de directorio. */
+  const selectDirectory = useCallback(
+    (dir: string) => {
+      guardEditor(() => {
+        setWorktreeBase(null);
+        saveWorktreeBase(null);
+        applyDirectory(dir);
+      }, "proyecto");
+    },
+    [applyDirectory, guardEditor],
+  );
+
   /** Abre un worktree: recuerda el repo principal para poder volver. */
-  const openWorktree = useCallback(
+  const doOpenWorktree = useCallback(
     (dir: string) => {
       const base = worktreeBase && worktreeBase !== directory ? worktreeBase : directory;
       setWorktreeBase(base);
       saveWorktreeBase(base);
-      changeDirectory(dir);
+      applyDirectory(dir);
     },
-    [changeDirectory, directory, worktreeBase],
+    [applyDirectory, directory, worktreeBase],
+  );
+
+  const openWorktree = useCallback(
+    (dir: string) => {
+      guardEditor(() => doOpenWorktree(dir), "proyecto");
+    },
+    [doOpenWorktree, guardEditor],
   );
 
   /** Vuelve al repo principal desde un worktree. */
-  const leaveWorktree = useCallback(() => {
+  const doLeaveWorktree = useCallback(() => {
     if (!worktreeBase) return;
     const base = worktreeBase;
     setWorktreeBase(null);
     saveWorktreeBase(null);
-    changeDirectory(base);
-  }, [changeDirectory, worktreeBase]);
+    applyDirectory(base);
+  }, [applyDirectory, worktreeBase]);
+
+  const leaveWorktree = useCallback(() => {
+    if (!worktreeBase) return;
+    guardEditor(doLeaveWorktree, "proyecto");
+  }, [doLeaveWorktree, guardEditor, worktreeBase]);
 
   const addProject = useCallback(async () => {
     try {
       const picked = await pickFolder(directory || home || undefined);
-      if (picked) changeDirectory(picked);
+      if (picked) selectDirectory(picked);
     } catch (cause) {
       setError(String((cause as Error)?.message ?? cause));
     }
-  }, [directory, home, changeDirectory]);
+  }, [directory, home, selectDirectory]);
 
   const stopServer = useCallback(async () => {
     try {
@@ -947,7 +1034,7 @@ export default function OpenCodeApp() {
   }, []);
 
   const [switchingEngine, setSwitchingEngine] = useState(false);
-  const switchToPi = useCallback(async () => {
+  const doSwitchToPi = useCallback(async () => {
     setSwitchingEngine(true);
     try {
       await stopServerProcess();
@@ -957,6 +1044,12 @@ export default function OpenCodeApp() {
     saveEngine("pi");
     window.location.reload();
   }, []);
+
+  const switchToPi = useCallback(() => {
+    guardEditor(() => {
+      void doSwitchToPi();
+    }, "motor");
+  }, [guardEditor, doSwitchToPi]);
 
   /** Encola una petición (deduplicando por id; la misma puede llegar por SSE y por resync). */
   /** Envía un prompt: mensaje optimista con el **id del servidor** (idempotente al recargar). */
@@ -1402,11 +1495,7 @@ export default function OpenCodeApp() {
         directory={directory}
         home={home}
         projects={projects}
-        onDirectoryChange={(dir) => {
-          setWorktreeBase(null);
-          saveWorktreeBase(null);
-          changeDirectory(dir);
-        }}
+        onDirectoryChange={selectDirectory}
         onAddProject={() => void addProject()}
         sessions={sessions}
         activeId={session?.id ?? null}
@@ -1453,6 +1542,15 @@ export default function OpenCodeApp() {
               onShowDiff={() => void openDiff()}
               terminalOpen={ptyOpen}
               onToggleTerminal={() => setPtyOpen((value) => !value)}
+              filesOpen={filesOpen}
+              filesDisabled={!filesRoot}
+              onToggleFiles={() =>
+                setFilesOpen((value) => {
+                  const next = !value;
+                  if (next) setInfoOpen(false);
+                  return next;
+                })
+              }
             />
             <div className="relative flex min-h-0 flex-1 flex-col">
               <Chat
@@ -1462,6 +1560,7 @@ export default function OpenCodeApp() {
                 pinRequest={pinRequest}
                 searchRequest={searchRequest}
                 assistantLabel="OPENCODE"
+                onOpenFile={openInFiles}
               />
               <PtyPanel
                 key={session.id}
@@ -1470,6 +1569,13 @@ export default function OpenCodeApp() {
                 open={ptyOpen}
                 onClose={() => setPtyOpen(false)}
               />
+              <FilesPanel
+                ref={filesRef}
+                open={filesOpen}
+                onClose={() => setFilesOpen(false)}
+                root={filesRoot}
+              />
+
               <SessionInfoPanel
                 open={infoOpen}
                 onClose={() => setInfoOpen(false)}
@@ -1508,7 +1614,13 @@ export default function OpenCodeApp() {
               notice={notice}
               error={error}
               infoOpen={infoOpen}
-              onToggleInfo={() => setInfoOpen((value) => !value)}
+              onToggleInfo={() =>
+                setInfoOpen((value) => {
+                  const next = !value;
+                  if (next) setFilesOpen(false);
+                  return next;
+                })
+              }
             />
             <div className="mx-auto w-full max-w-[56rem] px-4 pb-2">
               <SessionStats stats={stats} busy={busy} />
@@ -1556,6 +1668,7 @@ export default function OpenCodeApp() {
         open={diffOpen}
         onClose={() => setDiffOpen(false)}
         files={diffs}
+        onOpenFile={openInFiles}
         loading={diffLoading}
         error={diffError}
         messageID={diffMessageID}
@@ -1616,6 +1729,90 @@ export default function OpenCodeApp() {
           onClose={() => setRulesOpen(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={pendingGuard !== null}
+        title="Cambios sin guardar"
+        message={
+          pendingGuard
+            ? `Hay ${pendingGuard.count} archivo(s) sin guardar en el panel de archivos. ¿Qué hago antes de cambiar de ${pendingGuard.label}?`
+            : undefined
+        }
+        actions={
+          pendingGuard
+            ? [
+                {
+                  label: "Guardar y continuar",
+                  tone: "primary",
+                  onClick: async () => {
+                    const action = pendingGuard;
+                    const ok = await filesRef.current?.saveAll();
+                    if (!ok) {
+                      setPendingGuard(null);
+                      setFilesOpen(true);
+                      setInfoOpen(false);
+                      return;
+                    }
+                    setPendingGuard(null);
+                    action.run();
+                  },
+                },
+                {
+                  label: "Descartar y continuar",
+                  tone: "danger",
+                  onClick: () => {
+                    const action = pendingGuard;
+                    filesRef.current?.discardAll();
+                    setPendingGuard(null);
+                    action.run();
+                  },
+                },
+              ]
+            : []
+        }
+        onCancel={() => setPendingGuard(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingClose !== null}
+        title="Cerrar con cambios sin guardar"
+        message={
+          pendingClose !== null
+            ? `Hay ${pendingClose} archivo(s) sin guardar. Si cierras la app, se perderán.`
+            : undefined
+        }
+        actions={
+          pendingClose !== null
+            ? [
+                {
+                  label: "Guardar y cerrar",
+                  tone: "primary",
+                  onClick: async () => {
+                    const ok = await filesRef.current?.saveAll();
+                    if (!ok) {
+                      setPendingClose(null);
+                      setFilesOpen(true);
+                      setInfoOpen(false);
+                      return;
+                    }
+                    setPendingClose(null);
+                    await closeWindow();
+                  },
+                },
+                {
+                  label: "Descartar y cerrar",
+                  tone: "danger",
+                  onClick: async () => {
+                    filesRef.current?.discardAll();
+                    setPendingClose(null);
+                    await closeWindow();
+                  },
+                },
+              ]
+            : []
+        }
+        onCancel={() => setPendingClose(null)}
+      />
     </div>
   );
 }
@@ -1630,12 +1827,18 @@ function SessionHeader({
   onShowDiff,
   terminalOpen,
   onToggleTerminal,
+  filesOpen,
+  filesDisabled,
+  onToggleFiles,
 }: {
   session: OcSession;
   home: string | null;
   onShowDiff: () => void;
   terminalOpen: boolean;
   onToggleTerminal: () => void;
+  filesOpen: boolean;
+  filesDisabled: boolean;
+  onToggleFiles: () => void;
 }) {
   return (
     <div className="border-b border-zinc-800 px-4 py-2.5">
@@ -1646,9 +1849,20 @@ function SessionHeader({
         </span>
         <button
           type="button"
+          onClick={onToggleFiles}
+          disabled={filesDisabled}
+          title={filesDisabled ? "Esperando al directorio de la sesión…" : "Ver los archivos del proyecto"}
+          className={`ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] transition hover:bg-zinc-900 disabled:cursor-default disabled:opacity-40 ${
+            filesOpen ? "text-amber-400" : "text-zinc-500 hover:text-amber-400"
+          }`}
+        >
+          <FileText size={11} /> archivos
+        </button>
+        <button
+          type="button"
           onClick={onShowDiff}
           title="Ver los cambios de archivos del último turno"
-          className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-500 transition hover:bg-zinc-900 hover:text-amber-400"
+          className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[0.6875rem] text-zinc-500 transition hover:bg-zinc-900 hover:text-amber-400"
         >
           <FileDiff size={11} /> cambios
         </button>

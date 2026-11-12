@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ChevronRight, Loader2, X } from "lucide-react";
+import { Check, ChevronRight, FileText, Loader2, X } from "lucide-react";
 import type { UiToolMessage } from "../types";
 import { fullDate, hhmm, toolSummary } from "../utils";
 import Highlighted from "./Highlighted";
@@ -27,6 +27,17 @@ interface Props {
   tool: UiToolMessage;
   /** Coincidencia de la búsqueda: se marca y obliga a desplegar la tarjeta. */
   highlight?: string;
+  /** Abre la ruta de la herramienta en el panel de archivos (si el motor lo permite). */
+  onOpenFile?: (path: string) => void;
+}
+
+/** Ruta de una herramienta (`read`/`write`/`edit`): Pi usa `path`, opencode `filePath`. */
+function filePathOf(args: unknown): string | null {
+  if (typeof args !== "object" || args === null) return null;
+  const value = (args as Record<string, unknown>).path
+    ?? (args as Record<string, unknown>).filePath
+    ?? (args as Record<string, unknown>).file_path;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 /**
@@ -34,7 +45,7 @@ interface Props {
  * visible (estado, nombre, resumen de argumentos, duración); args y resultado
  * se despliegan a demanda.
  */
-export default function ToolCard({ tool, highlight = "" }: Props) {
+export default function ToolCard({ tool, highlight = "", onOpenFile }: Props) {
   const [open, setOpen] = useState(false);
   // `streaming` es el estado previo a la ejecución (opencode): el modelo aún
   // está escribiendo los argumentos. Se pinta como "en curso" pero más tenue.
@@ -52,6 +63,8 @@ export default function ToolCard({ tool, highlight = "" }: Props) {
   const searching = highlight.trim().length > 0;
   const expanded = searching || open;
   const summary = toolSummary(tool.name, tool.args);
+  const acceptsFile = tool.name === "read" || tool.name === "write" || tool.name === "edit";
+  const filePath = acceptsFile ? filePathOf(tool.args) : null;
 
   return (
     <div
@@ -59,12 +72,17 @@ export default function ToolCard({ tool, highlight = "" }: Props) {
         error ? "border-red-500/40" : "border-zinc-800"
       }`}
     >
-      <button
-        onClick={() => hasBody && setOpen((v) => !v)}
-        className={`flex w-full items-center gap-2 px-3 py-1.5 text-left transition ${
-          hasBody ? "hover:bg-zinc-800/40" : "cursor-default"
+      <div
+        className={`flex items-center gap-2 px-3 py-1.5 transition ${
+          hasBody ? "hover:bg-zinc-800/30" : ""
         }`}
       >
+        <button
+          onClick={() => hasBody && setOpen((v) => !v)}
+          className={`flex min-w-0 flex-1 items-center gap-2 text-left transition ${
+            hasBody ? "hover:text-zinc-200" : "cursor-default"
+          }`}
+        >
         {active ? (
           <Loader2
             size={12}
@@ -97,13 +115,25 @@ export default function ToolCard({ tool, highlight = "" }: Props) {
             {hhmm(tool.at)}
           </span>
         )}
-        {hasBody && (
-          <ChevronRight
-            size={12}
-            className={`shrink-0 text-zinc-600 transition-transform ${expanded ? "rotate-90" : ""}`}
-          />
+          {hasBody && (
+            <ChevronRight
+              size={12}
+              className={`shrink-0 text-zinc-600 transition-transform ${expanded ? "rotate-90" : ""}`}
+            />
+          )}
+        </button>
+        {filePath && onOpenFile && (
+          <button
+            type="button"
+            onClick={() => onOpenFile(filePath)}
+            title={`Abrir ${filePath} en el visor de archivos`}
+            aria-label={`Abrir ${filePath}`}
+            className="shrink-0 rounded p-0.5 text-zinc-600 transition hover:bg-zinc-800 hover:text-amber-400"
+          >
+            <FileText size={11} />
+          </button>
         )}
-      </button>
+      </div>
 
       {expanded && hasBody && (
         <div className="space-y-2 border-t border-zinc-800/70 px-3 py-2">

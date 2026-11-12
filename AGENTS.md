@@ -1,9 +1,9 @@
 # PROJECT KNOWLEDGE BASE
 
 **Generated:** 2026-11-05
-**Actualizado:** 2026-11-08 — **segundo motor opencode integrado en `main`** (antes rama `opencode`, ya fusionada): engine completo (chat, permisos, composer, modelos gratis, thinking, ficha, `/`, compactar, shell `!`, **terminal PTY**, **formularios**, **diff/revert**, **proveedores/login**, **subagentes/agentes/MCP** y **worktrees**), conmutable desde la cabecera del sidebar y **empaquetado dentro del binario**. Antes: login de proveedores de Pi (H1), render del chat (fases 0–7), export (N1), búsqueda (N2), tema (N4), tamaño de fuente; N3 (editar/reenviar) pendiente.
+**Actualizado:** 2026-11-12 — **visor/editor de archivos F1–F3** (lectura y escritura, conflicto, `Ctrl/⌘+P`, crear archivo y guardas): `files.rs` (`fs_*`), `FilesPanel` compartido con pestañas y CodeMirror cargado en diferido. **2026-11-08**: segundo motor opencode integrado en `main` (rama `opencode` ya fusionada): engine completo (chat, permisos, composer, modelos gratis, thinking, ficha, `/`, compactar, shell `!`, **terminal PTY**, **formularios**, **diff/revert**, **proveedores/login**, **subagentes/agentes/MCP** y **worktrees**), conmutable desde la cabecera del sidebar y **empaquetado dentro del binario**. Antes: login de proveedores de Pi (H1), render del chat (fases 0–7), export (N1), búsqueda (N2), tema (N4), tamaño de fuente; N3 (editar/reenviar) pendiente.
 
-Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-login.md` (proveedores/credenciales), `docs/plan-opencode.md` (segundo motor opencode; **leer antes de tocar `src/opencode/`**), `docs/plan-opencode-v2.md` (lo que queda fuera de v1: ficha, diff/revert, skills/comandos, compactación, PTY, proveedores, empaquetado), `docs/plan-modelos-opencode.md` (por qué los modelos gratis de Zen solo funcionan desde opencode), `docs/plan-nuevas-funciones.md` (lo siguiente de Pi, sin implementar), `docs/plan-pi-terminal-y-cambios.md` (PTY y panel de cambios para Pi; **implementado**) y este archivo (arquitectura y trampas).
+Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-login.md` (proveedores/credenciales), `docs/plan-opencode.md` (segundo motor opencode; **leer antes de tocar `src/opencode/`**), `docs/plan-opencode-v2.md` (lo que queda fuera de v1: ficha, diff/revert, skills/comandos, compactación, PTY, proveedores, empaquetado), `docs/plan-modelos-opencode.md` (por qué los modelos gratis de Zen solo funcionan desde opencode), `docs/plan-nuevas-funciones.md` (lo siguiente de Pi, sin implementar), `docs/plan-pi-terminal-y-cambios.md` (PTY y panel de cambios para Pi; **implementado**), `docs/plan-file-viewer.md` (visor/editor de archivos; **F1–F3 implementadas**) y este archivo (arquitectura y trampas).
 
 ## OVERVIEW
 Project: **PI // HARNESS** (`pi-harness`)
@@ -159,6 +159,7 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Plan y estado del chat**: `docs/plan-chat-render.md` (fases 0–7 hechas)
 * **Proveedores y credenciales**: `docs/plan-login.md` (H1 implementado) y `src/hooks/useAuthFlow.ts`
 * **Siguiente propuesta (sin implementar)**: `docs/plan-nuevas-funciones.md` (exportar, búsqueda, edición/reenvío, tema claro)
+* **Visor/editor de archivos (F1–F3 hechas)**: `docs/plan-file-viewer.md`; `src-tauri/src/files.rs` (`fs_list`/`fs_read`/`fs_write`/`fs_create`/`fs_find`/`fs_stat`), `src/lib/files.ts`, `src/components/FilesPanel.tsx` y `ConfirmDialog.tsx` (CodeMirror diferido)
 * **Fixture de verificación visual**: `docs/fixtures/chat-casos.md`
 * **Docs del core Pi**: `node_modules/@earendil-works/pi-coding-agent/docs/` (sdk.md, sessions)
 
@@ -293,3 +294,18 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
   el panel y la terminal y se limpia el estado (antes quedaban los datos del proyecto anterior).
 * **Diagnóstico**: `git_status`/`git_diff` registran en stderr `[git] status ws=… repo=… archivos=…` y
   `[git] diff … patch=N bytes`; se leen en el log de `tauri dev`.
+
+* **Panel de archivos (F1–F3)**: `src-tauri/src/files.rs` (`fs_list`/`fs_read`/`fs_write`/`fs_create`/`fs_find`/`fs_stat`) confina
+  al workspace (`canonicalize` + `starts_with`, `~` expandido), tope de **1 MiB**, detecta
+  BOM/CRLF/binarios y devuelve `mtimeMs`. La escritura es **atómica** (temporal + `rename`),
+  conserva permisos/EOL/BOM, rechaza archivos de solo lectura y devuelve `conflict` si la `mtime`
+  no coincide; `force` solo tras confirmar. El componente compartido es
+  `src/components/FilesPanel.tsx` (cajón derecho, **siempre montado** para no perder pestañas),
+  con `FileTree` perezoso y `CodeEditor` sobre CodeMirror 6 cargado con `import()`
+  (`src/lib/codeMirror.ts` + `editorTheme.ts`; chunk de **769 KB / 272 KB gzip**, aparte del chunk
+  de Pi/opencode). `Ctrl/⌘+S` guarda (CodeMirror o el panel), `Ctrl/⌘+P` busca archivos, y
+  `ConfirmDialog.tsx` (portal a `body`) resuelve cierre/conflicto/guardas. Las rutas de las
+  tarjetas `read`/`write`/`edit` y de los paneles de cambios abren pestaña (`onOpenFile`).
+  Las guardas de workspace/sesión/motor/cierre consultan `FilesHandle.dirtyCount()`/`saveAll()`;
+  `core:window:allow-close` está en `capabilities/default.json` para la guarda de cierre. El
+  `Ctrl+F` de `Chat.tsx` ignora `defaultPrevented`/`.cm-editor` para no pisar la búsqueda del editor.

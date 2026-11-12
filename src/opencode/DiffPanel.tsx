@@ -25,6 +25,8 @@ interface Props {
   onStage: () => void;
   onCommit: () => void;
   onClear: () => void;
+  /** Abre una ruta del diff en el panel de archivos. */
+  onOpenFile?: (path: string) => void;
 }
 
 export default function OpencodeDiffPanel({
@@ -39,6 +41,7 @@ export default function OpencodeDiffPanel({
   onStage,
   onCommit,
   onClear,
+  onOpenFile,
 }: Props) {
   const [confirm, setConfirm] = useState(false);
 
@@ -108,6 +111,7 @@ export default function OpencodeDiffPanel({
       loading={loading}
       error={error}
       actions={actions}
+      onOpenFile={onOpenFile}
       emptyText="Este turno no dejó cambios en archivos."
     />
   );

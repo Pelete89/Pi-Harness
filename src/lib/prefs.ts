@@ -50,6 +50,29 @@ export function clampInfoWidth(width: number): number {
   return Math.round(Math.min(max, Math.max(MIN_INFO_WIDTH, width)));
 }
 
+/** Ancho del panel de archivos (px): árbol + pestañas + editor. */
+export const DEFAULT_EDITOR_WIDTH = 640;
+export const MIN_EDITOR_WIDTH = 380;
+export const MAX_EDITOR_WIDTH = 1100;
+
+const EDITOR_WIDTH_KEY = "pi-harness:editorWidth";
+
+export function loadEditorWidth(): number {
+  const saved = Number(localStorage.getItem(EDITOR_WIDTH_KEY));
+  if (!Number.isFinite(saved) || saved <= 0) return DEFAULT_EDITOR_WIDTH;
+  return clampEditorWidth(saved);
+}
+
+export function saveEditorWidth(width: number): void {
+  localStorage.setItem(EDITOR_WIDTH_KEY, String(Math.round(width)));
+}
+
+/** Deja al menos 360 px al chat y no baja del mínimo útil. */
+export function clampEditorWidth(width: number): number {
+  const max = Math.min(MAX_EDITOR_WIDTH, Math.max(MIN_EDITOR_WIDTH, window.innerWidth - 360));
+  return Math.round(Math.min(max, Math.max(MIN_EDITOR_WIDTH, width)));
+}
+
 /** Ancho del sidebar (px): proyectos, sesiones y selectores. */
 export const DEFAULT_SIDEBAR_WIDTH = 320;
 export const MIN_SIDEBAR_WIDTH = 240;
