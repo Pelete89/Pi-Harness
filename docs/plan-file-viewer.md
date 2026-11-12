@@ -826,6 +826,9 @@ interface Tab {
 3. `ToolCard`/`DiffPanel` con `onOpenFile` (si no se hizo en F1) y pruebas de rutas relativas.
 4. Guarda al cerrar la ventana con cambios (`getCurrentWindow().onCloseRequested`). Verificar
    permisos de Tauri; si falta, añadir `core:window:allow-close` a `capabilities/default.json`.
+   **Ojo (bug real, 2026-11-12)**: además hace falta **`core:window:allow-destroy`**, porque el
+   wrapper de `@tauri-apps/api` v2 llama a `window.destroy()` cuando el handler no hace
+   `preventDefault()`. Sin ese permiso la X no cierra la ventana (0.3.3) y el evento se repite en bucle.
 5. Aviso «cambió en disco» al enfocar una pestaña (requiere `fs_stat`, ~20 líneas) — opcional;
    si se hace, nunca recarga sola.
 6. Actualizar `AGENTS.md` (puntos de entrada y trampas) y `README.md` si procede.
@@ -906,7 +909,7 @@ interface Tab {
 | El workspace inicial es `"~"` y Rust no expande la tilde | `expand_home()` en `files.rs` (solo `~` y `~/…`) |
 | opencode en un worktree usa otro directorio | `root = session.location.directory ?? directory` |
 | Panel de archivos y ficha de sesión superpuestos | Mutuamente excluyentes al abrir |
-| Cerrar la app con cambios | Guarda con `onCloseRequested`; ⌘Q puede saltarse el evento (documentado) |
+| Cerrar la app con cambios | Guarda con `onCloseRequested` (necesita `allow-close` y `allow-destroy`); ⌘Q puede saltarse el evento (documentado) |
 | `node_modules` con 50 000 archivos | Lista perezosa + topes + ignorados |
 | `cargo` no está en PATH en shells no interactivas | `export PATH="$HOME/.cargo/bin:$PATH"` antes de `cargo test/check` |
 
@@ -992,9 +995,12 @@ link-dir -> src
    gzip)**. Es aceptable porque solo se descarga al abrir el panel y no toca el chunk de
    Pi/opencode; si molesta, se pueden quitar lenguajes secundarios (yaml/python/rust) o usar un
    `basicSetup` más mínimo. F2/F3 no lo han hecho crecer.
-2. **Pérdida de cambios al cerrar la app**: cubierto con `onCloseRequested` y
-   `core:window:allow-close`; queda verificar el cierre real en macOS y Linux (incluido ⌘Q, que
-   puede saltarse el evento de la ventana).
+2. **Pérdida de cambios al cerrar la app**: cubierto con `onCloseRequested` y los permisos
+   `core:window:allow-close` **y `core:window:allow-destroy`**. Verificado en Linux el
+   2026-11-12: sin `allow-destroy` la X no cerraba nada (el `destroy()` interno del wrapper era
+   rechazado por la ACL y el `CloseRequested` se repetía); con el permiso, la X cierra y el
+   apagado es ordenado (pty, sidecar y opencode). Queda probar macOS y ⌘Q, que puede saltarse el
+   evento de la ventana.
 3. **Nombres de archivo no UTF-8**: el IPC de strings no los puede representar con fidelidad.
    Se muestran con `lossy` y pueden fallar al abrir; arreglarlo exigiría pasar `OsString`/base64
    en el protocolo (fuera de v1).
