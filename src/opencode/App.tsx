@@ -36,7 +36,7 @@ import {
   saveInfoWidth,
   saveSidebarWidth,
 } from "../lib/prefs";
-import { readEngine, saveEngine } from "../lib/engine";
+import { readEngine, saveEngine, type Engine } from "../lib/engine";
 import { inTauri, pickFolder, saveText } from "../lib/platform";
 import type { EngineStatus, SessionStatsPayload, UiMessage, UiTextMessage } from "../types";
 import Chat from "../components/Chat";
@@ -1035,22 +1035,25 @@ export default function OpenCodeApp() {
   }, []);
 
   const [switchingEngine, setSwitchingEngine] = useState(false);
-  const doSwitchToPi = useCallback(async () => {
+  const doSwitchEngine = useCallback(async (next: Engine) => {
     setSwitchingEngine(true);
     try {
       await stopServerProcess();
     } catch {
       // sin servidor: se cambia igual
     }
-    saveEngine("pi");
+    saveEngine(next);
     window.location.reload();
   }, []);
 
-  const switchToPi = useCallback(() => {
-    guardEditor(() => {
-      void doSwitchToPi();
-    }, "motor");
-  }, [guardEditor, doSwitchToPi]);
+  const switchEngine = useCallback(
+    (next: Engine) => {
+      guardEditor(() => {
+        void doSwitchEngine(next);
+      }, "motor");
+    },
+    [guardEditor, doSwitchEngine],
+  );
 
   /** Encola una petición (deduplicando por id; la misma puede llegar por SSE y por resync). */
   /** Envía un prompt: mensaje optimista con el **id del servidor** (idempotente al recargar). */
@@ -1485,7 +1488,7 @@ export default function OpenCodeApp() {
         error={error}
         onStart={() => void start()}
         onStop={() => void stopServer()}
-        onPi={() => void switchToPi()}
+        onPi={() => void switchEngine("pi")}
       />
     );
   }
@@ -1526,9 +1529,7 @@ export default function OpenCodeApp() {
         headerAction={headerAction}
         onWorktrees={() => setWorktreeOpen(true)}
         engine="opencode"
-        onSwitchEngine={(next) => {
-          if (next === "pi") void switchToPi();
-        }}
+        onSwitchEngine={switchEngine}
         switchingEngine={switchingEngine}
         worktreeBase={isWorktreeOf(directory, worktreeBase) ? worktreeBase : null}
         onLeaveWorktree={leaveWorktree}

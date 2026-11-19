@@ -1,9 +1,9 @@
 /**
  * Selector de motor de la app.
  *
- * `pi` es el de defecto (lo que hay hoy). `opencode` está detrás de bandera
- * mientras la rama `opencode` está en desarrollo: `src/main.tsx` solo carga
- * ese shell (con `React.lazy`) cuando la bandera está activa.
+ * `pi` es el de defecto (lo que hay hoy). `opencode` y `llama` están detrás de
+ * bandera: `src/main.tsx` solo carga esos shells (con `React.lazy`) cuando la
+ * bandera está activa.
  *
  * Precedencia (de más a menos):
  *   1. `sessionStorage` — elección explícita viva (sobrevive a las recargas de la
@@ -19,12 +19,12 @@
  * (bucle stop→start). La bandera solo sirve para el primer arranque de un perfil.
  */
 
-export type Engine = "pi" | "opencode";
+export type Engine = "pi" | "opencode" | "llama";
 
 const KEY = "pi-harness:engine";
 
 export function isEngine(value: unknown): value is Engine {
-  return value === "pi" || value === "opencode";
+  return value === "pi" || value === "opencode" || value === "llama";
 }
 
 function readStorage(get: (key: string) => string | null): unknown {

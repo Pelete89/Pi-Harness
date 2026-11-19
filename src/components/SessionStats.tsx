@@ -85,6 +85,18 @@ export default function SessionStats({ stats, busy }: Props) {
           {fmtSessionCost(stats?.cost ?? 0)}
         </span>
 
+        {stats?.tokPerSecond != null && (
+          <>
+            <Dot />
+            <span
+              className="shrink-0 text-[0.8125rem] font-semibold tabular-nums text-emerald-400"
+              title="Tokens por segundo medidos en el último turno"
+            >
+              {stats.tokPerSecond.toFixed(1)} tok/s
+            </span>
+          </>
+        )}
+
         <span className="ml-auto flex shrink-0 items-center gap-2.5">
           <span title="Mensajes del operador y del modelo">
             {stats ? `${stats.userMessages}+${stats.assistantMessages} msg` : "— msg"}

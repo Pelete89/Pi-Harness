@@ -4,7 +4,7 @@
  * Control segmentado **estilo iOS**: una píldora con un pulgar que se desliza bajo
  * la opción activa. Sin bordes ni mayúsculas: etiquetas cortas, un fondo suave y una
  * sombra mínima. Cambiar de motor **para el proceso del otro** antes de recargar la
- * webview (lo hace el `onSwitch` de cada shell), porque los dos no deben convivir.
+ * webview (lo hace el `onSwitch` de cada shell), porque los tres no deben convivir.
  *
  * El pulgar usa `bg-zinc-100` + `text-zinc-900`: con la escala invertida del tema
  * claro eso sigue dando contraste (pulgar blanco/texto negro en oscuro).
@@ -24,6 +24,7 @@ interface Props {
 const OPTIONS: { key: Engine; label: string; title: string }[] = [
   { key: "pi", label: "pi", title: "Motor de Pi (SDK de @earendil-works/pi-coding-agent)" },
   { key: "opencode", label: "opencode", title: "Motor de opencode (servidor propio, modelos gratis incluidos)" },
+  { key: "llama", label: "llama", title: "Motor de llama.cpp (inferencia local, Vulkan/ROCm/CPU)" },
 ];
 
 export default function EngineSwitch({ engine, onSwitch, busy = false }: Props) {
@@ -36,12 +37,12 @@ export default function EngineSwitch({ engine, onSwitch, busy = false }: Props) 
     <div
       role="group"
       aria-label="Motor de la aplicación"
-      className="relative mt-2 grid w-fit grid-cols-2 rounded-full bg-zinc-800/60 p-[3px]"
+      className="relative mt-2 grid w-fit grid-cols-3 rounded-full bg-zinc-800/60 p-[3px]"
     >
       {/* pulgar deslizante */}
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc(50%-3px)] rounded-full bg-zinc-100 shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-200 ease-out ${
+        className={`pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-full bg-zinc-100 shadow-[0_1px_3px_rgba(0,0,0,0.35)] transition-transform duration-200 ease-out ${
           busy ? "opacity-60" : ""
         }`}
         style={{ transform: `translateX(${index * 100}%)` }}

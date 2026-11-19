@@ -76,6 +76,8 @@ export interface SessionStatsPayload {
   /** Gasto acumulado de la sesión en USD (según precios del modelo). */
   cost: number;
   contextUsage?: ContextUsage | null;
+  /** Tokens por segundo medidos en el turno; solo llama.cpp lo reporta. */
+  tokPerSecond?: number | null;
 }
 
 /**

@@ -17,7 +17,7 @@ import ToolStatusPanel from "./components/ToolStatus";
 import { exportJson, exportMarkdown, suggestedFileName } from "./lib/export";
 import { onPiEvent, pi } from "./lib/pi";
 import { connectPiTerminal } from "./lib/terminalTransport";
-import { saveEngine } from "./lib/engine";
+import { saveEngine, type Engine } from "./lib/engine";
 import {
   applyFont,
   loadFont,
@@ -580,7 +580,7 @@ export default function App() {
    * la elección vive en `sessionStorage` (ver `lib/engine.ts`).
    */
   const [switchingEngine, setSwitchingEngine] = useState(false);
-  const doSwitchToOpenCode = () => {
+  const doSwitchEngine = (next: Engine) => {
     setSwitchingEngine(true);
     setTerminalOpen(false);
     pi.shutdown()
@@ -588,13 +588,13 @@ export default function App() {
         // Si el sidecar ya no está, da igual: lo importante es no dejarlo vivo.
       })
       .then(() => {
-        saveEngine("opencode");
+        saveEngine(next);
         window.location.reload();
       });
   };
 
-  const switchToOpenCode = () => {
-    guardEditor(doSwitchToOpenCode, "motor");
+  const switchEngine = (next: Engine) => {
+    guardEditor(() => doSwitchEngine(next), "motor");
   };
 
   const saveExport = (kind: "md" | "json") => {
@@ -786,7 +786,7 @@ export default function App() {
           />
         }
         engine="pi"
-        onSwitchEngine={switchToOpenCode}
+        onSwitchEngine={switchEngine}
         switchingEngine={switchingEngine}
       />
 
