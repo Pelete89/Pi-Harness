@@ -32,6 +32,14 @@ use tokio::sync::{oneshot, Mutex, OnceCell};
 /// servidor. Ver `opencode.rs` y `docs/plan-opencode.md` §3.3.
 mod files;
 mod git;
+mod llama;
+// `pub` para el ejemplo `detect_check` (QA manual de la detección).
+pub mod llama_detect;
+mod llama_download;
+// `pub` para poder verificar los comandos con el ejemplo `sessions_check`
+// (`cargo run --example sessions_check`), que corre en su propio proceso.
+pub mod llama_sessions;
+pub mod llama_tools;
 mod opencode;
 mod pty;
 
@@ -905,9 +913,13 @@ pub fn run() {
             .and_then(|p| p.canonicalize().ok())
             .and_then(|p| p.parent().map(Path::to_path_buf))
     });
+    let llama_state = llama::LlState::new();
+    let llama_slot = llama_state.0.clone();
+
     let app = tauri::Builder::default()
         .manage(Arc::new(Mutex::new(Bridge::new())))
         .manage(opencode::OcState::new())
+        .manage(llama_state)
         .manage(pty::PtyState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -936,6 +948,29 @@ pub fn run() {
             pi_auth_check_key,
             opencode::oc_start,
             opencode::oc_stop,
+            llama::llama_start,
+            llama::llama_stop,
+            llama::llama_status,
+            llama::llama_detect,
+            llama::llama_backends_available,
+            llama::llama_devices,
+            llama::llama_test_backend,
+            llama::llama_override_set,
+            llama::llama_download_backend,
+            llama_download::llama_plugin_remove,
+            llama_sessions::llama_home,
+            llama_sessions::llama_sessions,
+            llama_sessions::llama_session_open,
+            llama_sessions::llama_session_create,
+            llama_sessions::llama_session_append,
+            llama_tools::llama_permissions,
+            llama_tools::llama_permission_set,
+            llama_tools::llama_tool_read,
+            llama_tools::llama_tool_list,
+            llama_tools::llama_tool_search,
+            llama_tools::llama_tool_write,
+            llama_tools::llama_tool_edit,
+            llama_tools::llama_tool_shell,
             pty::commands::pty_start,
             pty::commands::pty_write,
             pty::commands::pty_resize,
@@ -954,13 +989,15 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|handle, event| {
+    app.run(move |handle, event| {
         if let tauri::RunEvent::Exit = event {
             handle.state::<pty::PtyState>().stop_now();
             stop_sidecar(handle);
-            // Solo hay un motor activo, pero parar los dos es idempotente y barato.
+            // Solo hay un motor activo, pero parar los motores con servidor es
+            // idempotente y barato.
             let oc = handle.state::<opencode::OcState>();
             tauri::async_runtime::block_on(opencode::stop(&oc.0, "exit"));
+            tauri::async_runtime::block_on(llama::stop(&llama_slot, "exit"));
         }
     });
 }

@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 # Diálogos nativos (carpetas) y apertura de enlaces: plugins oficiales de Tauri.
 # Sustituyen al GTK propio de Linux (M1.1/M1.5/M1.6): mismo código en macOS y Linux.
