@@ -58,6 +58,16 @@ la cabecera del sidebar.
   **terminal PTY** integrada (xterm), **formularios** del agente, **diff y revert** por turno,
   **proveedores y login** (API key probada antes de guardar, OAuth con device code),
   **subagentes** y **agentes** (`build`/`plan`), estado de **MCP** y **worktrees** del proyecto.
+- **Tercer motor: llama.cpp** (conmutador `pi | opencode | llama`): inferencia **local** con
+  GGUF. El paquete lleva solo la **base** (loader + CPU, ~24 MB); los plugins de GPU
+  (Vulkan/ROCm) se descargan desde la app con consentimiento, hash verificado y espacio
+  libre comprobado, y se quedan en `~/.local/share/pi-harness/llama/<versión>/<backend>/`.
+  Chat en vivo por SSE con razonamiento, `tok/s` reales y cancelación; sesiones propias en
+  JSONL con el formato de Pi; catálogo de modelos con carga/soltar; **herramientas**
+  (`read`, `list`, `search`, `write`, `edit`, `shell`) ejecutadas por la app con permisos
+  **por proyecto** (`shell` pregunta siempre); y **panel del motor** con detección de GPU en
+  tres estados (compatible ahora / hace falta descargar / no soportado), botón **PROBAR** y
+  descarga de modelos desde Hugging Face.
 
 ## Arquitectura
 
@@ -176,10 +186,11 @@ de Rust. Medido: `.app` **398 MB** y `.dmg` **153 MB** (universal: 750 MB / 298 
 el `.dmg` se llama `Pi Harness_<versión>_aarch64.dmg`. Las **releases** siguen siendo
 universales (`scripts/release.sh` llama al script sin banderas).
 
-El Node oficial (22.23.4) y el binario de **opencode** van dentro de la app (`.deb` ~172 MB y
-`.AppImage` ~240 MB en x86_64), y se verifican por SHA-256. La firma es ad hoc
-(uso propio): distribuir a terceros exige Developer ID y notarización (diferido, ver
-`docs/plan-macos.md`).
+El Node oficial (22.23.4), el binario de **opencode** y la **base de llama.cpp** (loader + CPU,
+release fijada `b12521`) van dentro de la app (`.deb` **209 MB** en x86_64), y se verifican por
+SHA-256/digest. Los **plugins de backend** (Vulkan, ROCm) **no** se empaquetan: se descargan al
+data dir desde el panel del motor. La firma es ad hoc (uso propio): distribuir a terceros exige
+Developer ID y notarización (diferido, ver `docs/plan-macos.md`).
 
 El sidecar va en `sidecar/` dentro de los recursos de la app. El binario de Node se busca en este
 orden: `PI_NODE_BIN`, Node empaquetado junto al ejecutable, PATH del shell de login y rutas
@@ -187,6 +198,7 @@ típicas; se exige Node ≥ 22.19. Overrides por variables de entorno:
 
 - `PI_BRIDGE_PATH` — ruta exacta al `piBridge.mjs`
 - `PI_NODE_BIN` — binario de Node a usar (salta la búsqueda)
+- `PI_LLAMA_BIN` — `llama-server` a usar (salta la búsqueda de la base empaquetada)
 
 ### Releases
 
