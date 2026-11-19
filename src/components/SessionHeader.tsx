@@ -1,5 +1,5 @@
 /**
- * Cabecera de sesión COMPARTIDA por los dos motores (Pi y opencode).
+ * Cabecera de sesión COMPARTIDA por los tres motores (Pi, opencode y llama.cpp).
  *
  * Va encima del chat, con borde inferior, y concentra los tres paneles de
  * trabajo: **archivos**, **cambios** y **terminal**. Antes estaban repartidos
@@ -12,6 +12,7 @@
  * que los botones queden alineados con el contenido, no con la ventana.
  */
 
+import type { ReactNode } from "react";
 import { FileDiff, FileText, TerminalSquare } from "lucide-react";
 import { READ_COLUMN, shortPath } from "../utils";
 
@@ -24,16 +25,23 @@ interface Props {
   projectPath: string;
   /** Home del usuario, para abreviar la ruta. */
   home: string | null;
-  /** Panel de archivos: estado y conmutador. */
-  filesOpen: boolean;
+  /** Panel de archivos: estado y conmutador. Sin handler, el botón no se pinta. */
+  filesOpen?: boolean;
   /** Deshabilita el botón mientras el motor aún no sabe el directorio. */
   filesDisabled?: boolean;
-  onToggleFiles: () => void;
+  onToggleFiles?: () => void;
   /** Panel de cambios (git). */
-  onShowDiff: () => void;
+  onShowDiff?: () => void;
   /** Terminal: estado y conmutador. */
-  terminalOpen: boolean;
-  onToggleTerminal: () => void;
+  terminalOpen?: boolean;
+  onToggleTerminal?: () => void;
+  /**
+   * Chip del motor (p. ej. `motor: llama.cpp · Vulkan0 · Qwen3.5-4B`), D-L17.
+   *
+   * Va aquí y no en cada shell para que cambiar de motor no mueva el dato de sitio.
+   * Un motor sin paneles (llama.cpp) pasa solo `chip` y no pinta botones.
+   */
+  chip?: ReactNode;
 }
 
 const BUTTON =
@@ -48,12 +56,13 @@ export default function SessionHeader({
   modelKey,
   projectPath,
   home,
-  filesOpen,
+  filesOpen = false,
   filesDisabled = false,
   onToggleFiles,
   onShowDiff,
-  terminalOpen,
+  terminalOpen = false,
   onToggleTerminal,
+  chip,
 }: Props) {
   return (
     <div className="shrink-0 border-b border-zinc-800 px-4 py-2.5">
@@ -64,6 +73,8 @@ export default function SessionHeader({
         <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
           {modelKey ?? "sin modelo"}
         </span>
+        {chip}
+        {onToggleFiles && (
         <button
           type="button"
           onClick={onToggleFiles}
@@ -81,6 +92,8 @@ export default function SessionHeader({
         >
           <FileText size={11} /> archivos
         </button>
+        )}
+        {onShowDiff && (
         <button
           type="button"
           onClick={onShowDiff}
@@ -90,6 +103,8 @@ export default function SessionHeader({
         >
           <FileDiff size={11} /> cambios
         </button>
+        )}
+        {onToggleTerminal && (
         <button
           type="button"
           onClick={onToggleTerminal}
@@ -100,6 +115,7 @@ export default function SessionHeader({
         >
           <TerminalSquare size={11} /> terminal
         </button>
+        )}
         <span
           title={projectPath}
           className="hidden shrink-0 font-mono text-[0.6875rem] text-zinc-600 2xl:inline"
