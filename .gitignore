@@ -14,6 +14,12 @@ src-tauri/gen/
 pi-bridge/*.mjs
 src-tauri/sidecar/
 src-tauri/binaries/
+# - src-tauri/resources/llama*/: base de llama.cpp por arquitectura (la descarga
+#   scripts/fetch-llama-cpp.mjs). Los plugins de backend NUNCA se versionan: viven
+#   en el data dir del usuario (~/.local/share/pi-harness/llama/<versión>/<backend>).
+src-tauri/resources/llama/
+src-tauri/resources/llama-arm64/
+src-tauri/resources/llama-x64/
 
 # Registros y basura de sistema/editor
 *.log

@@ -45,5 +45,10 @@ npm run build-node
 echo "[build] preparando binario de opencode (sidecar del segundo motor)"
 node scripts/fetch-opencode.mjs
 
+# Base de llama.cpp: va DENTRO del paquete (solo el loader + CPU). Los plugins de
+# backend (Vulkan/ROCm) NO se empaquetan: se descargan al data dir desde la app.
+echo "[build] preparando base de llama.cpp para el tercer motor"
+node scripts/fetch-llama-cpp.mjs --backend base
+
 echo "[build] tauri build $*"
 npm run tauri-build -- "$@"

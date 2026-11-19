@@ -34,7 +34,8 @@
       "icons/icon.png"
     ],
     "resources": [
-      "sidecar/"
+      "sidecar/",
+      "resources/llama/"
     ],
     "externalBin": [
       "binaries/pi-harness-node",

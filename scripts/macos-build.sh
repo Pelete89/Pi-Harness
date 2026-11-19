@@ -78,5 +78,21 @@ node scripts/macos-fetch-node.mjs --arch "${FETCH_ARCH}"
 echo "[build] binario de opencode (src-tauri/binaries/, ${LABEL})"
 node scripts/fetch-opencode.mjs --arch "${FETCH_ARCH}"
 
+# Base de llama.cpp: recursos **compartidos** por las dos slices, así que en universal
+# se guardan los dos árboles y Rust elige por `std::env::consts::ARCH`
+# (`resources/llama-<arch>/` primero y `resources/llama/` como último recurso).
+# Los plugins de backend no se empaquetan: se descargan al data dir desde la app.
+# Tauri exige que existan las rutas de `bundle.resources` (el conf de macOS lista las
+# tres variantes): se crean vacías y el fetch llena la que toca.
+mkdir -p src-tauri/resources/llama-arm64 src-tauri/resources/llama-x64
+
+echo "[build] preparando base de llama.cpp para el tercer motor (${FETCH_ARCH})"
+if [ "${FETCH_ARCH}" = "all" ]; then
+  node scripts/fetch-llama-cpp.mjs --backend base --arch arm64 --dest src-tauri/resources/llama-arm64
+  node scripts/fetch-llama-cpp.mjs --backend base --arch x64 --dest src-tauri/resources/llama-x64
+else
+  node scripts/fetch-llama-cpp.mjs --backend base --arch "${FETCH_ARCH}"
+fi
+
 echo "[build] tauri build --target ${TARGET}"
 npm run tauri-build -- --target "${TARGET}" "$@"

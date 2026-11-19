@@ -1,13 +1,28 @@
 {
   "bundle": {
-    "targets": ["app", "dmg"],
-    "icon": ["icons/icon.icns", "icons/icon.png"],
-    "externalBin": ["binaries/pi-harness-node", "binaries/opencode"],
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "externalBin": [
+      "binaries/pi-harness-node",
+      "binaries/opencode"
+    ],
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-",
       "hardenedRuntime": false,
       "infoPlist": "Info.plist"
-    }
+    },
+    "resources": [
+      "sidecar/",
+      "resources/llama/",
+      "resources/llama-arm64/",
+      "resources/llama-x64/"
+    ]
   }
 }
