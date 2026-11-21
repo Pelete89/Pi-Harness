@@ -186,15 +186,23 @@ pub async fn prepare_backend(backend: &str, consent: bool, force: bool) -> Resul
 mod tests {
     use super::*;
 
+    /// El nombre del asset depende de la plataforma (`std::env::consts::OS`), así que el
+    /// test compara contra lo que corresponde a la máquina que lo ejecuta.
     #[test]
-    fn asset_vulkan_x64_linux() {
-        assert_eq!(
-            asset_name("vulkan", "x64"),
-            Some(format!(
-                "llama-{}-bin-ubuntu-vulkan-x64.tar.gz",
-                llama_detect::PINNED_VERSION
-            ))
-        );
+    fn asset_vulkan_x64_segun_plataforma() {
+        let version = llama_detect::PINNED_VERSION;
+        let asset = asset_name("vulkan", "x64");
+        match std::env::consts::OS {
+            "linux" => assert_eq!(
+                asset,
+                Some(format!("llama-{version}-bin-ubuntu-vulkan-x64.tar.gz"))
+            ),
+            "darwin" => assert_eq!(
+                asset,
+                Some(format!("llama-{version}-bin-macos-vulkan-x64.tar.gz"))
+            ),
+            other => assert_eq!(asset, None, "plataforma {other}: sin asset"),
+        }
     }
 
     #[test]

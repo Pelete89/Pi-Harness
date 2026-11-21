@@ -173,6 +173,12 @@ fn icd_dirs() -> Vec<PathBuf> {
     ]
 }
 
+/// D-L36: `PI_LLAMA_SYSFS_DIR` fuerza el escaneo de sysfs en **cualquier** plataforma
+/// (en macOS la detección real es IOKit, así que sin el override sysfs no se consulta).
+fn qa_sysfs_override() -> bool {
+    matches!(std::env::var("PI_LLAMA_SYSFS_DIR"), Ok(value) if !value.trim().is_empty())
+}
+
 /// Raíz de sysfs con las GPU. Override para tests (`PI_LLAMA_SYSFS_DIR`).
 fn sysfs_devices_dir() -> PathBuf {
     match std::env::var("PI_LLAMA_SYSFS_DIR") {
@@ -613,7 +619,10 @@ pub fn cached_or_live() -> Value {
 
 pub fn llama_detect() -> Value {
     let plat = std::env::consts::OS;
-    let gpus = if plat == "linux" {
+    // D-L36: el sysfs falso de QA activa el escaneo de sysfs en **cualquier** plataforma.
+    // En macOS la detección real es IOKit (`system_profiler`), así que sin el override el
+    // escaneo de sysfs no aplica y los tests de la detección no podían correr ahí.
+    let gpus = if plat == "linux" || qa_sysfs_override() {
         scan_sysfs_gpus()
     } else if plat == "darwin" {
         scan_mac_gpus()
@@ -985,26 +994,39 @@ mod tests {
             "estado inesperado: {vulkan}"
         );
 
-        // ROCm sin /dev/kfd → no soportado (el override se sugiere cuando el runtime
-        // está y lo que falla es el gfx, no el dispositivo).
-        assert_eq!(gpu["backends"]["rocm"]["state"], "no_soportado");
-        assert!(gpu["backends"]["rocm"]["reason"]
-            .as_str()
-            .unwrap()
-            .contains("/dev/kfd"));
+        // ROCm es solo Linux en v1. Con el sysfs de QA la GPU falsa se detecta en las dos
+        // plataformas, pero el veredicto de ROCm cambia: en Linux sin `/dev/kfd` es
+        // `no_soportado` (el override se sugiere cuando el runtime está y lo que falla es
+        // el gfx, no el dispositivo); en macOS es `no_aplicable`.
+        let plat = std::env::consts::OS;
+        if plat == "linux" {
+            assert_eq!(gpu["backends"]["rocm"]["state"], "no_soportado");
+            assert!(gpu["backends"]["rocm"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("/dev/kfd"));
 
-        // Con /dev/kfd simulado, el fallo pasa a ser el runtime: ahí sí va el override.
-        std::env::set_var("PI_LLAMA_FAKE_KFD", "1");
-        let con_kfd = llama_detect();
-        assert_eq!(
-            con_kfd["gpus"][0]["backends"]["rocm"]["state"],
-            "no_soportado"
-        );
-        assert_eq!(con_kfd["gpus"][0]["backends"]["rocm"]["override"], "11.0.2");
-        std::env::set_var("PI_LLAMA_FAKE_KFD", "0");
+            // Con /dev/kfd simulado, el fallo pasa a ser el runtime: ahí sí va el override.
+            std::env::set_var("PI_LLAMA_FAKE_KFD", "1");
+            let con_kfd = llama_detect();
+            assert_eq!(
+                con_kfd["gpus"][0]["backends"]["rocm"]["state"],
+                "no_soportado"
+            );
+            assert_eq!(con_kfd["gpus"][0]["backends"]["rocm"]["override"], "11.0.2");
+            std::env::set_var("PI_LLAMA_FAKE_KFD", "0");
+        } else {
+            assert_eq!(gpu["backends"]["rocm"]["state"], "no_aplicable", "ROCm: solo Linux en v1");
+        }
 
-        // Metal en Linux no aplica y CPU siempre está.
-        assert_eq!(gpu["backends"]["metal"]["state"], "no_aplicable");
+        // Metal: `no_aplicable` fuera de macOS, `compatible_ahora` en macOS **sin plugin**
+        // (Metal va en la base, D-L3). CPU siempre está.
+        let metal = gpu["backends"]["metal"]["state"].as_str().unwrap();
+        if plat == "darwin" {
+            assert_eq!(metal, "compatible_ahora", "Metal en macOS va en la base");
+        } else {
+            assert_eq!(metal, "no_aplicable");
+        }
         assert_eq!(gpu["backends"]["cpu"]["state"], "compatible_ahora");
         assert_eq!(detection["cpuOnly"], false);
 
