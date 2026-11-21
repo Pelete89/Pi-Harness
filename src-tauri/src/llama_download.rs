@@ -197,7 +197,7 @@ mod tests {
                 asset,
                 Some(format!("llama-{version}-bin-ubuntu-vulkan-x64.tar.gz"))
             ),
-            "darwin" => assert_eq!(
+            "macos" => assert_eq!(
                 asset,
                 Some(format!("llama-{version}-bin-macos-vulkan-x64.tar.gz"))
             ),
@@ -299,8 +299,8 @@ fn asset_name(backend: &str, arch: &str) -> Option<String> {
     match (backend, plat, arch) {
         ("vulkan", "linux", "x64") => Some(format!("llama-{version}-bin-ubuntu-vulkan-x64.tar.gz")),
         ("vulkan", "linux", "arm64") => Some(format!("llama-{version}-bin-ubuntu-vulkan-arm64.tar.gz")),
-        ("vulkan", "darwin", "arm64") => Some(format!("llama-{version}-bin-macos-vulkan-arm64.tar.gz")),
-        ("vulkan", "darwin", "x64") => Some(format!("llama-{version}-bin-macos-vulkan-x64.tar.gz")),
+        ("vulkan", "macos", "arm64") => Some(format!("llama-{version}-bin-macos-vulkan-arm64.tar.gz")),
+        ("vulkan", "macos", "x64") => Some(format!("llama-{version}-bin-macos-vulkan-x64.tar.gz")),
         ("rocm", "linux", "x64") => Some(format!("llama-{version}-bin-ubuntu-rocm-10.0-x64.tar.gz")),
         ("rocm", "linux", "arm64") => Some(format!("llama-{version}-bin-ubuntu-rocm-10.0-arm64.tar.gz")),
         _ => None,

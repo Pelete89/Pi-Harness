@@ -622,6 +622,15 @@ export default function EnginePanel(props: Props) {
             <Download size={10} />
             {ggufBusy ? "DESCARGANDO…" : "DESCARGAR MODELO"}
           </button>
+          {!ggufBusy && (!props.handle || !ggufConsent || !spec.trim()) && (
+            <div className="mt-1 font-mono text-[0.625rem] text-zinc-500">
+              {!props.handle
+                ? "falta: el motor no está arriba"
+                : !spec.trim()
+                  ? "falta: escribe la spec (el texto gris es solo un ejemplo)"
+                  : "falta: marca la casilla de descarga"}
+            </div>
+          )}
           {ggufStatus && (
             <div className="mt-1 font-mono text-[0.625rem] text-zinc-400">{ggufStatus}</div>
           )}

@@ -376,34 +376,44 @@ fn scan_mac_gpus() -> Vec<Value> {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
         _ => return Vec::new(),
     };
-    let parsed: Value = match serde_json::from_str(&out) {
+    parse_mac_gpus(&out)
+}
+
+/// `system_profiler SPDisplaysDataType -json` trae **un objeto por GPU** directamente en
+/// el array `SPDisplaysDataType` (no hay nivel `spx_type`). El vendor llega como
+/// `sppci_vendor_Apple`, `sppci_vendor_AMD`… Con el parser anterior la lista salía
+/// siempre vacía en macOS y Metal nunca se elegía.
+fn parse_mac_gpus(json: &str) -> Vec<Value> {
+    let parsed: Value = match serde_json::from_str(json) {
         Ok(v) => v,
         Err(_) => return Vec::new(),
     };
-    let mut gpus = Vec::new();
-    if let Some(types) = parsed.get("SPDisplaysDataType").and_then(|v| v.as_array()) {
-        for typ in types {
-            if let Some(cards) = typ.get("spx_type").and_then(|v| v.as_array()) {
-                for card in cards {
-                    let name = card.get("_name").and_then(|v| v.as_str()).unwrap_or("GPU");
-                    let vendor = card.get("spd_vendor").and_then(|v| v.as_str()).unwrap_or("Apple").to_lowercase();
-                    gpus.push(json!({
-                        "name": name,
-                        "pciId": null,
-                        "vendor": if vendor == "apple" { "apple" } else { &vendor },
-                        "vramMB": null,
-                        "vramApprox": true,
-                        "vramNote": "memoria unificada (Apple Silicon)",
-                        "driver": null,
-                        "gfx": null,
-                        "gfxEstimado": false,
-                        "memory": card.get("spd_vram").and_then(|v| v.as_str()).or_else(|| card.get("spd_l1_cache_memory").and_then(|v| v.as_str())),
-                    }));
-                }
-            }
-        }
-    }
-    gpus
+    let Some(cards) = parsed.get("SPDisplaysDataType").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    cards
+        .iter()
+        .map(|card| {
+            let name = card.get("_name").and_then(|v| v.as_str()).unwrap_or("GPU");
+            let vendor = card
+                .get("spdisplays_vendor")
+                .and_then(|v| v.as_str())
+                .map(|v| v.trim_start_matches("sppci_vendor_").to_lowercase())
+                .unwrap_or_else(|| "apple".to_string());
+            json!({
+                "name": name,
+                "pciId": null,
+                "vendor": vendor,
+                "vramMB": null,
+                "vramApprox": true,
+                "vramNote": "memoria unificada (Apple Silicon)",
+                "driver": null,
+                "gfx": null,
+                "gfxEstimado": false,
+                "memory": card.get("spdisplays_vram").and_then(|v| v.as_str()),
+            })
+        })
+        .collect()
 }
 
 fn choose_icd_for_gpu<'a>(gpu: &Value, icds: &'a [Value]) -> Option<&'a Value> {
@@ -523,7 +533,7 @@ fn backend_state(backend: &str, gpu: &Value, runtime: &Value, plugins: &Value, k
     }
 
     if backend == "metal" {
-        if plat != "darwin" {
+        if plat != "macos" {
             return json!({ "state": "no_aplicable", "reason": "solo macOS" });
         }
         return json!({ "state": "compatible_ahora", "reason": "Metal en macOS va en la base" });
@@ -624,7 +634,7 @@ pub fn llama_detect() -> Value {
     // escaneo de sysfs no aplica y los tests de la detección no podían correr ahí.
     let gpus = if plat == "linux" || qa_sysfs_override() {
         scan_sysfs_gpus()
-    } else if plat == "darwin" {
+    } else if plat == "macos" {
         scan_mac_gpus()
     } else {
         Vec::new()
@@ -784,6 +794,30 @@ mod tests {
     /// tocan se serializan para no pisarse entre hilos de `cargo test`.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
+    #[test]
+    fn parsea_gpu_de_system_profiler_real() {
+        let salida = r#"{"SPDisplaysDataType":[{"_name":"Apple M2 Pro","spdisplays_mtlgpufamilysupport":"spdisplays_metal4","spdisplays_vendor":"sppci_vendor_Apple","spdisplays_ndrvs":[{"_name":"Color LCD"}]}]}"#;
+        let gpus = parse_mac_gpus(salida);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0]["name"], "Apple M2 Pro");
+        assert_eq!(gpus[0]["vendor"], "apple");
+        assert_eq!(gpus[0]["vramApprox"], true);
+    }
+
+    #[test]
+    fn parsea_vendor_de_gpu_dedicada_intel_amd() {
+        let salida = r#"{"SPDisplaysDataType":[{"_name":"AMD Radeon Pro 5500M","spdisplays_vendor":"sppci_vendor_AMD","spdisplays_vram":"8 GB"}]}"#;
+        let gpus = parse_mac_gpus(salida);
+        assert_eq!(gpus[0]["vendor"], "amd");
+        assert_eq!(gpus[0]["memory"], "8 GB");
+    }
+
+    #[test]
+    fn json_roto_o_sin_gpus_da_lista_vacia() {
+        assert!(parse_mac_gpus("no es json").is_empty());
+        assert!(parse_mac_gpus(r#"{"SPDisplaysDataType":[]}"#).is_empty());
+    }
+
     fn gpu_amd(gfx: &str) -> Value {
         json!({
             "name": "AMD Radeon 780M Graphics",
@@ -870,7 +904,7 @@ mod tests {
         assert_eq!(listo["state"], "compatible_ahora");
 
         // Fuera de Linux no aplica.
-        let mac = backend_state("rocm", &soportada, &runtime(true, true), &plugins(false, true), true, "darwin");
+        let mac = backend_state("rocm", &soportada, &runtime(true, true), &plugins(false, true), true, "macos");
         assert_eq!(mac["state"], "no_aplicable");
     }
 
@@ -903,7 +937,7 @@ mod tests {
     #[test]
     fn metal_y_cpu_no_piden_plugin() {
         let gpu = gpu_amd("gfx1103");
-        let mac = backend_state("metal", &gpu, &runtime(false, false), &plugins(false, false), false, "darwin");
+        let mac = backend_state("metal", &gpu, &runtime(false, false), &plugins(false, false), false, "macos");
         assert_eq!(mac["state"], "compatible_ahora");
         let linux = backend_state("metal", &gpu, &runtime(false, false), &plugins(false, false), false, "linux");
         assert_eq!(linux["state"], "no_aplicable");
@@ -1022,7 +1056,7 @@ mod tests {
         // Metal: `no_aplicable` fuera de macOS, `compatible_ahora` en macOS **sin plugin**
         // (Metal va en la base, D-L3). CPU siempre está.
         let metal = gpu["backends"]["metal"]["state"].as_str().unwrap();
-        if plat == "darwin" {
+        if plat == "macos" {
             assert_eq!(metal, "compatible_ahora", "Metal en macOS va en la base");
         } else {
             assert_eq!(metal, "no_aplicable");
