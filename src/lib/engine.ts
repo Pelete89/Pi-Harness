@@ -1,9 +1,9 @@
 /**
  * Selector de motor de la app.
  *
- * `pi` es el de defecto (lo que hay hoy). `opencode` y `llama` están detrás de
- * bandera: `src/main.tsx` solo carga esos shells (con `React.lazy`) cuando la
- * bandera está activa.
+ * `pi` es el de defecto (lo que hay hoy). `opencode`, `llama` y `mlx` se cargan
+ * aparte (`React.lazy` en `src/main.tsx`) y solo cuando son el motor elegido. `mlx`
+ * además se **oculta** fuera de macOS Apple Silicon (ver `mlxAvailable`).
  *
  * Precedencia (de más a menos):
  *   1. `sessionStorage` — elección explícita viva (sobrevive a las recargas de la
@@ -19,12 +19,35 @@
  * (bucle stop→start). La bandera solo sirve para el primer arranque de un perfil.
  */
 
-export type Engine = "pi" | "opencode" | "llama";
+import { invoke } from "@tauri-apps/api/core";
+import { inTauri } from "./platform";
+
+export type Engine = "pi" | "opencode" | "llama" | "mlx";
 
 const KEY = "pi-harness:engine";
 
+let mlxAvailability: Promise<boolean> | null = null;
+
+/**
+ * ¿Se ofrece el motor MLX en este equipo? Solo macOS Apple Silicon: lo decide Rust
+ * (`mlx_available`). Sin Tauri (navegador de desarrollo) o si el comando falla, `false`.
+ * Se cachea: el conmutador lo pregunta en cada sidebar.
+ */
+export function mlxAvailable(): Promise<boolean> {
+  mlxAvailability ??= (async () => {
+    if (!inTauri()) return false;
+    try {
+      const result = await invoke<{ available: boolean }>("mlx_available");
+      return result.available === true;
+    } catch {
+      return false;
+    }
+  })();
+  return mlxAvailability;
+}
+
 export function isEngine(value: unknown): value is Engine {
-  return value === "pi" || value === "opencode" || value === "llama";
+  return value === "pi" || value === "opencode" || value === "llama" || value === "mlx";
 }
 
 function readStorage(get: (key: string) => string | null): unknown {

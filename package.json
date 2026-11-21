@@ -18,9 +18,11 @@
     "fetch-llama-cpp": "node scripts/fetch-llama-cpp.mjs",
     "tauri-dev-opencode": "VITE_ENGINE=opencode tauri dev",
     "tauri-dev-llama": "VITE_ENGINE=llama tauri dev",
+    "tauri-dev-mlx": "VITE_ENGINE=mlx tauri dev",
     "qa-opencode": "node --experimental-transform-types scripts/qa-opencode.mjs",
     "qa-llama": "node scripts/qa-llama.mjs",
     "qa-llama-client": "node --experimental-strip-types scripts/qa-llama-client.mjs",
+    "qa-mlx-client": "node --experimental-strip-types scripts/qa-mlx-client.mjs",
     "qa-llama-tools": "node --experimental-strip-types scripts/qa-llama-tools.mjs"
   },
   "dependencies": {
