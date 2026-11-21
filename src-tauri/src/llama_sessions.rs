@@ -20,6 +20,10 @@
 //!   mitad no deja un JSONL truncado.
 //! - El `cwd` se codifica igual que en Pi (`/home/pelete/x` → `--home-pelete-x--`) para
 //!   que los nombres de carpeta se reconozcan de un vistazo.
+//!
+//! Las funciones puras de lectura/escritura aceptan la **raíz** como parámetro
+//! (`docs/plan-catalogo-mlx.md` §8, decisión A): el motor MLX reutiliza este mismo código
+//! con su propia raíz, `mlx_sessions_root()`, sin duplicar los parsers.
 
 use serde_json::{json, Map, Value};
 use std::fs;
@@ -27,10 +31,16 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::llama_detect;
+use crate::mlx;
 
 /// Raíz de las sesiones de este motor.
 pub fn sessions_root() -> PathBuf {
     llama_detect::data_dir().join("sessions")
+}
+
+/// Raíz de las sesiones del cuarto motor (MLX): `~/.local/share/pi-harness/mlx/sessions/`.
+pub fn mlx_sessions_root() -> PathBuf {
+    mlx::data_dir().join("sessions")
 }
 
 // ---------------------------------------------------------------------------
@@ -55,9 +65,7 @@ pub fn iso_from_ms(ms: u64) -> String {
     let hour = rem / 3600;
     let minute = (rem % 3600) / 60;
     let second = rem % 60;
-    format!(
-        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z"
-    )
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
 }
 
 /// Días desde 1970-01-01 → (año, mes, día). Algoritmo de Howard Hinnant.
@@ -138,13 +146,19 @@ pub fn iso_to_ms(text: &str) -> Option<u64> {
 pub fn encode_cwd(cwd: &str) -> String {
     let body: String = cwd
         .chars()
-        .map(|c| if c == '/' || c == '\\' || c == ':' { '-' } else { c })
+        .map(|c| {
+            if c == '/' || c == '\\' || c == ':' {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     format!("--{}--", body.trim_matches('-'))
 }
 
 /// Id corto de 8 hex (mismo estilo que las entradas de Pi).
-fn short_id(ms: u64, salt: u64) -> String {
+pub fn short_id(ms: u64, salt: u64) -> String {
     let mut x = ms ^ (salt.wrapping_mul(0x9E37_79B9_7F4A_7C15));
     x ^= x >> 33;
     x = x.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
@@ -153,7 +167,7 @@ fn short_id(ms: u64, salt: u64) -> String {
 }
 
 /// Nombre del fichero: `<fecha>_<id>.jsonl` (como Pi).
-fn file_name_for(id: &str, ms: u64) -> String {
+pub fn file_name_for(id: &str, ms: u64) -> String {
     let stamp = iso_from_ms(ms).replace(':', "-").replace('.', "-");
     // "2026-11-19T01-02-03-456Z" → se mantiene legible y ordenable
     format!("{}Z_{}.jsonl", stamp.trim_end_matches('Z'), id)
@@ -163,7 +177,7 @@ fn file_name_for(id: &str, ms: u64) -> String {
 // Lectura y escritura
 // ---------------------------------------------------------------------------
 
-fn exists_dir(path: &Path) -> bool {
+pub fn exists_dir(path: &Path) -> bool {
     path.is_dir()
 }
 
@@ -200,7 +214,7 @@ fn text_and_thinking(message: &Value) -> (String, String) {
 }
 
 /// Convierte una línea `{"type":"message",…}` en `{role, text, thinking, at, model}`.
-fn message_from_entry(entry: &Map<String, Value>) -> Option<Value> {
+pub fn message_from_entry(entry: &Map<String, Value>) -> Option<Value> {
     let message = entry.get("message")?.as_object()?;
     let role = message.get("role").and_then(Value::as_str)?;
     if role != "user" && role != "assistant" && role != "system" {
@@ -233,8 +247,19 @@ fn message_from_entry(entry: &Map<String, Value>) -> Option<Value> {
 }
 
 /// Lee un JSONL completo y devuelve `(cabecera, mensajes, último id, modelo)`.
-fn read_session(path: &Path) -> Result<(Map<String, Value>, Vec<Value>, Option<String>, Option<String>), String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("no se pudo leer {}: {e}", path.display()))?;
+pub fn read_session(
+    path: &Path,
+) -> Result<
+    (
+        Map<String, Value>,
+        Vec<Value>,
+        Option<String>,
+        Option<String>,
+    ),
+    String,
+> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("no se pudo leer {}: {e}", path.display()))?;
     let mut header = Map::new();
     let mut messages = Vec::new();
     let mut last_id: Option<String> = None;
@@ -250,7 +275,9 @@ fn read_session(path: &Path) -> Result<(Map<String, Value>, Vec<Value>, Option<S
             // Una línea corrupta no tira la sesión entera.
             Err(_) => continue,
         };
-        let Some(entry) = value.as_object() else { continue };
+        let Some(entry) = value.as_object() else {
+            continue;
+        };
 
         if index == 0 && entry.get("type").and_then(Value::as_str) == Some("session") {
             header = entry.clone();
@@ -283,7 +310,7 @@ fn read_session(path: &Path) -> Result<(Map<String, Value>, Vec<Value>, Option<S
 }
 
 /// Resumen para el sidebar.
-fn session_summary(path: &Path) -> Option<Value> {
+pub fn session_summary(path: &Path) -> Option<Value> {
     let (header, messages, _, model) = read_session(path).ok()?;
     let id = header
         .get("id")
@@ -335,9 +362,11 @@ fn session_summary(path: &Path) -> Option<Value> {
     }))
 }
 
-/// Confina una ruta de sesión a `sessions_root()` (canonicalizando).
-fn checked_session_path(raw: &str) -> Result<PathBuf, String> {
-    let root = sessions_root();
+/// Confina una ruta de sesión a `root` (canonicalizando).
+///
+/// `label` es el nombre del motor en el mensaje de error, para que el shell sepa qué raíz
+/// se ha saltado (la CSP es `null`: esta guarda es la única barrera de escritura).
+pub fn checked_session_path(raw: &str, root: &Path, label: &str) -> Result<PathBuf, String> {
     let root_real = root
         .canonicalize()
         .map_err(|e| format!("no se pudo resolver {}: {e}", root.display()))?;
@@ -348,7 +377,7 @@ fn checked_session_path(raw: &str) -> Result<PathBuf, String> {
         .map_err(|e| format!("no se pudo resolver {raw}: {e}"))?;
 
     if !real.starts_with(&root_real) {
-        return Err(format!("ruta fuera de las sesiones de llama.cpp: {raw}"));
+        return Err(format!("ruta fuera de las sesiones de {label}: {raw}"));
     }
     if real.extension().and_then(|e| e.to_str()) != Some("jsonl") {
         return Err(format!("no es un JSONL de sesión: {raw}"));
@@ -357,14 +386,17 @@ fn checked_session_path(raw: &str) -> Result<PathBuf, String> {
 }
 
 /// Escribe el fichero completo de forma atómica (temporal + `rename`).
-fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+pub fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
     let parent = path.parent().ok_or("ruta de sesión sin carpeta")?;
     let temp = parent.join(format!(
         ".{}.tmp-{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("session"),
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("session"),
         std::process::id()
     ));
-    fs::write(&temp, contents).map_err(|e| format!("no se pudo escribir {}: {e}", temp.display()))?;
+    fs::write(&temp, contents)
+        .map_err(|e| format!("no se pudo escribir {}: {e}", temp.display()))?;
     fs::rename(&temp, path).map_err(|e| {
         let _ = fs::remove_file(&temp);
         format!("no se pudo publicar {}: {e}", path.display())
@@ -373,7 +405,7 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
 }
 
 /// Convierte los mensajes del frontend en líneas del JSONL de Pi.
-fn lines_for_messages(
+pub fn lines_for_messages(
     entries: &[Value],
     cwd: &str,
     model: Option<&str>,
@@ -460,7 +492,10 @@ pub async fn llama_sessions(workspace: Option<String>) -> Result<Value, String> 
     let mut out: Vec<Value> = Vec::new();
 
     let dirs = match fs::read_dir(&root) {
-        Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.path()).collect::<Vec<_>>(),
+        Ok(rd) => rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .collect::<Vec<_>>(),
         Err(e) => return Err(format!("no se pudo leer {}: {e}", root.display())),
     };
 
@@ -475,7 +510,10 @@ pub async fn llama_sessions(workspace: Option<String>) -> Result<Value, String> 
             }
         }
         let files = match fs::read_dir(&dir) {
-            Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.path()).collect::<Vec<_>>(),
+            Ok(rd) => rd
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .collect::<Vec<_>>(),
             Err(_) => continue,
         };
         for file in files {
@@ -494,14 +532,18 @@ pub async fn llama_sessions(workspace: Option<String>) -> Result<Value, String> 
         right.cmp(left)
     });
     out.truncate(200);
-    eprintln!("[llama] sesiones: {} (workspace {:?})", out.len(), workspace);
+    eprintln!(
+        "[llama] sesiones: {} (workspace {:?})",
+        out.len(),
+        workspace
+    );
     Ok(Value::Array(out))
 }
 
 /// Abre una sesión y devuelve su hilo ya normalizado.
 #[tauri::command]
 pub async fn llama_session_open(path: String) -> Result<Value, String> {
-    let real = checked_session_path(&path)?;
+    let real = checked_session_path(&path, &sessions_root(), "llama.cpp")?;
     let (header, messages, _, model) = read_session(&real)?;
 
     Ok(json!({
@@ -521,7 +563,11 @@ pub async fn llama_session_open(path: String) -> Result<Value, String> {
 #[tauri::command]
 pub async fn llama_session_create(cwd: String, model: Option<String>) -> Result<Value, String> {
     let ms = now_ms();
-    let id = format!("{:08x}-llama-{:04x}", (ms & 0xFFFF_FFFF) as u32, (ms >> 32) as u16);
+    let id = format!(
+        "{:08x}-llama-{:04x}",
+        (ms & 0xFFFF_FFFF) as u32,
+        (ms >> 32) as u16
+    );
     let dir = sessions_root().join(encode_cwd(&cwd));
     fs::create_dir_all(&dir).map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
 
@@ -553,7 +599,7 @@ pub async fn llama_session_append(
     entries: Vec<Value>,
     model: Option<String>,
 ) -> Result<Value, String> {
-    let real = checked_session_path(&path)?;
+    let real = checked_session_path(&path, &sessions_root(), "llama.cpp")?;
     let (header, _, last_id, _) = read_session(&real)?;
     let cwd = header
         .get("cwd")

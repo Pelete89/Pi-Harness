@@ -40,6 +40,19 @@ mod llama_download;
 // (`cargo run --example sessions_check`), que corre en su propio proceso.
 pub mod llama_sessions;
 pub mod llama_tools;
+// `pub` para el ejemplo `catalog_check` (QA manual del catálogo y la detección de MLX).
+// Cuarto motor: catálogo de modelos seleccionados. Ver `docs/plan-catalogo-mlx.md`.
+pub mod mlx;
+// M2: instalación del runtime (`uv` + venv) y descarga ficha a ficha. `pub` para los
+// ejemplos de aceptación (`mlx_install_check`, `mlx_download_check`).
+pub mod mlx_download;
+pub mod mlx_install;
+// M3: proceso `mlx_lm.server` (handshake por sondeo, parada por grupo, barrido de huérfanos).
+// `pub` para el ejemplo de aceptación (`mlx_process_check`).
+pub mod mlx_process;
+// Sesiones de MLX (plan §8, decisión A): comandos sobre la raíz propia que reutilizan las
+// funciones puras de `llama_sessions`. `pub` para el ejemplo `mlx_sessions_check`.
+pub mod mlx_sessions;
 mod opencode;
 mod pty;
 
@@ -102,7 +115,12 @@ async fn login_path() -> Option<String> {
             match tokio::time::timeout(Duration::from_secs(5), run).await {
                 Ok(Ok(out)) if out.status.success() => {
                     let text = String::from_utf8_lossy(&out.stdout);
-                    let s = text.split("__PATH__").nth(1).unwrap_or("").trim().to_string();
+                    let s = text
+                        .split("__PATH__")
+                        .nth(1)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
                     if s.is_empty() {
                         None
                     } else {
@@ -153,7 +171,10 @@ pub(crate) fn host_triple() -> Option<&'static str> {
 }
 
 fn parse_node_version(s: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = s.strip_prefix('v')?.split('.').map(|p| p.parse::<u32>().ok());
+    let mut parts = s
+        .strip_prefix('v')?
+        .split('.')
+        .map(|p| p.parse::<u32>().ok());
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
@@ -170,13 +191,19 @@ async fn node_version(node: &Path, path_env: &str) -> Option<String> {
     let out = match tokio::time::timeout(Duration::from_secs(20), run).await {
         Ok(Ok(out)) if out.status.success() => out,
         _ => {
-            eprintln!("[bridge] {}: no responde a `-v`, se descarta", node.display());
+            eprintln!(
+                "[bridge] {}: no responde a `-v`, se descarta",
+                node.display()
+            );
             return None;
         }
     };
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let Some(v) = parse_node_version(&text) else {
-        eprintln!("[bridge] {}: versión no reconocida ({text}), se descarta", node.display());
+        eprintln!(
+            "[bridge] {}: versión no reconocida ({text}), se descarta",
+            node.display()
+        );
         return None;
     };
     if v < MIN_NODE {
@@ -211,7 +238,10 @@ async fn resolve_node(path_env: &str) -> Result<(PathBuf, String), String> {
         candidates.push(dir.join("node"));
     }
     if let (Some(t), Ok(cwd)) = (host_triple(), std::env::current_dir()) {
-        candidates.push(cwd.join("src-tauri/binaries").join(format!("pi-harness-node-{t}")));
+        candidates.push(
+            cwd.join("src-tauri/binaries")
+                .join(format!("pi-harness-node-{t}")),
+        );
         candidates.push(cwd.join("binaries").join(format!("pi-harness-node-{t}")));
         // Nombres anteriores (antes de 0.3.1): siguen valiendo en desarrollo.
         candidates.push(cwd.join("src-tauri/binaries").join(format!("node-{t}")));
@@ -253,13 +283,10 @@ fn bridge_script(app: &AppHandle) -> Result<PathBuf, String> {
         candidates.push(cwd.join("pi-bridge/piBridge.mjs"));
         candidates.push(cwd.join("../pi-bridge/piBridge.mjs"));
     }
-    candidates
-        .into_iter()
-        .find(|c| c.exists())
-        .ok_or_else(|| {
-            "piBridge.mjs no encontrado — ejecuta `npm run build-sidecar` o define PI_BRIDGE_PATH"
-                .to_string()
-        })
+    candidates.into_iter().find(|c| c.exists()).ok_or_else(|| {
+        "piBridge.mjs no encontrado — ejecuta `npm run build-sidecar` o define PI_BRIDGE_PATH"
+            .to_string()
+    })
 }
 
 async fn send_line(stdin: &mut ChildStdin, value: &Value) -> Result<(), String> {
@@ -283,7 +310,17 @@ fn spawn_reader(bridge: Arc<Mutex<Bridge>>, stdout: ChildStdout, app: AppHandle)
                 Ok(Some(line)) => match serde_json::from_str::<Value>(&line) {
                     Ok(v) => {
                         let t = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                        if matches!(t, "ready" | "error" | "models" | "model_changed" | "thinking_state" | "projects" | "sessions" | "auth_providers") {
+                        if matches!(
+                            t,
+                            "ready"
+                                | "error"
+                                | "models"
+                                | "model_changed"
+                                | "thinking_state"
+                                | "projects"
+                                | "sessions"
+                                | "auth_providers"
+                        ) {
                             let tx = take_pending(&bridge, t).await;
                             if let Some(tx) = tx {
                                 let payload = if t != "error" {
@@ -298,10 +335,7 @@ fn spawn_reader(bridge: Arc<Mutex<Bridge>>, stdout: ChildStdout, app: AppHandle)
                                 let _ = tx.send(payload);
                             }
                         }
-                        eprintln!(
-                            "[bridge] <- {}",
-                            line.chars().take(300).collect::<String>()
-                        );
+                        eprintln!("[bridge] <- {}", line.chars().take(300).collect::<String>());
                         let _ = app.emit("pi://event", v);
                     }
                     Err(_) => eprintln!("[bridge] línea no-JSON: {line}"),
@@ -394,7 +428,12 @@ async fn pi_init(
         .stderr(Stdio::inherit())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| format!("no se pudo lanzar el sidecar node ({}): {e}", node.display()))?;
+        .map_err(|e| {
+            format!(
+                "no se pudo lanzar el sidecar node ({}): {e}",
+                node.display()
+            )
+        })?;
 
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
@@ -450,10 +489,7 @@ async fn pi_send_prompt(
 /// Ejecución directa de un comando de shell (`! comando`), como en el CLI de Pi.
 /// No pasa por el modelo: el sidecar llama a `session.executeBash`.
 #[tauri::command]
-async fn pi_run_command(
-    bridge: State<'_, Arc<Mutex<Bridge>>>,
-    text: String,
-) -> Result<(), String> {
+async fn pi_run_command(bridge: State<'_, Arc<Mutex<Bridge>>>, text: String) -> Result<(), String> {
     let cmd = json!({ "cmd": "run_command", "text": text });
     eprintln!("[bridge] run_command enviado ({} chars)", text.len());
     let mut g = bridge.lock().await;
@@ -666,7 +702,11 @@ async fn pi_auth_login(
     provider: String,
     auth_type: String,
 ) -> Result<(), String> {
-    let kind = if auth_type == "oauth" { "oauth" } else { "api_key" };
+    let kind = if auth_type == "oauth" {
+        "oauth"
+    } else {
+        "api_key"
+    };
     eprintln!("[bridge] auth_login: {provider} ({kind})");
     let mut g = bridge.lock().await;
     let stdin = g
@@ -689,7 +729,10 @@ async fn pi_auth_answer(
     prompt_id: u64,
     value: String,
 ) -> Result<(), String> {
-    eprintln!("[bridge] auth_answer: prompt {prompt_id} ({} chars)", value.len());
+    eprintln!(
+        "[bridge] auth_answer: prompt {prompt_id} ({} chars)",
+        value.len()
+    );
     let mut g = bridge.lock().await;
     let stdin = g
         .stdin
@@ -734,7 +777,11 @@ async fn pi_auth_logout(
         .stdin
         .as_mut()
         .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(stdin, &json!({ "cmd": "auth_logout", "provider": provider })).await
+    send_line(
+        stdin,
+        &json!({ "cmd": "auth_logout", "provider": provider }),
+    )
+    .await
 }
 
 /// Comprueba la clave **antes de guardarla** (D-L10 b) con una petición mínima
@@ -749,10 +796,7 @@ async fn pi_auth_check_key(
     provider: String,
     key: String,
 ) -> Result<(), String> {
-    eprintln!(
-        "[bridge] auth_check_key: {provider} ({} chars)",
-        key.len()
-    );
+    eprintln!("[bridge] auth_check_key: {provider} ({} chars)", key.len());
     let mut g = bridge.lock().await;
     let stdin = g
         .stdin
@@ -782,7 +826,10 @@ async fn pi_shutdown(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String
 #[tauri::command]
 async fn pi_pick_folder(app: AppHandle, start: Option<String>) -> Result<Option<String>, String> {
     let (tx, rx) = oneshot::channel::<Option<String>>();
-    let mut dialog = app.dialog().file().set_title("Elegir directorio del proyecto");
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Elegir directorio del proyecto");
     if let Some(parent) = app.get_webview_window("main") {
         dialog = dialog.set_parent(&parent);
     }
@@ -880,7 +927,10 @@ fn sanitize_file_name(name: &str) -> String {
 fn pi_open_url(app: AppHandle, url: String) -> Result<(), String> {
     let trimmed = url.trim().to_string();
     let lower = trimmed.to_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")) {
+    if !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:"))
+    {
         return Err(format!("esquema de URL no permitido: {url}"));
     }
     eprintln!("[bridge] open_url: {trimmed}");
@@ -915,12 +965,25 @@ pub fn run() {
     });
     let llama_state = llama::LlState::new();
     let llama_slot = llama_state.0.clone();
+    let mlx_state = mlx_process::MlxState::new();
+    let mlx_slot = mlx_state.0.clone();
+
+    // Barrido del `mlx_lm.server` huérfano del arranque anterior (§6.3), antes de servir
+    // cualquier comando. Es la única red en macOS (no hay `PR_SET_PDEATHSIG`): `tauri dev`
+    // relanza la app al recompilar y el hijo no siempre recibe señal.
+    let mut reap_rep = mlx::ProgressReporter::new("process", &|p: &Value| {
+        if let Some(m) = p.get("message").and_then(|m| m.as_str()) {
+            eprintln!("[mlx] {m}");
+        }
+    });
+    tauri::async_runtime::block_on(mlx_process::reap_stale_server(&mut reap_rep));
 
     let app = tauri::Builder::default()
         .manage(Arc::new(Mutex::new(Bridge::new())))
         .manage(opencode::OcState::new())
         .manage(llama_state)
         .manage(pty::PtyState::default())
+        .manage(mlx_state)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -971,6 +1034,20 @@ pub fn run() {
             llama_tools::llama_tool_write,
             llama_tools::llama_tool_edit,
             llama_tools::llama_tool_shell,
+            mlx::catalog_list,
+            mlx::mlx_available,
+            mlx_install::mlx_install_runtime,
+            mlx_install::mlx_remove_runtime,
+            mlx_download::mlx_download_model,
+            mlx_process::mlx_start,
+            mlx_process::mlx_stop,
+            mlx_process::mlx_status,
+            mlx_sessions::mlx_home,
+            mlx_sessions::mlx_sessions,
+            mlx_sessions::mlx_session_open,
+            mlx_sessions::mlx_session_create,
+            mlx_sessions::mlx_session_append,
+            mlx_sessions::mlx_session_compact,
             pty::commands::pty_start,
             pty::commands::pty_write,
             pty::commands::pty_resize,
@@ -998,6 +1075,7 @@ pub fn run() {
             let oc = handle.state::<opencode::OcState>();
             tauri::async_runtime::block_on(opencode::stop(&oc.0, "exit"));
             tauri::async_runtime::block_on(llama::stop(&llama_slot, "exit"));
+            tauri::async_runtime::block_on(mlx_process::stop(&mlx_slot, "exit"));
         }
     });
 }
