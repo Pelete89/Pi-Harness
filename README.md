@@ -68,6 +68,12 @@ la cabecera del sidebar.
   **por proyecto** (`shell` pregunta siempre); y **panel del motor** con detección de GPU en
   tres estados (compatible ahora / hace falta descargar / no soportado), botón **PROBAR** y
   descarga de modelos desde Hugging Face.
+- **Cuarto motor: MLX** (conmutador `pi | opencode | llama | mlx`, solo macOS Apple Silicon):
+  inferencia con `mlx_lm.server` en un entorno propio que instala la app (con consentimiento;
+  uv + mlx-lm fijados). Los modelos viven en la caché estándar de Hugging Face, así que un
+  modelo ya descargado se reutiliza. Catálogo con el estado de cada entrada, chat en vivo con
+  razonamiento, sesiones propias y panel del motor con descarga y muestreo. Sin herramientas
+  en esta versión.
 
 ## Arquitectura
 

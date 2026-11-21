@@ -53,7 +53,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   │   ├── terminalTransport.ts # adaptador del PTY de Rust → TerminalPanel (Pi)
 │   │   ├── git.ts              # gitStatus/gitDiff (invoke) + patchByFile/toDiffFiles
 │   │   ├── diffView.ts         # parsePatch/totales/etiquetas del panel de cambios
-│   │   └── engine.ts           # bandera pi-harness:engine / VITE_ENGINE (pi | opencode)
+│   │   └── engine.ts           # bandera pi-harness:engine / VITE_ENGINE (pi | opencode | llama | mlx)
 │   ├── components/
 │   │   ├── Sidebar.tsx         # proyectos (dropdown + AÑADIR), sesiones (JSONL), modelo/thinking, fichas
 │   │   ├── Chat.tsx            # lista de mensajes, auto-scroll anclado, botón «nuevos mensajes»
@@ -64,7 +64,7 @@ prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/
 │   │   ├── ToolStatus.tsx      # indicador de herramientas en ejecución (el historial va en el hilo)
 │   │   ├── TerminalPanel.tsx   # terminal compartida (xterm dinámico) con «transporte» por motor
 │   │   ├── DiffPanel.tsx       # panel de cambios compartido (patch coloreado + `actions`)
-│   │   ├── EngineSwitch.tsx    # conmutador pi | opencode de la cabecera
+│   │   ├── EngineSwitch.tsx    # conmutador pi | opencode | llama | mlx (mlx solo macOS arm64)
 │   │   ├── Dropdown.tsx        # desplegable propio (NO <select> nativo): modelo y thinking
 │   │   ├── SettingsDialog.tsx  # Ajustes con pestañas: General (fuente) y Proveedores
 │   │   ├── ProvidersPanel.tsx  # lista de proveedores, estado real, conectar/desconectar
@@ -114,21 +114,21 @@ La app lleva **dos motores**: Pi (el de siempre, por defecto) y **opencode** (se
 
 **Modelos gratis**: el gateway de opencode solo sirve su cuota gratuita a su propio cliente (medido; ver `docs/plan-modelos-opencode.md`). Por eso los modelos gratis **no** se pueden usar desde Pi con un `models.json` y sí desde el shell de opencode. En v1 de la rama: solo modelos `cost = 0` del proveedor `opencode`, leídos de `GET /api/model`.
 
-**Cambiar de motor en caliente**: control segmentado **`pi | opencode`** en la cabecera del sidebar, debajo del título (`components/EngineSwitch.tsx`; lo pintan los dos sidebars con `engine`/`onSwitchEngine`/`switchingEngine`). El motor activo va resaltado y los dos botones se deshabilitan mientras se apaga el otro. Los handlers viven en cada shell: en Pi `pi.shutdown()` → `saveEngine("opencode")` → recarga; en opencode `oc_stop` → `saveEngine("pi")` → recarga. **Ya no hay entrada en el menú `⋮`** (`OptionsMenu` perdió `onSwitchEngine`/`engineLabel`). Además, atajo **solo de dev** `Ctrl+Shift+E` en `src/main.tsx` (`import.meta.env.DEV`). La recarga es de la webview, no de la app: el proceso de Tauri y su estado no se reinician.
+**Cambiar de motor en caliente**: control segmentado **`pi | opencode | llama | mlx`** en la cabecera del sidebar, debajo del título (`components/EngineSwitch.tsx`; lo pintan los dos sidebars con `engine`/`onSwitchEngine`/`switchingEngine`). El motor activo va resaltado y los dos botones se deshabilitan mientras se apaga el otro. Los handlers viven en cada shell: en Pi `pi.shutdown()` → `saveEngine("opencode")` → recarga; en opencode `oc_stop` → `saveEngine("pi")` → recarga. **Ya no hay entrada en el menú `⋮`** (`OptionsMenu` perdió `onSwitchEngine`/`engineLabel`). Además, atajo **solo de dev** `Ctrl+Shift+E` en `src/main.tsx` (`import.meta.env.DEV`). La recarga es de la webview, no de la app: el proceso de Tauri y su estado no se reinician.
 
 **Estado (2026-11-08)**: **v1 cerrada** (O0a, O0b, O1, O2, O3, O4, O5 y O7 reducida) y ampliada después con: selector de **«thinking»** (variantes del modelo), **ficha de sesión** (V1), **paleta `/`** de comandos y skills (V3), **compactación** con confirmación (V4), **shell `!`** (V5A), **formularios del agente** (preguntas que bloquean el turno) y **diff/revert del turno** (V2), más un **`ErrorBoundary`** que evita la ventana en negro. El **contexto del pie** es el del último prompt (`session.step.ended` → `tokens.input`), no el acumulado de la sesión. **Terminal PTY** (V5B) hecha: cajón inferior con `@xterm/xterm` cargado por `import()` dinámico, ticket `x-opencode-ticket: 1` y WebSocket con frames `0x00`+JSON de control; al cerrar se cierra el socket y se borra el PTY. **Proveedores/login** (V6) hechos: pestaña Proveedores en Ajustes (239 integraciones, buscador), claves con **prueba previa** (`connect/key` no valida: se prueba con `generate/text` y se borra la credencial si falla), OAuth con polling y cancelación, y ajuste «solo gratis» apagado por defecto. **Nunca** se llama a `GET /api/credential` (devuelve el secreto en claro). **V7** hecha salvo worktrees: las **subsesiones** no se mezclan en el sidebar (`parentID: null`) y salen en la ficha; selector **«agente:»** (`build`/`plan`, `POST /api/session/:id/agent`); pestaña **MCP** en Ajustes con estado real y reconexión. **Worktrees** hechos en versión reducida (botón «RAMAS»: listar/crear con rama existente/abrir/borrar con confirmación; el sidebar avisa «worktree de X · volver» y nunca deja borrar el abierto). **Empaquetado** (V8) hecho con el binario **dentro**: `externalBin` incluye `binaries/pi-harness-node` **y** `binaries/opencode` en `tauri.conf.json` y en `tauri.macos.conf.json` (arrays completos), `--opencode` ya no hace nada y los scripts de build siempre corren `scripts/fetch-opencode.mjs`. Medido: `.deb` **172 MB** (antes 57) y `.AppImage` **240 MB**; el paquete arranca y lanza `usr/bin/opencode` junto al ejecutable (`[opencode] lanzando …`). **Publicado**: v0.2.0 (2026-11-08). **Propuesta abierta**: terminal PTY y panel de cambios para **Pi** (`docs/plan-pi-terminal-y-cambios.md`). QA repetible: `npm run qa-opencode` (contra un `opencode serve` desechable). Trampas medidas en `docs/plan-opencode.md` §14 y `docs/plan-opencode-v2.md` §12–§14.
 
 ## TERCER MOTOR (llama.cpp, L3 implementada)
 
-La app admite tres motores: **Pi** (por defecto), **opencode** y **llama.cpp**. El plan es `docs/plan-llama-cpp.md`; L0, L1 y L2 están cerradas y L3 está implementada en el shell de React. La regla de reparto es la misma que en opencode: Rust gestiona procesos, React habla con HTTP/SSE, y cada shell tiene su estado propio.
+La app admite cuatro motores: **Pi** (por defecto), **opencode**, **llama.cpp** y **MLX** (ver el bloque del cuarto motor). El plan es `docs/plan-llama-cpp.md`; L0, L1 y L2 están cerradas y L3 está implementada en el shell de React. La regla de reparto es la misma que en opencode: Rust gestiona procesos, React habla con HTTP/SSE, y cada shell tiene su estado propio.
 
 **Cómo se enciende** (por defecto, apagado):
 
 - `src/lib/engine.ts` acepta `Engine = "pi" | "opencode" | "llama"`.
 - `src/main.tsx` importa Pi de forma estática y carga `src/opencode/App.tsx` y `src/llama/App.tsx` con `React.lazy` + `Suspense`; así el chunk de Pi no crece.
-- `components/EngineSwitch.tsx` tiene tres botones. Antes de recargar, el shell activa para el proceso del motor que deja de usarse (`oc_stop` o `llama_stop`).
+- `components/EngineSwitch.tsx` tiene cuatro botones; `mlx` solo aparece si `mlx_available` dice macOS arm64 (o si MLX es el motor activo). Antes de recargar, el shell para el proceso del motor que deja de usarse (`oc_stop`, `llama_stop` o `mlx_stop`).
 - Dev: `npm run tauri-dev-llama` (`VITE_ENGINE=llama tauri dev`). Ojo con la precedencia: la elección guardada en `localStorage` gana a `VITE_ENGINE`; para probar la bandera hace falta `clearEngine()` o un perfil nuevo.
-- Atajo de dev `Ctrl+Shift+E`: ciclo `pi → opencode → llama → pi`.
+- Atajo de dev `Ctrl+Shift+E`: ciclo `pi → opencode → llama → mlx → pi` (mlx entra solo si el equipo lo soporta).
 
 **Reparto**:
 
@@ -164,6 +164,23 @@ La app admite tres motores: **Pi** (por defecto), **opencode** y **llama.cpp**. 
 - **llama.cpp no registra las peticiones HTTP** en el log (solo con `--verbose`), así que el log de `tauri dev` no demuestra que el webview pidió el catálogo. Comprobación útil: `ss -tnp | grep <puerto>` debe mostrar una conexión `ESTAB` de `WebKitNetworkPro…` al puerto del server (es el SSE `/models/sse` de `watchModels`).
 - **Apuntar un GGUF al catálogo sin copiarlo:** un symlink en `~/.local/share/pi-harness/llama/models/` basta; el router lo lista con `source: models_dir`.
 
+## CUARTO MOTOR (MLX, M4 implementada, sin conmutador)
+
+Plan: `docs/plan-catalogo-mlx.md` (**leer antes de tocar `src/mlx/` o `src-tauri/src/mlx*.rs`**). Mac Apple Silicon: `mlx_lm.server` (mlx-lm 0.32.2) en un venv propio de la app; los modelos viven en la **caché estándar de Hugging Face** (`~/.cache/huggingface/hub`), no en el data dir.
+
+- Rust: `catalog.rs`/`mlx.rs` (catálogo `src-tauri/catalog/models.json`, estados de §4.2 devueltos separados: `runtimeState` + `modelState` + `state`), `mlx_install.rs` (uv + venv + `runtime.json`), `mlx_download.rs` (HF por fichero, SHA-256, `verified.json`), `mlx_process.rs` (`mlx_start`/`mlx_stop`/`mlx_status`, barrido de huérfanos, `mlx.pid`), `mlx_sessions.rs` (raíz `mlx/sessions/`, reutiliza las funciones puras de `llama_sessions.rs`).
+- React: `src/mlx/` (`App`, `Sidebar` con catálogo, `EnginePanel`, `lib/{api,adapters,engine,sessions,sampling}.ts`). Mismo reparto que llama: no importa `src/App.tsx`, `src/lib/pi.ts` ni `src/llama/`. QA: `npm run qa-mlx-client` (17 casos, sin servidor).
+- **Sin autenticación**: `mlx_lm.server` no tiene clave. El cliente **no** manda `Authorization`; el server escucha en `127.0.0.1` con `--allowed-origins` explícito (D7).
+- **Handshake ≠ modelo cargado**: `GET /v1/models` responde en cuanto el server escucha (es el health; no hay `/health` ni `/props`). El modelo se carga en el primer chat, así que la UI lo marca tras el primer turno.
+- **`model` de la petición** va con la ruta del snapshot con que arrancó el server (`modelPath`). Otro nombre hace que `mlx_lm.server` cargue otro modelo bajo demanda.
+- **tok/s medido en cliente** (tokens de salida entre el primer y el último delta); el server no da `timings`.
+- **`max_tokens` explícito (4096)**: sin él `mlx_lm.server` aplica 512 y, con razonamiento, el turno acaba en `finish_reason: length` **sin respuesta** (medido en M6). No quitarlo.
+- **Razonamiento con saludos sin cerrar**: con `enable_thinking: true` y «Hola, ¿qué tal?», 8.192 tokens no bastaron (3 min 38 s). RAZONAR SÍ por defecto (D4) puede dejar turnos sin respuesta; la decisión de cambiar el valor por defecto está pendiente.
+- **`start_server(None, …)` no drena stdout/stderr**: solo lo hace con `AppHandle`. Sin ventana el server de Python se cuelga al perder sus pipes. La app siempre pasa `Some(app)`.
+- **Presupuesto de contexto (MOTOR → contexto)**: límite en tokens del historial que se envía (4k–64k o sin límite, por defecto sin límite, en `localStorage` `pi-harness:mlxContextBudget`). Lo aplica `fitToBudget` en `src/mlx/lib/context.ts` recortando los turnos más antiguos. **No limita la memoria del server**: `mlx_lm.server` 0.32.2 no tiene `--max-kv-size`. La estimación es un token cada 3 caracteres y sobrestima ~33 % (medido); el dato exacto es `usage.prompt_tokens`.
+- **Compactar el contexto (panel MOTOR → contexto)**: `mlx_session_compact` añade una línea `compaction` al JSONL y `mlx_session_open` devuelve `compaction: {summary, messagesBefore}`. El hilo no cambia; el modelo recibe el resumen + los turnos posteriores (`src/mlx/lib/context.ts`). Los mensajes reabiertos llevan ids `persisted-N` para saber qué cubre el resumen. El resumen de 4B **añade detalles inventados**: es una ayuda, no una fuente fiable.
+- **M5 integrado**: cuarto botón en `EngineSwitch` (solo con `mlx_available` = macOS arm64), `React.lazy` en `main.tsx`, `Ctrl+Shift+E` de cuatro motores y `npm run tauri-dev-mlx`. Prueba real hecha: el arranque automático con runtime listo, los turnos (con y sin razonamiento) y la parada al cambiar de motor. El cierre normal de la app (⌘Q) para el server (`origen: exit`) sin huérfanos. La ruta del modelo en la petición es obligatoria: con el nombre del repo `mlx_lm.server` recarga (5 s frente a 120 ms).
+
 ## COMMANDS
 | Action | Command |
 |--------|---------|
@@ -186,6 +203,7 @@ La app admite tres motores: **Pi** (por defecto), **opencode** y **llama.cpp**. 
 | Base llama.cpp empaquetada | `npm run fetch-llama-cpp` (`scripts/fetch-llama-cpp.mjs`: base `b12521` → `src-tauri/resources/llama/`; `--backend vulkan|rocm` → data dir) |
 | Run (dev, segundo motor) | `npm run tauri-dev-opencode` (`VITE_ENGINE=opencode tauri dev`; sin compilar el sidecar de Pi) |
 | Run (dev, tercer motor) | `npm run tauri-dev-llama` (`VITE_ENGINE=llama tauri dev`; sin compilar el sidecar de Pi) |
+| Run (dev, cuarto motor) | `npm run tauri-dev-mlx` (`VITE_ENGINE=mlx tauri dev`; solo macOS Apple Silicon) |
 | Build (production, macOS) | `scripts/macos-build.sh` (universal, .app + .dmg); `scripts/macos-build.sh --arm64` o `scripts/macos-arm64-build.sh` (nativo Apple Silicon, ~mitad de tamaño); `TARGET=aarch64-apple-darwin` equivale a `--arm64` |
 | Release: crear | `scripts/release.sh --version X.Y.Z` (o sin `--version` para que pregunte) |
 | Release: adjuntar en la otra plataforma | `git pull && scripts/release.sh --attach` |
