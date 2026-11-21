@@ -332,8 +332,8 @@ function statsOf(s: AgentSession): Record<string, unknown> {
 /**
  * Modelo por defecto de cada proveedor (D-L13 i).
  *
- * COPIA de `defaultModelPerProvider` de pi-coding-agent 1.5.2
- * (`dist/core/model-resolver.js:10`): no se reexporta desde el índice del
+ * COPIA de `defaultModelPerProvider` de pi-coding-agent 1.6.0
+ * (`dist/core/model-resolver.js:9`): no se reexporta desde el índice del
  * paquete y su `exports` solo permite `.` y `./rpc-entry`, así que no se puede
  * importar. Revisar al subir la versión del SDK.
  */
@@ -341,9 +341,9 @@ const DEFAULT_MODEL: Record<string, string> = {
   "amazon-bedrock": "us.anthropic.claude-opus-5-5",
   "ant-ling": "Ring-2.6-1T",
   anthropic: "claude-opus-5-5",
-  openai: "gpt-6.1-sol",
-  azure: "gpt-6.1-sol",
-  "openai-codex": "gpt-6.1-sol",
+  openai: "gpt-6.2-sol",
+  azure: "gpt-6.2-sol",
+  "openai-codex": "gpt-6.2-sol",
   radius: "balanced",
   nvidia: "nvidia/nemotron-3.5-super-vl-120b-a12b",
   deepseek: "deepseek-v4-pro",
