@@ -136,7 +136,7 @@ import {
 } from "./lib/adapters";
 import { listenProcessExit, subscribe, type OcEvent } from "./lib/events";
 
-const EXPECTED_VERSION = "2.2.5";
+const EXPECTED_VERSION = "2.3.2";
 const PAGE_SIZE = 30;
 const MESSAGE_PAGE = 200;
 const DIRECTORY_KEY = "pi-harness:oc-directory";

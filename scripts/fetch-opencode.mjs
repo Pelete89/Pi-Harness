@@ -42,7 +42,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Fijada: el frontend (`src/opencode/lib/*`) se validó contra esta versión. */
-const OPENCODE_VERSION = process.env.OPENCODE_VERSION || "2.2.5";
+const OPENCODE_VERSION = process.env.OPENCODE_VERSION || "2.3.2";
 const BASE = `https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}`;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(ROOT, "src-tauri", "binaries");

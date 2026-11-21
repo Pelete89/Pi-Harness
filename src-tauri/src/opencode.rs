@@ -33,7 +33,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
 
 /// Versión mínima del binario. El frontend contrasta la real con `/api/info` (D-O11).
-const PINNED_VERSION: &str = "2.2.5";
+const PINNED_VERSION: &str = "2.3.2";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 /// Margen para que el servidor cierre por EOF antes de matarlo.
