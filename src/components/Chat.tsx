@@ -1,22 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Paperclip } from "lucide-react";
-import type { BridgeStatus, UiAttachment, UiMessage, UiTextMessage } from "../types";
+import {
+  AlertTriangle,
+  ArrowDown,
+  Check,
+  ChevronRight,
+  Layers,
+  Loader2,
+  Paperclip,
+  Sparkles,
+  User,
+  X,
+} from "lucide-react";
+import type { BridgeStatus, UiAttachment, UiCommandMessage, UiMessage, UiTextMessage, UiToolMessage } from "../types";
 import { countOccurrences, findMatches, haystackOf } from "../lib/search";
 import { fmtSize, splitRefLine } from "../lib/attachments";
+import { toolMeta } from "../lib/toolMeta";
 import Markdown from "./Markdown";
 import SearchBar from "./SearchBar";
 import ThinkingBlock from "./Thinking";
 import ToolCard from "./ToolCard";
 import CommandBlock from "./CommandBlock";
-import { fullDate, hhmm, READ_COLUMN } from "../utils";
+import Highlighted from "./Highlighted";
+import { firstLine, fullDate, hhmm, READ_COLUMN, toolSummary } from "../utils";
 
 /** Margen (px) por debajo del cual se considera que el usuario está al final. */
 const NEAR_BOTTOM_PX = 80;
+
+/** Rachas de esta cantidad de herramientas o más se agrupan (D-V3). */
+const MIN_RUN = 3;
 
 interface Props {
   messages: UiMessage[];
   busy: boolean;
   status: BridgeStatus;
+  /** Error del runtime o del bridge (429, bridge caído…): se pinta al final del hilo (D-V7). */
+  error?: string | null;
   /**
    * Cambia cuando la app quiere forzar el desplazamiento al final: al enviar un
    * prompt propio y al cargar/crear una sesión (aunque el usuario estuviera
@@ -105,10 +123,129 @@ function AttachmentChips({
   );
 }
 
+/** Racha de herramientas y comandos consecutivos que se agrupa en el hilo (D-V3). */
+interface ToolRun {
+  /** Id del primer mensaje: estable mientras el hilo solo crece. */
+  key: string;
+  start: number;
+  indexes: number[];
+}
+
+/**
+ * Rachas de `tool`/`command` de `MIN_RUN` o más mensajes consecutivos.
+ * `runOf[i]` es el índice de la racha del mensaje `i`, o `null` si va suelto.
+ */
+function buildRuns(messages: UiMessage[]): { runs: ToolRun[]; runOf: (number | null)[] } {
+  const runs: ToolRun[] = [];
+  const runOf: (number | null)[] = new Array(messages.length).fill(null);
+  let start = -1;
+
+  const flush = (end: number) => {
+    if (start >= 0 && end - start >= MIN_RUN) {
+      const runIndex = runs.length;
+      const indexes: number[] = [];
+      for (let i = start; i < end; i++) {
+        indexes.push(i);
+        runOf[i] = runIndex;
+      }
+      runs.push({ key: messages[start].id, start, indexes });
+    }
+    start = -1;
+  };
+
+  for (let i = 0; i < messages.length; i++) {
+    const kind = messages[i].kind;
+    if (kind === "tool" || kind === "command") {
+      if (start < 0) start = i;
+    } else {
+      flush(i);
+    }
+  }
+  flush(messages.length);
+  return { runs, runOf };
+}
+
+/** Herramienta o comando en ejecución: con uno dentro, el grupo se expande solo. */
+function isExecuting(m: UiMessage): boolean {
+  if (m.kind === "tool") return m.status === "running" || m.status === "streaming";
+  if (m.kind === "command") return m.status === "running";
+  return false;
+}
+
+/**
+ * Fila resumen de una herramienta dentro de un grupo colapsado: una línea por
+ * herramienta (icono de categoría, nombre, preview). Conserva su `data-msg-id`,
+ * así la búsqueda (N2) sigue saltando aunque el grupo esté plegado.
+ */
+function RunRow({
+  message,
+  query,
+  flash,
+  onOpen,
+}: {
+  message: UiToolMessage | UiCommandMessage;
+  query: string;
+  flash: boolean;
+  onOpen: () => void;
+}) {
+  const isTool = message.kind === "tool";
+  const meta = toolMeta(isTool ? message.name : "shell");
+  const Icon = meta.icon;
+  const error = message.status === "error";
+  const streaming = isTool && message.status === "streaming";
+  const running = message.status === "running";
+  const preview = isTool
+    ? message.result
+      ? firstLine(message.result)
+      : toolSummary(message.name, message.args)
+    : message.command;
+  const label = isTool ? message.name || "herramienta" : "shell";
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title="Ver la herramienta"
+      data-msg-id={message.id}
+      className={`flex w-full items-center gap-2 rounded py-1 text-left transition hover:bg-zinc-800/30 ${
+        flash ? "ring-1 ring-amber-500/60" : ""
+      }`}
+    >
+      <Icon size={12} className={`shrink-0 ${meta.color}`} />
+      {running ? (
+        <Loader2
+          size={12}
+          className={`shrink-0 animate-spin ${streaming ? "text-zinc-500" : "text-amber-400"}`}
+        />
+      ) : error ? (
+        <X size={12} className="shrink-0 text-red-400" />
+      ) : (
+        <Check size={12} className="shrink-0 text-emerald-500" />
+      )}
+      <span
+        className={`shrink-0 font-mono text-[0.75rem] tracking-wide ${
+          error ? "text-red-400" : running ? "text-amber-400" : "text-zinc-300"
+        }`}
+      >
+        <Highlighted text={label} query={query} />
+      </span>
+      <span className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-zinc-500">
+        <Highlighted text={preview} query={query} />
+      </span>
+      {isTool && message.durationMs != null && (
+        <span className="shrink-0 font-mono text-[0.6875rem] text-zinc-600">
+          {(message.durationMs / 1000).toFixed(1)}s
+        </span>
+      )}
+    </button>
+  );
+}
+
 export default function Chat({
   messages,
   busy,
   status,
+  error = null,
   pinRequest = 0,
   searchRequest = 0,
   assistantLabel = "PI",
@@ -139,6 +276,37 @@ export default function Chat({
     const m = messages.find((x) => x.id === focusId);
     return m ? countOccurrences(haystackOf(m), query) : 0;
   }, [focusId, messages, query]);
+
+  // ---- Rachas de herramientas (D-V3) y turnos (D-V2) ----
+  /** Grupos abiertos por el usuario; lo que no está aquí se decide por estado. */
+  const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
+  /** Herramienta abierta desde un grupo plegado: al expandir se muestra su cuerpo. */
+  const [openItemId, setOpenItemId] = useState<string | null>(null);
+
+  const { runs, runOf } = useMemo(() => buildRuns(messages), [messages]);
+
+  /** Turnos: primer mensaje de cada racha de rol (las tools no llevan cabecera propia). */
+  const turnStart = useMemo(() => {
+    const out: boolean[] = [];
+    let lastRole: string | null = null;
+    for (const m of messages) {
+      if (m.kind !== "text") {
+        out.push(false);
+        continue;
+      }
+      out.push(lastRole !== m.role);
+      lastRole = m.role;
+    }
+    return out;
+  }, [messages]);
+
+  /** Con una ejecución dentro, o con la búsqueda encima, el grupo va abierto. */
+  const runExpanded = (run: ToolRun): boolean => {
+    if (focusId && run.indexes.some((j) => messages[j].id === focusId)) return true;
+    const saved = openRuns[run.key];
+    if (saved != null) return saved;
+    return run.indexes.some((j) => isExecuting(messages[j]));
+  };
 
   const scrollToEnd = useCallback((behavior: ScrollBehavior) => {
     const el = scrollRef.current;
@@ -254,7 +422,7 @@ export default function Chat({
         />
       )}
       <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto overscroll-contain">
-        {messages.length === 0 && (
+        {messages.length === 0 && !busy && (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-zinc-600">
             <span className="font-mono text-5xl text-zinc-800">π</span>
             <span className="font-mono text-xs tracking-[0.3em]">
@@ -263,92 +431,208 @@ export default function Chat({
           </div>
         )}
 
-        {messages.length > 0 && (
+        {(messages.length > 0 || busy) && (
           <div className={`mx-auto flex w-full flex-col gap-6 px-6 py-6 ${READ_COLUMN}`}>
-            {messages.map((m) => {
-              if (m.kind === "command") {
+            {messages.map((m, i) => {
+              const runIndex = runOf[i];
+              if (runIndex != null) {
+                const run = runs[runIndex];
+                // El bloque de la racha se pinta una sola vez, en su primer miembro.
+                if (i !== run.start) return null;
+                const expandedRun = runExpanded(run);
+                // Recuento en vivo: lo terminado no se mezcla con lo que aún ejecuta.
+                let ok = 0;
+                let failed = 0;
+                let going = 0;
+                for (const j of run.indexes) {
+                  const x = messages[j];
+                  if (x.kind === "text") continue;
+                  if (x.status === "error") failed += 1;
+                  else if (x.status === "done") ok += 1;
+                  else going += 1;
+                }
+                const total = run.indexes.length;
                 return (
-                  <div
-                    key={m.id}
-                    data-msg-id={m.id}
-                    className={`border-l-2 pl-4 pr-3 transition-shadow ${
-                      flashId === m.id
-                        ? "rounded-sm border-amber-500 ring-1 ring-amber-500/60"
-                        : "border-amber-500/30"
-                    }`}
-                  >
-                    <CommandBlock command={m} highlight={m.id === focusId ? query : ""} />
+                  <div key={run.key} className="my-1">
+                    <button
+                      type="button"
+                      onClick={() => setOpenRuns((prev) => ({ ...prev, [run.key]: !expandedRun }))}
+                      title={expandedRun ? "Plegar la racha" : "Expandir la racha"}
+                      className="flex w-full items-center gap-2 rounded py-1 text-left transition hover:bg-zinc-800/30"
+                    >
+                      <Layers size={12} className="shrink-0 text-zinc-500" />
+                      <span className="font-mono text-[0.75rem] tracking-widest text-zinc-300">
+                        {total} herramientas
+                      </span>
+                      {ok > 0 && (
+                        <span className="font-mono text-[0.6875rem] text-emerald-300">{ok} ok</span>
+                      )}
+                      {failed > 0 && (
+                        <span className="font-mono text-[0.6875rem] text-red-400">{failed} fallos</span>
+                      )}
+                      {going > 0 && (
+                        <span className="font-mono text-[0.6875rem] text-amber-400">{going} en curso</span>
+                      )}
+                      <ChevronRight
+                        size={12}
+                        className={`ml-auto shrink-0 text-zinc-600 transition-transform ${
+                          expandedRun ? "rotate-90" : ""
+                        }`}
+                      />
+                    </button>
+                    {/* Rail: la racha se lee como secuencia, no como lista suelta. */}
+                    <div className="ml-1 border-l border-zinc-800 pl-3">
+                      {expandedRun
+                        ? run.indexes.map((j) => {
+                            const x = messages[j];
+                            return (
+                              <div
+                                key={x.id}
+                                data-msg-id={x.id}
+                                className={flashId === x.id ? "rounded-sm ring-1 ring-amber-500/60" : ""}
+                              >
+                                {x.kind === "tool" ? (
+                                  <ToolCard
+                                    tool={x}
+                                    highlight={x.id === focusId ? query : ""}
+                                    onOpenFile={onOpenFile}
+                                    bodyOpen={openItemId === x.id}
+                                  />
+                                ) : x.kind === "command" ? (
+                                  <CommandBlock
+                                    command={x}
+                                    highlight={x.id === focusId ? query : ""}
+                                    bodyOpen={openItemId === x.id}
+                                  />
+                                ) : null}
+                              </div>
+                            );
+                          })
+                        : run.indexes.map((j) => {
+                            const x = messages[j];
+                            if (x.kind === "text") return null;
+                            return (
+                              <RunRow
+                                key={x.id}
+                                message={x}
+                                query={x.id === focusId ? query : ""}
+                                flash={flashId === x.id}
+                                onOpen={() => {
+                                  setOpenRuns((prev) => ({ ...prev, [run.key]: true }));
+                                  setOpenItemId(x.id);
+                                }}
+                              />
+                            );
+                          })}
+                    </div>
                   </div>
                 );
               }
-              if (m.kind === "tool") {
+
+              // Racha suelta (1-2 herramientas): se pinta individual, como hoy.
+              if (m.kind === "command" || m.kind === "tool") {
                 return (
                   <div
                     key={m.id}
                     data-msg-id={m.id}
-                    className={`border-l-2 pl-4 pr-3 transition-shadow ${
-                      flashId === m.id
-                        ? "rounded-sm border-amber-500 ring-1 ring-amber-500/60"
-                        : "border-amber-500/30"
+                    className={`transition-shadow ${
+                      flashId === m.id ? "rounded-sm ring-1 ring-amber-500/60" : ""
                     }`}
                   >
-                    <ToolCard
-                      tool={m}
-                      highlight={m.id === focusId ? query : ""}
-                      onOpenFile={onOpenFile}
-                    />
+                    {m.kind === "command" ? (
+                      <CommandBlock command={m} highlight={m.id === focusId ? query : ""} />
+                    ) : (
+                      <ToolCard tool={m} highlight={m.id === focusId ? query : ""} onOpenFile={onOpenFile} />
+                    )}
                   </div>
                 );
               }
               const fromUser = m.role === "user";
               return (
-                <div
-                  key={m.id}
-                  data-msg-id={m.id}
-                  className={`border-l-2 py-2 pl-4 pr-3 transition-shadow ${
-                    flashId === m.id ? "rounded-sm ring-1 ring-amber-500/60" : ""
-                  } ${fromUser ? "border-zinc-700 bg-zinc-800/40" : "border-amber-500/70"}`}
-                >
-                  <div className="mb-1.5 flex items-center gap-2 font-mono text-[0.75rem] tracking-widest">
-                    {fromUser ? (
-                      <span className="text-zinc-400">OPERADOR</span>
-                    ) : (
-                      <span className="text-amber-500">{assistantLabel}</span>
-                    )}
-                    {m.streaming && busy && (
-                      <span className="font-mono text-[0.6875rem] tracking-normal text-zinc-600">
-                        streaming…
+                <div key={m.id} data-msg-id={m.id}>
+                  {/* Cabecera una sola vez por turno (D-V2). */}
+                  {turnStart[i] && (
+                    <div className="mb-1.5 flex items-center gap-2 font-mono text-[0.75rem] tracking-widest">
+                      {fromUser ? (
+                        <User size={12} className="shrink-0 text-zinc-400" />
+                      ) : (
+                        <Sparkles size={12} className="shrink-0 text-amber-500" />
+                      )}
+                      <span className={fromUser ? "text-zinc-400" : "text-amber-500"}>
+                        {fromUser ? "OPERADOR" : assistantLabel}
                       </span>
-                    )}
-                    {m.at != null && (
-                      <span
-                        title={fullDate(m.at)}
-                        className="ml-auto font-mono text-[0.6875rem] tracking-normal text-zinc-600"
-                      >
-                        {hhmm(m.at)}
-                      </span>
-                    )}
-                  </div>
-                  {fromUser && m.attachments?.length && (
-                    <AttachmentChips items={m.attachments} onOpenFile={onOpenFile} />
+                      {m.streaming && busy && (
+                        <span className="font-mono text-[0.6875rem] tracking-normal text-zinc-600">
+                          streaming…
+                        </span>
+                      )}
+                      {m.at != null && (
+                        <span
+                          title={fullDate(m.at)}
+                          className="ml-auto font-mono text-[0.6875rem] tracking-normal text-zinc-600"
+                        >
+                          {hhmm(m.at)}
+                        </span>
+                      )}
+                    </div>
                   )}
-                  {m.thinking?.trim() && (
-                    <ThinkingBlock
-                      text={m.thinking}
-                      active={Boolean(m.streaming && !m.text)}
-                      highlight={m.id === focusId ? query : ""}
-                    />
-                  )}
-                  <div className="text-sm leading-relaxed text-zinc-200">
-                    <Markdown
-                      text={shownText(m)}
-                      highlight={m.id === focusId && query ? query : ""}
-                    />
-                    {m.streaming && m.text && <span className="cursor-blink" />}
+                  {/* Usuario en burbuja (D-V1); el asistente, texto sobre el fondo (A3). */}
+                  <div
+                    className={`transition-shadow ${
+                      fromUser
+                        ? `max-w-[92%] rounded-2xl rounded-br-md border border-zinc-700/50 bg-zinc-800/60 px-4 py-2.5 ${
+                            flashId === m.id ? "ring-1 ring-amber-500/60" : ""
+                          }`
+                        : flashId === m.id
+                          ? "rounded-lg ring-1 ring-amber-500/60"
+                          : ""
+                    }`}
+                  >
+                    {fromUser && m.attachments?.length && (
+                      <AttachmentChips items={m.attachments} onOpenFile={onOpenFile} />
+                    )}
+                    {m.thinking?.trim() && (
+                      <ThinkingBlock
+                        text={m.thinking}
+                        active={Boolean(m.streaming && !m.text)}
+                        startedAt={m.at}
+                        highlight={m.id === focusId ? query : ""}
+                      />
+                    )}
+                    <div className="text-sm leading-relaxed text-zinc-200">
+                      <Markdown
+                        text={shownText(m)}
+                        highlight={m.id === focusId && query ? query : ""}
+                      />
+                      {m.streaming && m.text && <span className="cursor-blink" />}
+                    </div>
                   </div>
                 </div>
               );
             })}
+
+            {/* "pensando…" antes del primer token (V8). */}
+            {busy && !messages.some((m) => m.kind === "text" && m.streaming) && (
+              <div className="flex items-center gap-2 font-mono text-[0.75rem] tracking-widest text-amber-500/80">
+                <Sparkles size={12} className="shrink-0 text-amber-500" />
+                pensando
+                <span className="pi-dots">
+                  <span>.</span>
+                  <span>.</span>
+                  <span>.</span>
+                </span>
+              </div>
+            )}
+
+            {/* Error del runtime o del bridge, en el hilo (D-V7). */}
+            {error && (
+              <div className="flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0 text-red-400" />
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-red-300">
+                  {error}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>

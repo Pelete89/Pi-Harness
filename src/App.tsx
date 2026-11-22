@@ -919,6 +919,7 @@ export default function App() {
               status={status}
               pinRequest={pinRequest}
               searchRequest={searchRequest}
+              error={error}
               onOpenFile={openInFiles}
             />
             <TerminalPanel

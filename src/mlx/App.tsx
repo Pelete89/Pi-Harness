@@ -1024,6 +1024,7 @@ export default function MlxApp() {
           status={status}
           pinRequest={pinRequest}
           assistantLabel="MLX"
+          error={error}
         />
 
         <div className="shrink-0 border-t border-zinc-800 px-4 py-3">

@@ -1246,6 +1246,7 @@ export default function LlamaApp() {
         status={status}
         pinRequest={pinRequest}
         assistantLabel="LLAMA"
+        error={error}
       />
 
       <div className="shrink-0 border-t border-zinc-800 px-4 py-3">

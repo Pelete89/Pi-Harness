@@ -1627,6 +1627,7 @@ export default function OpenCodeApp() {
                 pinRequest={pinRequest}
                 searchRequest={searchRequest}
                 assistantLabel="OPENCODE"
+                error={error}
                 onOpenFile={openInFiles}
               />
               <PtyPanel

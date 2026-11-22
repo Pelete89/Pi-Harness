@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { Check, ChevronRight, Loader2, X } from "lucide-react";
+import { Check, ChevronRight, Loader2, Terminal, X } from "lucide-react";
 import type { UiCommandMessage } from "../types";
 import { fullDate, hhmm } from "../utils";
 import Highlighted from "./Highlighted";
 
-/** Recorta a N líneas un preview colapsado para que una salida enorme no el layout. */
+/** Recorta a N líneas un preview colapsado para que una salida enorme no rompa el layout. */
 const MAX_PREVIEW_LINES = 20;
 
 function clipLines(text: string, max: number): { body: string; cut: boolean } {
@@ -17,14 +17,16 @@ interface Props {
   command: UiCommandMessage;
   /** Coincidencia de la búsqueda: se marca y obliga a desplegar el bloque. */
   highlight?: string;
+  /** El grupo del hilo fuerza el cuerpo abierto (B2). */
+  bodyOpen?: boolean;
 }
 
 /**
- * Bloque de una ejecución de comando directo (`! comando`) dentro del hilo.
- * Cabecera siempre visible (estado, comando, código de salida); la salida se
- * despliega a demanda. Estilo acorde al de las tarjetas de herramienta.
+ * Bloque de una ejecución de comando directo (`! comando`) dentro del hilo:
+ * lectura de terminal (fondo más oscuro, prompt `$` ámbar) con el código de
+ * salida **siempre visible** (D-V9).
  */
-export default function CommandBlock({ command, highlight = "" }: Props) {
+export default function CommandBlock({ command, highlight = "", bodyOpen = false }: Props) {
   const [open, setOpen] = useState(false);
   const running = command.status === "running";
   const done = command.status === "done";
@@ -33,12 +35,26 @@ export default function CommandBlock({ command, highlight = "" }: Props) {
   const output = command.output ?? "";
   const hasOutput = output.length > 0;
   const searching = highlight.trim().length > 0;
-  const expanded = searching || open;
+  const expanded = searching || open || bodyOpen;
   const { body: preview, cut } = clipLines(output, MAX_PREVIEW_LINES);
+
+  // Chip de salida: el código se pinta siempre que exista, no solo con 0 (V10).
+  const chip = running
+    ? { text: "ejecutando…", className: "text-zinc-600" }
+    : command.cancelled
+      ? { text: "cancelado", className: "text-zinc-500" }
+      : command.exitCode != null
+        ? {
+            text: `exit ${command.exitCode}`,
+            className: command.exitCode === 0 ? "text-emerald-300" : "text-red-400",
+          }
+        : error
+          ? { text: "exit ?", className: "text-red-400" }
+          : null;
 
   return (
     <div
-      className={`my-1 overflow-hidden rounded border bg-zinc-900/30 ${
+      className={`my-1 overflow-hidden rounded border bg-zinc-950/60 ${
         error ? "border-red-500/40" : "border-zinc-800"
       }`}
     >
@@ -48,33 +64,23 @@ export default function CommandBlock({ command, highlight = "" }: Props) {
           hasOutput ? "hover:bg-zinc-800/40" : "cursor-default"
         }`}
       >
+        <Terminal size={12} className="shrink-0 text-amber-400" />
         {running ? (
           <Loader2 size={12} className="shrink-0 animate-spin text-amber-400" />
         ) : error ? (
           <X size={12} className="shrink-0 text-red-400" />
-        ) : (
+        ) : done ? (
           <Check size={12} className="shrink-0 text-emerald-500" />
-        )}
+        ) : null}
         <span className="shrink-0 font-mono text-[0.6875rem] uppercase tracking-widest text-zinc-600">
           shell
         </span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-zinc-300">
-          <Highlighted text={`> ${command.command}`} query={highlight} />
+        <span className="min-w-0 flex-1 truncate font-mono text-[0.75rem]">
+          <span className="select-none text-amber-500">$ </span>
+          <Highlighted text={command.command} query={highlight} />
         </span>
-        {running && (
-          <span className="shrink-0 font-mono text-[0.6875rem] tracking-normal text-zinc-600">
-            ejecutando…
-          </span>
-        )}
-        {done && command.exitCode === 0 && (
-          <span className="shrink-0 font-mono text-[0.6875rem] text-emerald-500">
-            exit {command.exitCode}
-          </span>
-        )}
-        {error && (
-          <span className="shrink-0 font-mono text-[0.6875rem] text-red-400">
-            {command.cancelled ? "cancelado" : `exit ${command.exitCode ?? "?"}`}
-          </span>
+        {chip && (
+          <span className={`shrink-0 font-mono text-[0.6875rem] ${chip.className}`}>{chip.text}</span>
         )}
         {command.at != null && (
           <span
@@ -94,7 +100,11 @@ export default function CommandBlock({ command, highlight = "" }: Props) {
 
       {expanded && hasOutput && (
         <div className="border-t border-zinc-800/70 px-3 py-2">
-          <pre className="max-h-80 overflow-auto rounded bg-zinc-950/60 p-2 font-mono text-[0.75rem] leading-relaxed text-zinc-400">
+          <pre
+            className={`max-h-80 overflow-auto rounded bg-zinc-950/60 p-2 font-mono text-[0.75rem] leading-relaxed ${
+              error ? "text-red-300" : "text-zinc-400"
+            }`}
+          >
             <Highlighted text={preview} query={highlight} />
           </pre>
           {cut && (

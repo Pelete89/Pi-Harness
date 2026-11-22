@@ -66,6 +66,11 @@ export function fullDate(at: number): string {
   return new Date(at).toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** Primera línea de un texto (preview de cabecera, D-V10). */
+export function firstLine(text: string): string {
+  return text.split("\n")[0] ?? "";
+}
+
 /** Resumen corto de los args de una herramienta, para el panel de estado. */
 export function toolSummary(name: string, args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>;
