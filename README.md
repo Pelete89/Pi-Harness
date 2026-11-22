@@ -57,6 +57,14 @@ la cabecera del sidebar.
   prompt para que el agente la lea con `read`). Las miniaturas siguen en el hilo al reabrir la sesión
   (con tope acumulado de 10 MiB; si se excede, `[imagen no cargada]`). El modelo sin modalidad `image`
   bloquea las imágenes con aviso; `! comando` no admite adjuntos.
+- **Catálogo de modelos** (los dos motores): el selector del sidebar lleva un botón **REFRESCAR**
+  que vuelve a consultar el catálogo. En Pi va por el comando nuevo `refresh_models` del sidecar
+  (tope de 15 s, cancelable; recálculo de los niveles de thinking; si el modelo activo desaparece,
+  **se avisa sin cambiarlo**). En opencode vuelve a llamar a `GET /api/model`, y además los eventos
+  `credential.updated`, `credential.switched` e `integration.updated` del servidor lo refrescan solos
+  con **debounce de 400 ms**. Medido: el servidor de opencode **no** cachea el catálogo, así que un
+  cambio en `opencode.json` se ve sin reiniciar nada. QA: `npm run qa-bridge-refresh` (driver del
+  sidecar con `HOME` temporal y sin red).
 - **Estado del runtime**: modelo activo, nivel de thinking, ID de sesión, busy/idle.
 - **Segundo motor: opencode** (conmutador `pi | opencode` bajo el título): chat propio con
   streaming SSE, permisos, cola/steer, **modelos gratis** de OpenCode Zen, variantes
@@ -119,7 +127,7 @@ la cabecera del sidebar.
 
 | Dirección | Comandos / eventos |
 |-----------|--------------------|
-| stdin → sidecar | `init{workspace,mode}` · `new_session{workspace}` · `open_session{path,cwd}` · `prompt{text,behavior?:"steer"\|"followUp"}` · `abort` · `list_sessions{workspace}` · `list_models` · `set_model{provider,id}` · `get_thinking` · `set_thinking{level}` · `list_projects` · `get_stats` · `shutdown` |
+| stdin → sidecar | `init{workspace,mode}` · `new_session{workspace}` · `open_session{path,cwd}` · `prompt{text,behavior?:"steer"\|"followUp"}` · `abort` · `list_sessions{workspace}` · `list_models` · `refresh_models{providers?,timeoutMs?}` (refresco del catálogo) · `set_model{provider,id}` · `get_thinking` · `set_thinking{level}` · `list_projects` · `get_stats` · `shutdown` |
 | sidecar → stdout | `ready{sessionId,sessionFile,model,thinkingLevel,tools,transcript,stats}` · `status{state:"busy"\|"idle"}` · `text_delta` · `thinking_delta` · `message_end` · `tool_start`/`tool_update`/`tool_end` · `sessions{sessions[]}` · `projects{home,projects[]}` · `models{current,models[]}` · `model_changed` · `thinking_state{level,available[]}` · `stats{tokens,cost,contextUsage}` · `error{message}` |
 | Rust → frontend | `bridge_exited` (además de reemitir cada línea de stdout como `pi://event`) |
 
