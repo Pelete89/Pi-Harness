@@ -52,6 +52,7 @@ cargo run --example {sessions,tools,detect,catalog,mlx_*}_check
 | V12 | `--list-devices` y preferencia por GPU en una máquina con **dos GPUs** (la preferencia por `pciId` debe escribirse solo en la GPU confirmada por PROBAR) | llama | `plan-llama-cpp.md` §13 punto 27, D-L30 | **Linux** con dos GPUs | **P2** |
 | V13 | `tool_calls` de MLX **en turnos de varios pasos** (M0 midió solo el parseo) | MLX | `m0-mlx-resultados.md` punto 6, `plan-catalogo-mlx.md` §12 | **macOS** | **P2** |
 | V14 | Copiar al portapapeles en WebKitGTK (necesita **clic real**; `.click()` programático no copia) | Pi + opencode | `AGENTS.md` (NOTES) | **Linux** | **P2** |
+| V16 | Capturas del motor llama con las tres funciones nuevas: sección **arranque** (vacío → «lo decide el server», `-c` + `-np` y el `n_ctx` efectivo, el aviso «se aplican al REINICIAR», `escrito:` vs `aplicado en este arranque:`), el **catálogo** con `source` y BORRAR solo en caché + `ConfirmDialog`, y la **FICHA** a 1280 px. En los dos temas. Se hace en la máquina de builds con `VITE_ENGINE=llama` y un GGUF enlazado | llama | `plan-llama-cpp.md` §17 (F8, F10, F11) | **macOS o Linux**, `VITE_ENGINE=llama` + `FICHA`/`MOTOR` | **P2** |
 | V15 | **Soft-wrap**: pasar la lista de verificación del plan (URL de `curl` de 200+ caracteres, path largo, indentación de `for`/`if`, línea vacía, bloque en línea, `Ctrl+F` sobre el bloque, copiar el texto original, JS/Python/JSON/Rust/diff) en **los cuatro motores**, con `src/DevSoftWrap.tsx` temporal y **captura de la ventana** en los dos temas. El **código está desde `c676c42`** (2026-11-11): solo falta la prueba | compartido | `plan-soft-wrap-bash.md` §VERIFICACIÓN | **Linux** (capturas de la ventana) | **P2** |
 
 ---
@@ -166,7 +167,7 @@ Verificado por grep en `src/App.tsx`, `src/opencode`, `src/llama`, `src/mlx`.
 
 1. ~~**C1–C6**~~ — **hecho el 2026-11-22** (Fase 1). ~~**F2**~~ — estaba hecho desde el 2026-11-11; queda **V15**.
 2. **V1, V3, V9, V14, V15** en Linux con capturas de la ventana: cierran la mayor parte de la incertidumbre visual.
-3. **F11 y F10** (borrado de modelos y ficha de sesión en llama) y **F8** (flags de arranque): son los huecos que más se notan al usar el tercer motor.
+3. ~~**F11, F10 (llama) y F8**~~ — **hecho el 2026-11-23** (Fase 2). Queda la prueba visual (**V16**) y **F10 en MLX**.
 4. **F9** (reparto entre dos GPU) — el motivo de la carpeta `prueba-Dual-gpu`; exige **V12** primero, para saber qué ven `--list-devices` en la máquina con dos tarjetas.
 5. **F1** (N3, editar/reenviar), la única función de producto que quedó sin empezar.
 6. **F3** (tests de frontend), que es lo que protege todo lo demás.
