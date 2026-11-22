@@ -16,7 +16,8 @@
  * payload está en `data`, no en la raíz.
  */
 
-import type { UiCommandMessage, UiMessage, UiTextMessage, UiToolMessage } from "../../types";
+import type { UiAttachment, UiCommandMessage, UiMessage, UiTextMessage, UiToolMessage } from "../../types";
+import { dataUrlBytes, nameFromPath } from "../../lib/attachmentsRefs.ts";
 import type { OcEvent } from "./events";
 import type { OcMessage } from "./sessions";
 
@@ -65,6 +66,8 @@ interface OcAssistantMessage extends OcBase {
 
 interface OcUserMessage extends OcBase {
   text?: string;
+  /** Adjuntos del prompt (D-A1): `data:` para imágenes, `file://` o ruta para lo demás. */
+  files?: unknown[];
 }
 
 interface OcShellMessage extends OcBase {
@@ -137,12 +140,22 @@ export function isStreamEvent(type: string): boolean {
 // Conversión de mensajes
 // ---------------------------------------------------------------------------
 
+/** URI con percent-encoding → ruta. Si el servidor manda un `%` suelto, se deja tal cual. */
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function textMessage(
   id: string,
   role: "user" | "assistant",
   text: string,
   at?: number,
   thinking?: string,
+  attachments?: UiAttachment[],
 ): UiTextMessage {
   return {
     kind: "text",
@@ -151,7 +164,36 @@ function textMessage(
     text,
     ...(thinking ? { thinking } : {}),
     ...(at ? { at } : {}),
+    ...(attachments && attachments.length ? { attachments } : {}),
   };
+}
+
+/**
+ * `files` del mensaje de usuario → chips (D-A1). El servidor puede devolver cada
+ * adjunto como string (`data:…`, `file://…` o ruta) u objeto con `uri`/`url`/`path`;
+ * se aceptan las dos formas porque el shape no está garantizado en la API.
+ * Una imagen sin base64 (solo la ruta) queda como referencia: no se inventa la miniatura.
+ */
+export function attachmentsFromOc(files: unknown[]): UiAttachment[] {
+  const out: UiAttachment[] = [];
+  for (const raw of files) {
+    if (!raw) continue;
+    const item = typeof raw === "string" ? { uri: raw } : (raw as Record<string, unknown>);
+    const uri = String(item.uri ?? item.url ?? item.path ?? "");
+    if (!uri) continue;
+    if (uri.startsWith("data:")) {
+      const comma = uri.indexOf(",");
+      // Cabecera del data: URL: `image/png` (puede llevar `;base64` detrás).
+      const mime = (uri.slice(5, comma).split(";")[0] || "image/png");
+      const name = String(item.name ?? "") || "imagen";
+      out.push({ kind: "image", name, mime, dataUrl: uri, size: dataUrlBytes(uri) });
+      continue;
+    }
+    const path = uri.startsWith("file://") ? safeDecodeURIComponent(uri.slice(7)) : uri;
+    const size = typeof item.size === "number" ? item.size : 0;
+    out.push({ kind: "file", name: String(item.name ?? "") || nameFromPath(path), path, size });
+  }
+  return out;
 }
 
 function partsOf(message: OcAssistantMessage): OcPart[] {
@@ -289,8 +331,11 @@ export function toUiMessages(list: OcMessage[]): UiMessage[] {
     switch (raw.type) {
       case "user": {
         const message = raw as OcUserMessage;
-        if (typeof message.text === "string" && message.text.length > 0) {
-          out.push(textMessage(message.id, "user", message.text, message.time?.created));
+        const attachments = attachmentsFromOc(message.files ?? []);
+        const text = typeof message.text === "string" ? message.text : "";
+        // D-A8: un mensaje puede ser solo adjunto, así que se pinta aunque no haya texto.
+        if (text.length > 0 || attachments.length > 0) {
+          out.push(textMessage(message.id, "user", text, message.time?.created, undefined, attachments));
         }
         break;
       }

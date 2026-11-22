@@ -22,10 +22,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw, RotateCcw, Shield, Square } from "lucide-react";
 import ConfirmDialog from "../components/ConfirmDialog";
+import DragDropOverlay from "../components/DragDropOverlay";
 import OptionsMenu from "../components/OptionsMenu";
 import SessionHeader from "../components/SessionHeader";
 import FilesPanel, { type FilesHandle } from "../components/FilesPanel";
 import SettingsDialog from "./SettingsDialog";
+import { useDragDropAttachments } from "../hooks/useDragDropAttachments";
 import { exportJson, exportMarkdown, suggestedFileName } from "../lib/export";
 import { copyToClipboard } from "../utils";
 import {
@@ -37,8 +39,9 @@ import {
   saveSidebarWidth,
 } from "../lib/prefs";
 import { readEngine, saveEngine, type Engine } from "../lib/engine";
-import { inTauri, pickFolder, saveText } from "../lib/platform";
-import type { EngineStatus, SessionStatsPayload, UiMessage, UiTextMessage } from "../types";
+import { attachmentRefLine, attachmentsFromPaths, filesToOc, markerText } from "../lib/attachments";
+import { inTauri, pickFiles, pickFolder, saveText } from "../lib/platform";
+import type { EngineStatus, SessionStatsPayload, UiAttachment, UiMessage, UiTextMessage } from "../types";
 import Chat from "../components/Chat";
 import Composer from "./Composer";
 import SessionInfoPanel from "./SessionInfoPanel";
@@ -276,6 +279,8 @@ export default function OpenCodeApp() {
   const [delivery, setDelivery] = useState<OcDelivery>("steer");
   const [queued, setQueued] = useState<{ id: string; text: string }[]>([]);
   const [sending, setSending] = useState(false);
+  /** Adjuntos del compositor (D-A1): imágenes inline y ficheros por referencia. */
+  const [attachments, setAttachments] = useState<UiAttachment[]>([]);
   const [font, setFont] = useState(loadFont);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchRequest, setSearchRequest] = useState(0);
@@ -353,6 +358,41 @@ export default function OpenCodeApp() {
     setInfoOpen(false);
     filesRef.current?.openFile(path);
   };
+
+  /** D-A3: la modalidad `image` del modelo activo; la referencia siempre está permitida. */
+  const acceptsImages = Boolean(activeModel?.capabilities?.input?.includes("image"));
+  const acceptsImagesRef = useRef(acceptsImages);
+  acceptsImagesRef.current = acceptsImages;
+
+  /** Pipeline común del botón ✛ y del arrastre (D-A9): rutas → descriptor en Rust → chips. */
+  const addPaths = useCallback(async (paths: string[]) => {
+    if (!paths.length) return;
+    try {
+      const added = await attachmentsFromPaths(paths);
+      const images = added.filter((a) => a.kind === "image");
+      if (images.length && !acceptsImagesRef.current) {
+        setError("El modelo actual no admite imágenes (modalidad image)");
+        return;
+      }
+      setAttachments((prev) => [...prev, ...added]);
+      setError(null);
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    }
+  }, []);
+
+  /** Selector nativo multi-fichero (el mismo que usa `pickFolder`). */
+  const pickAttachments = useCallback(async () => {
+    try {
+      const paths = await pickFiles(filesRoot || directory || undefined);
+      await addPaths(paths);
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    }
+  }, [addPaths, directory, filesRoot]);
+
+  /** Arrastre nativo de Tauri (D-A9); sin overlay cuando hay un modal abierto. */
+  const dragging = useDragDropAttachments(addPaths, settingsOpen);
 
   /** Ejecuta una acción salvo que haya archivos sin guardar; entonces pide confirmación. */
   const guardEditor = useCallback((run: () => void, label: string) => {
@@ -560,6 +600,8 @@ export default function OpenCodeApp() {
       sessionRef.current = next;
       setSession(next);
       setQueued([]);
+      // La bandeja es de la sesión: si no, quedarían adjuntos de otra.
+      setAttachments([]);
       setForms([]);
       setPtyOpen(false);
       replaceMessages([]);
@@ -931,6 +973,7 @@ export default function OpenCodeApp() {
       sessionRef.current = created;
       setSession(created);
       replaceMessages([]);
+      setAttachments([]);
       showNotice("SESIÓN CREADA");
     } catch (cause) {
       setError(String((cause as Error)?.message ?? cause));
@@ -966,6 +1009,8 @@ export default function OpenCodeApp() {
     setSession(null);
     sessionRef.current = null;
     setQueued([]);
+    // Los adjuntos también son del proyecto: si no, quedarían del anterior.
+    setAttachments([]);
     replaceMessages([]);
     setSearch("");
   }, [replaceMessages]);
@@ -1058,27 +1103,39 @@ export default function OpenCodeApp() {
   /** Encola una petición (deduplicando por id; la misma puede llegar por SSE y por resync). */
   /** Envía un prompt: mensaje optimista con el **id del servidor** (idempotente al recargar). */
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, items: UiAttachment[]) => {
       const current = sessionRef.current;
       if (!client || !current || sending) return;
+      // D-A8: el payload exige `text`, así que sin cuerpo se manda el marcador.
+      const filePaths = items.filter((item) => item.kind === "file").map((item) => item.path);
+      const body = text || markerText(items);
+      // La referencia va en el texto (el modelo la lee con `read`, D-A1); el hilo
+      // pinta los chips y omite esas líneas.
+      const promptText = body + attachmentRefLine(filePaths);
+      setAttachments([]);
       setSending(true);
       setError(null);
       try {
-        const inbox = await sendPrompt(client, current.id, { text, delivery });
+        const inbox = await sendPrompt(client, current.id, {
+          text: promptText,
+          delivery,
+          ...(items.length ? { files: filesToOc(items) } : {}),
+        });
         const at = inbox.time?.created ?? Date.now();
         const optimistic: UiTextMessage = {
           kind: "text",
           id: inbox.id,
           role: "user",
-          text,
+          text: promptText,
           at,
+          ...(items.length ? { attachments: items } : {}),
         };
         if (!messagesRef.current.some((message) => message.id === inbox.id)) {
           replaceMessages([...messagesRef.current, optimistic]);
         }
         setPinRequest((n) => n + 1);
         if (inbox.delivery === "queue") {
-          setQueued((previous) => [...previous, { id: inbox.id, text }]);
+          setQueued((previous) => [...previous, { id: inbox.id, text: promptText }]);
         }
       } catch (cause) {
         setError(String((cause as Error)?.message ?? cause));
@@ -1361,7 +1418,7 @@ export default function OpenCodeApp() {
       try {
         await activateSkill(client, current.id, id);
         showNotice(`SKILL: ${id}`);
-        if (text) await send(text);
+        if (text) await send(text, []);
       } catch (cause) {
         setError(String((cause as Error)?.message ?? cause));
       }
@@ -1371,10 +1428,15 @@ export default function OpenCodeApp() {
 
   /** `! comando`: shell directo en la sesión (la tarjeta llega por SSE). */
   const runShellAction = useCallback(
-    async (command: string) => {
+    async (command: string, items: UiAttachment[]) => {
       const current = sessionRef.current;
       if (!client || !current) return;
       setError(null);
+      // D-A7: el shell directo no admite adjuntos.
+      if (items.length) {
+        setAttachments([]);
+        showNotice("El comando directo no admite adjuntos: se han ignorado");
+      }
       try {
         await runShell(client, current.id, command);
         setPinRequest((n) => n + 1);
@@ -1382,7 +1444,7 @@ export default function OpenCodeApp() {
         setError(String((cause as Error)?.message ?? cause));
       }
     },
-    [client],
+    [client, showNotice],
   );
 
   /** Pide compactar el contexto (el panel ya confirmó). */
@@ -1494,7 +1556,8 @@ export default function OpenCodeApp() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-zinc-950">
+    <div className="relative flex h-screen overflow-hidden bg-zinc-950">
+      <DragDropOverlay visible={dragging} />
       <Sidebar
         directory={directory}
         home={home}
@@ -1607,16 +1670,23 @@ export default function OpenCodeApp() {
               busy={busy}
               delivery={delivery}
               onDeliveryChange={setDelivery}
-              onSend={(text) => void send(text)}
+              onSend={(text, items) => void send(text, items)}
               onInterrupt={() => void interrupt()}
               palette={palette}
               onRunCommand={(name, text) => void runCommandAction(name, text)}
               onActivateSkill={(id, text) => void activateSkillAction(id, text)}
-              onShell={(command) => void runShellAction(command)}
+              onShell={(command, items) => void runShellAction(command, items)}
               queued={queued}
               onCancelQueued={(id) => void cancelQueued(id)}
               notice={notice}
               error={error}
+              hint={acceptsImages ? null : "el modelo actual no admite imágenes (solo referencia)"}
+              attachments={attachments}
+              onRemoveAttachment={(index) => setAttachments((prev) => prev.filter((_, i) => i !== index))}
+              onClearAttachments={() => setAttachments([])}
+              onPickAttachments={() => void pickAttachments()}
+              acceptsImages={acceptsImages}
+              onOpenFile={openInFiles}
               infoOpen={infoOpen}
               onToggleInfo={() =>
                 setInfoOpen((value) => {

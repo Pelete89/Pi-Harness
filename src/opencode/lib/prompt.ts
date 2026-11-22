@@ -26,7 +26,8 @@ export interface OcPromptInput {
   delivery?: OcDelivery;
   /** Id del mensaje (opcional). El servidor genera uno si no se pasa. */
   id?: string;
-  files?: unknown[];
+  /** Adjuntos del prompt (D-A1): `data:` para imágenes, `file://` para referencias. */
+  files?: { uri: string; name?: string; description?: string }[];
   agents?: unknown[];
   skills?: unknown[];
   metadata?: Record<string, unknown>;
