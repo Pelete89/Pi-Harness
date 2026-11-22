@@ -10,6 +10,13 @@
 import assert from "node:assert/strict";
 import { normalizeLlamaServerUrl, statsFromTurn } from "../src/llama/lib/api.ts";
 import {
+  EMPTY_FLAGS,
+  appliedSummary,
+  effectiveCtx,
+  flagsRequest,
+  flagsSummary,
+} from "../src/llama/lib/options.ts";
+import {
   STREAM_FLUSH_MS,
   applyEventToModel,
   deltaFromChunk,
@@ -127,6 +134,58 @@ pass("C10 tok/s calculado si solo llegan ms y n", () => {
   });
 
   assert.equal(stats.tokPerSecond, 20);
+});
+
+pass("C11 flags vacíos: resumen nulo (lo decide el server)", () => {
+  assert.equal(flagsSummary(EMPTY_FLAGS), null);
+  assert.equal(flagsSummary({ ...EMPTY_FLAGS, ctxSize: "   " }), null);
+});
+
+pass("C12 resumen con los nombres reales de llama-server", () => {
+  const resumen = flagsSummary({
+    ctxSize: "8192",
+    parallel: "2",
+    gpuLayers: "all",
+    flashAttn: "off",
+    sleepIdleSeconds: "30",
+  });
+  assert.equal(resumen, "-c 8192 · -np 2 · -ngl all · -fa off · idle 30 s");
+});
+
+pass("C13 flagsRequest recorta y manda cadena vacía (Rust ignora el campo)", () => {
+  const request = flagsRequest({
+    ctxSize: "  16384 ",
+    parallel: "",
+    gpuLayers: " auto ",
+    flashAttn: "",
+    sleepIdleSeconds: "  ",
+  });
+  assert.deepEqual(request, {
+    ctxSize: "16384",
+    parallel: "",
+    gpuLayers: "auto",
+    flashAttn: "",
+    sleepIdleSeconds: "",
+  });
+});
+
+pass("C14 el contexto efectivo de /props es ctx / slots", () => {
+  // Medido: `-c 8192 -np 2` da `n_ctx` 4096 en el slot, no 8192.
+  assert.equal(effectiveCtx({ default_generation_settings: { n_ctx: 4096 } }), 4096);
+  assert.equal(effectiveCtx(null), null);
+  assert.equal(effectiveCtx({ default_generation_settings: {} }), null);
+});
+
+pass("C15 appliedSummary enseña lo que devolvió Rust, no lo escrito en la UI", () => {
+  // `llama_start` devuelve `null` en los campos vacíos.
+  assert.equal(
+    appliedSummary({ ctxSize: "8192", parallel: null, gpuLayers: null, flashAttn: null, sleepIdleSeconds: null }),
+    "-c 8192",
+  );
+  assert.equal(
+    appliedSummary({ ctxSize: null, parallel: null, gpuLayers: null, flashAttn: null, sleepIdleSeconds: null }),
+    null,
+  );
 });
 
 const failures = results.filter((r) => r.startsWith("FAIL"));
