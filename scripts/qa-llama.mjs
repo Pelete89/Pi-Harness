@@ -445,6 +445,41 @@ async function httpChecks() {
     (props.status === 400 && props.data?.error?.message === "model is not loaded");
   check("H4 props", propsOk, `HTTP ${props.status} · ${props.data?.error?.message || "ok"}`);
 
+  // --- F11: formas del borrado, medidas en `b12521`. Estas sondas **no borran nada**:
+  // usan la ruta que no existe, un cuerpo que el server ignora, y solo una entrada de
+  // `models_dir` (`can_remove: false`), que responde 500 sin tocar el disco.
+  const delRuta = await request("/models/delete", { method: "POST", timeout: 15000 });
+  check("H4b POST /models/delete no existe", delRuta.status === 404, `HTTP ${delRuta.status}`);
+
+  const delCuerpo = await request("/models", { method: "DELETE", body: { model }, timeout: 15000 });
+  check(
+    "H4c DELETE ignora el cuerpo (el id va en la query)",
+    delCuerpo.status === 400 && delCuerpo.data?.error?.message === "model must be a non-empty string",
+    `HTTP ${delCuerpo.status} · ${delCuerpo.data?.error?.message ?? "?"}`,
+  );
+
+  const entradaDeDisco = models.find((m) => m.can_remove !== true);
+  if (entradaDeDisco) {
+    const delDisco = await request(`/models?model=${encodeURIComponent(entradaDeDisco.id)}`, {
+      method: "DELETE",
+      timeout: 15000,
+    });
+    check(
+      "H4d models_dir no es borrible (500 «not removable»)",
+      delDisco.status === 500 && /not removable/.test(delDisco.data?.error?.message ?? ""),
+      `HTTP ${delDisco.status} · ${delDisco.data?.error?.message ?? "?"}`,
+    );
+    const sigue = await catalogModels();
+    check("H4e catálogo intacto tras las sondas", sigue.some((m) => m.id === model), `${sigue.length} entrada(s)`);
+  } else {
+    skip("H4d models_dir no es borrible", "todas las entradas son de la caché: no se prueba para no borrar");
+    skip("H4e catálogo intacto", "sin entrada de `models_dir`");
+  }
+
+  if (models.some((m) => m.can_remove === true)) {
+    skip("H4f DELETE de una entrada de caché", "borra el snapshot de HF: solo se comprueba a mano");
+  }
+
   if (process.env.QA_SKIP_MODEL_LOAD) {
     skip("H5 load", "QA_SKIP_MODEL_LOAD: no se carga el modelo para ahorrar memoria");
     skip("H5b props cargado", "QA_SKIP_MODEL_LOAD: no se carga el modelo para ahorrar memoria");

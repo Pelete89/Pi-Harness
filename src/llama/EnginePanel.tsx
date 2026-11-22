@@ -77,6 +77,15 @@ interface Props {
   /** `n_ctx` efectivo de `/props`: con varios slots es `ctx / slots`. */
   ctxEffective: number | null;
 
+  /** F11: cargar/soltar/borrar desde el catálogo del panel. */
+  activeModel: string | null;
+  onLoadModel: (model: string) => void;
+  onUnloadModel: (model: string) => void;
+  /** Pedir confirmación antes de borrar (el borrado toca la caché de HF). */
+  onAskRemoveModel: (model: string) => void;
+  removingModel: string | null;
+  /** El motor está generando: los botones del catálogo se deshabilitan. */
+  busy: boolean;
   pid?: number | null;
   modelsDir: string | null;
   pluginDir: string | null;
@@ -268,6 +277,104 @@ export default function EnginePanel(props: Props) {
               plugins: {props.pluginDir}
             </div>
           )}
+        </section>
+
+        {/* --- catálogo del router (F11: cargar, soltar, borrar) --- */}
+        <section className="mb-4">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <h3 className="font-mono text-[0.625rem] uppercase tracking-[0.2em] text-zinc-600">
+              catálogo
+            </h3>
+            <span className="font-mono text-[0.625rem] text-zinc-600">
+              {props.models.length} entrada(s)
+            </span>
+          </div>
+
+          {props.models.length === 0 && (
+            <div className="font-mono text-[0.6875rem] text-zinc-600">
+              el router no tiene modelos: baja uno abajo o enlaza un GGUF en el directorio de modelos
+            </div>
+          )}
+
+          <div className="space-y-1">
+            {props.models.map((model) => {
+              const activo = model.id === props.activeModel;
+              const cargado = model.status === "loaded";
+              const removable = model.can_remove === true;
+              return (
+                <div
+                  key={model.id}
+                  className={`rounded border px-2 py-1 ${
+                    activo ? "border-amber-800/60 bg-amber-950/20" : "border-zinc-800/60 bg-zinc-900/40"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="min-w-0 flex-1 truncate font-mono text-[0.6875rem] text-zinc-200"
+                      title={model.id}
+                    >
+                      {model.id}
+                    </span>
+                    <span className="shrink-0 font-mono text-[0.625rem] text-zinc-500">
+                      {statusLabel(model.status)}
+                    </span>
+                  </div>
+
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[0.625rem]">
+                    <span
+                      className="text-zinc-600"
+                      title={
+                        removable
+                          ? "la caché de Hugging Face: el server puede borrarla"
+                          : "directorio de modelos: el server NO lo borra (responde 500 «not removable»)"
+                      }
+                    >
+                      {model.source ?? "—"}
+                      {removable ? " · se puede borrar" : ""}
+                    </span>
+                    <span className="min-w-0 flex-1" />
+                    {!cargado && (
+                      <button
+                        type="button"
+                        onClick={() => props.onLoadModel(model.id)}
+                        disabled={props.busy}
+                        className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-zinc-300 transition hover:border-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        CARGAR
+                      </button>
+                    )}
+                    {cargado && (
+                      <button
+                        type="button"
+                        onClick={() => props.onUnloadModel(model.id)}
+                        disabled={props.busy}
+                        className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-zinc-300 transition hover:border-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        SOLTAR
+                      </button>
+                    )}
+                    {removable && (
+                      <button
+                        type="button"
+                        onClick={() => props.onAskRemoveModel(model.id)}
+                        disabled={props.busy || props.removingModel !== null}
+                        title="Borra el fichero de la caché de Hugging Face (el modelo se suelta). Se puede volver a descargar."
+                        className="flex items-center gap-1 rounded border border-red-900/50 px-1.5 py-0.5 text-red-300/90 transition hover:bg-red-950/40 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Trash2 size={10} />
+                        {props.removingModel === model.id ? "BORRANDO…" : "BORRAR"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-1 font-mono text-[0.625rem] leading-relaxed text-zinc-600">
+            BORRAR es solo para las entradas de la caché. Un GGUF que está en el directorio de
+            modelos lo borra el disco, no el server (medido: responde 500 «not removable»).
+          </div>
         </section>
 
         {/* --- detección --- */}

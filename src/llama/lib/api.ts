@@ -455,6 +455,35 @@ export async function unloadModel(
 }
 
 /**
+ * Borra un modelo del catálogo del router (F11).
+ *
+ * Formas medidas en `b12521`:
+ * - `POST /models/delete` **no existe** (404);
+ * - `DELETE /models` con cuerpo (`{"model": id}`) responde `400 model must be a
+ *   non-empty string`: el **cuerpo se ignora**, el id va en la **query**;
+ * - `DELETE /models?model=<id>` → `200 {"success":true}`;
+ * - una entrada de `models_dir` (`can_remove: false`) responde
+ *   `500 model name=… is not removable (not from cache)`;
+ * - con el modelo **cargado** también responde 200: lo suelta y borra el snapshot.
+ *
+ * El borrado toca la caché de Hugging Face (`~/.cache/huggingface/hub`), no solo el
+ * catálogo: hay que pedir confirmación explícita en la UI.
+ */
+export async function deleteModel(
+  handle: LlamaServerHandle,
+  model: string,
+  signal?: AbortSignal,
+): Promise<{ success: boolean }> {
+  return requestJson<{ success: boolean }>(
+    handle,
+    `models?model=${encodeURIComponent(model)}`,
+    { method: "DELETE" },
+    CATALOG_TIMEOUT_MS,
+    signal,
+  );
+}
+
+/**
  * Pide al router que descargue un GGUF.
  *
  * En `b12521` el endpoint es **`POST /models`** con `{"model": "<spec>"}` y el spec es

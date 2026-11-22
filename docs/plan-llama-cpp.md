@@ -872,7 +872,10 @@ limitaciones de la sección siguiente, no decisiones abiertas.
 - **Modo single-model** no soportado en la UI (el catálogo del router es la única vía).
 - **Sin ficha de sesión** (drawer) para este motor: los datos están en el pie de estadísticas y en la
   barra de estado.
-- **Sin borrado de modelos** desde la UI (`can_remove` se muestra, no se acciona).
+- **Borrado de modelos** (F11, cerrada 2026-11-23): el catálogo del panel tiene
+  CARGAR/SOLTAR/BORRAR y `DELETE /models?model=<id>` con confirmación. **Solo** se ofrece
+  con `can_remove: true` (una entrada de `models_dir` responde 500 «not removable»). El
+  borrado toca la caché de Hugging Face, no solo el catálogo.
 
 ### Lo que quedó fuera del alcance (L8 y posteriores)
 

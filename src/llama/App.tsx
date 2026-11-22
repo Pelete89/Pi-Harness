@@ -40,6 +40,7 @@ import {
   modelProps,
   loadModel as loadModelApi,
   unloadModel as unloadModelApi,
+  deleteModel,
   streamChat,
   watchModels,
   type LlamaEvent,
@@ -184,6 +185,9 @@ export default function LlamaApp() {
   /** Vacío = lo decide el server. Se aplican **solo al reiniciar**. */
   const [flags, setFlags] = useState<LlamaFlags>(() => loadFlags());
   const flagsRef = useRef(flags);
+  /** F11: modelo pendiente de confirmar y modelo que se está borrando. */
+  const [confirmRemoveModel, setConfirmRemoveModel] = useState<string | null>(null);
+  const [removingModel, setRemovingModel] = useState<string | null>(null);
 
   // ---- Herramientas y permisos (L6) ----
   /** Escritura permitida en este proyecto (recordada en `config.json`). */
@@ -706,6 +710,47 @@ export default function LlamaApp() {
     saveFlags(next);
   }, []);
 
+  /**
+   * F11: borra un modelo de la caché. La confirmación es obligatoria: `DELETE
+   * /models?model=<id>` borra el snapshot de `~/.cache/huggingface/hub` (medido:
+   * 278 MB) y suelta el modelo si estaba cargado. El botón solo se ofrece con
+   * `can_remove`, porque una entrada de `models dir` responde 500 «not removable».
+   */
+  const doRemoveModel = useCallback(
+    async (model: string) => {
+      if (!handle) return;
+
+      setConfirmRemoveModel(null);
+      setRemovingModel(model);
+
+      try {
+        const result = await deleteModel(handle, model);
+        if (!result.success) throw new Error(`el server dijo ${JSON.stringify(result)}`);
+
+        setModels((prev) => prev.filter((entry) => entry.id !== model));
+        if (activeModel === model) {
+          setActiveModel(null);
+          setModelPropsRaw(null);
+          setPropsInfo({ model, toolSupport: false, loaded: false, contextWindow: null });
+        }
+        setDownloadInfo(`borrado ${model} de la caché de Hugging Face`);
+        setStatus("idle");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        // El server puede haber soltado el modelo y no borrarlo: se relée el catálogo.
+        try {
+          setModels(await listModels(handle));
+        } catch {
+          // sin respuesta: se queda la última lista conocida
+        }
+        setStatus("error");
+      } finally {
+        setRemovingModel(null);
+      }
+    },
+    [activeModel, handle],
+  );
+
   const refreshProps = useCallback(
     async (model: string) => {
       if (!handle) return;
@@ -803,34 +848,37 @@ export default function LlamaApp() {
     [busy, handle, refreshProps],
   );
 
-  const unloadActive = useCallback(async () => {
-    if (!handle || !activeModel || busy) return;
+  /** Suelta un modelo concreto (el botón SOLTAR del catálogo del panel, F11). */
+  const doUnloadModel = useCallback(
+    async (model: string) => {
+      if (!handle || !model || busy) return;
 
-    setBusy(true);
-    setStatus("busy");
+      setBusy(true);
+      setStatus("busy");
 
-    try {
-      const unloaded = await unloadModelApi(handle, activeModel);
-      setModels((prev) =>
-        prev.map((model) =>
-          model.id === activeModel ? { ...model, status: unloaded.status } : model,
-        ),
-      );
-      setModelPropsRaw(null);
-      setPropsInfo({
-        model: activeModel,
-        toolSupport: false,
-        loaded: false,
-        contextWindow: null,
-      });
-      setStatus("idle");
-    } catch (err) {
-      setStatus("error");
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [activeModel, busy, handle]);
+      try {
+        const unloaded = await unloadModelApi(handle, model);
+        setModels((prev) =>
+          prev.map((entry) =>
+            entry.id === model ? { ...entry, status: unloaded.status } : entry,
+          ),
+        );
+        if (activeModel === model) {
+          setModelPropsRaw(null);
+          setPropsInfo({ model, toolSupport: false, loaded: false, contextWindow: null });
+        }
+        setStatus("idle");
+      } catch (err) {
+        setStatus("error");
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeModel, busy, handle],
+  );
+
+  const unloadActive = useCallback(() => void doUnloadModel(activeModel ?? ""), [activeModel, doUnloadModel]);
 
   const sendPrompt = useCallback(async () => {
     const text = prompt.trim();
@@ -1405,6 +1453,29 @@ export default function LlamaApp() {
         onCancel={() => setConfirmRemove(null)}
       />
 
+      {/* F11: el borrado toca la caché de Hugging Face, así que exige confirmación. */}
+      <ConfirmDialog
+        open={confirmRemoveModel !== null}
+        title="Borrar el modelo de la caché"
+        message={
+          <span className="font-mono text-[0.6875rem] leading-relaxed">
+            Se borrará <b>{confirmRemoveModel}</b> de la caché de Hugging Face
+            (<code>~/.cache/huggingface/hub</code>). Si está cargado, el server lo suelta
+            primero. El fichero no se recupera: habría que volver a descargarlo.
+          </span>
+        }
+        actions={[
+          {
+            label: "BORRAR",
+            tone: "danger",
+            onClick: () => {
+              if (confirmRemoveModel) void doRemoveModel(confirmRemoveModel);
+            },
+          },
+        ]}
+        onCancel={() => setConfirmRemoveModel(null)}
+      />
+
       <EnginePanel
         open={panelOpen}
         onClose={() => setPanelOpen(false)}
@@ -1427,6 +1498,12 @@ export default function LlamaApp() {
         onFlagsChange={changeFlags}
         appliedFlags={handle?.flags ?? engineInfo?.flags ?? null}
         ctxEffective={effectiveCtx(modelPropsRaw)}
+        activeModel={activeModel}
+        onLoadModel={(model) => void chooseModel(model)}
+        onUnloadModel={(model) => void doUnloadModel(model)}
+        onAskRemoveModel={(model) => setConfirmRemoveModel(model)}
+        removingModel={removingModel}
+        busy={busy}
         pid={engineInfo?.pid ?? null}
         modelsDir={handle?.modelsDir ?? engineInfo?.modelsDir ?? null}
         pluginDir={handle?.pluginDir ?? engineInfo?.pluginDir ?? null}
