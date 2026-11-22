@@ -865,8 +865,10 @@ limitaciones de la sección siguiente, no decisiones abiertas.
 
 - Las **tarjetas de herramientas no se guardan** en el JSONL: al reabrir una sesión se ve el texto y
   el razonamiento, no las herramientas.
-- **`--n-gpu-layers`** es fijo (99 en GPU, 0 en CPU) y **no hay campos de flags de arranque** (`-c`,
-  `-fa`, `--sleep-idle-seconds`) en el panel, aunque `llama_start` los aceptaría.
+- **Flags de arranque** (F8, cerrada 2026-11-23): sección **arranque** del panel con `-c`, `-np`,
+  `-ngl`, `-fa` y `--sleep-idle-seconds`; vacío = lo decide el server, y `--n-gpu-layers` deja de ser
+  fijo cuando el usuario escribe capas GPU. **Se aplican solo al reiniciar** (el server no admite
+  cambiarlos en caliente) y los valida Rust.
 - **Modo single-model** no soportado en la UI (el catálogo del router es la única vía).
 - **Sin ficha de sesión** (drawer) para este motor: los datos están en el pie de estadísticas y en la
   barra de estado.

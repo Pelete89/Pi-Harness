@@ -9,6 +9,7 @@
 //! - La parada es por grupo: `SIGTERM` → 3 s → `killpg`.
 //! - El handshake se lee del log: `listening on http://127.0.0.1:<puerto>`.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,112 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 const WATCH_INTERVAL: Duration = Duration::from_millis(300);
 const LIST_DEVICES_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Flags de arranque que escribe el panel del motor (F8). La UI manda **texto** y Rust
+/// valida: `llama-server` ignora un valor mal formado y arranca con otros defaults, y ese
+/// cambio silencioso no se vería en la UI. Vacío = lo decide el server (la misma regla
+/// que el muestreo, D-L11).
+///
+/// Medido en `b12521`:
+/// - `--ctx-size 0` → `n_ctx` del slot es el del modelo (32768 con gemma-3-270m);
+/// - `--ctx-size 8192 --parallel 1` → `n_ctx` 8192; con `--parallel 2` el slot recibe
+///   `ctx / parallel` (4096), así que el contexto es **total**, no por slot;
+/// - `--n-gpu-layers` admite `all`, `auto` y números;
+/// - `--flash-attn auto` y `--sleep-idle-seconds 10` arrancan sin queja.
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlFlags {
+    /// `-c` / `--ctx-size` (contexto **total**, compartido entre slots).
+    ctx_size: Option<String>,
+    /// `-np` / `--parallel` (nº de slots; `-1` = auto).
+    parallel: Option<String>,
+    /// `-ngl` / `--n-gpu-layers` (`all`, `auto` o número).
+    gpu_layers: Option<String>,
+    /// `-fa` / `--flash-attn` (`on`, `off`, `auto`).
+    flash_attn: Option<String>,
+    /// `--sleep-idle-seconds` (`-1` = nunca duerme).
+    sleep_idle_seconds: Option<String>,
+}
+
+/// Un campo numérico con rango: el texto se acepta tal cual si es entero y está dentro.
+fn flag_int(nombre: &str, raw: &str, min: i64, max: i64) -> Result<String, String> {
+    let texto = raw.trim();
+    let valor: i64 = texto
+        .parse()
+        .map_err(|_| format!("{nombre} «{texto}» no es un número entero"))?;
+    if valor < min || valor > max {
+        return Err(format!("{nombre} «{valor}» está fuera de {min}..={max}"));
+    }
+    Ok(valor.to_string())
+}
+
+impl LlFlags {
+    /// Solo los campos escritos, validados. Un campo inválido se rechaza con motivo.
+    pub fn to_args(&self) -> Result<Vec<String>, String> {
+        let mut args: Vec<String> = Vec::new();
+
+        if let Some(raw) = self.ctx_size.as_deref().map(str::trim) {
+            if !raw.is_empty() {
+                args.push("--ctx-size".to_string());
+                args.push(flag_int("contexto", raw, 0, 1_048_576)?);
+            }
+        }
+
+        if let Some(raw) = self.parallel.as_deref().map(str::trim) {
+            if !raw.is_empty() {
+                args.push("--parallel".to_string());
+                args.push(flag_int("slots", raw, -1, 128)?);
+            }
+        }
+
+        if let Some(raw) = self.gpu_layers.as_deref().map(str::trim) {
+            if !raw.is_empty() {
+                let normalizado = raw.to_lowercase();
+                if normalizado != "all" && normalizado != "auto" {
+                    let valor: i64 = normalizado
+                        .parse()
+                        .map_err(|_| format!("capas GPU «{raw}» no es número, `all` ni `auto`"))?;
+                    if valor < -1 || valor > 1000 {
+                        return Err(format!("capas GPU «{valor}» está fuera de -1..=1000"));
+                    }
+                }
+                args.push("--n-gpu-layers".to_string());
+                args.push(normalizado);
+            }
+        }
+
+        if let Some(raw) = self.flash_attn.as_deref().map(str::trim) {
+            if !raw.is_empty() {
+                let normalizado = raw.to_lowercase();
+                if !matches!(normalizado.as_str(), "on" | "off" | "auto") {
+                    return Err(format!("flash attention «{raw}» debe ser on, off o auto"));
+                }
+                args.push("--flash-attn".to_string());
+                args.push(normalizado);
+            }
+        }
+
+        if let Some(raw) = self.sleep_idle_seconds.as_deref().map(str::trim) {
+            if !raw.is_empty() {
+                args.push("--sleep-idle-seconds".to_string());
+                args.push(flag_int("descanso", raw, -1, 86_400)?);
+            }
+        }
+
+        Ok(args)
+    }
+
+    /// Lo que quedó escrito, ya validado (para que la UI enseñe «aplicado en este arranque»).
+    pub fn applied(&self) -> Value {
+        json!({
+            "ctxSize": self.ctx_size.as_deref().map(str::trim).filter(|v| !v.is_empty()),
+            "parallel": self.parallel.as_deref().map(str::trim).filter(|v| !v.is_empty()),
+            "gpuLayers": self.gpu_layers.as_deref().map(str::trim).filter(|v| !v.is_empty()),
+            "flashAttn": self.flash_attn.as_deref().map(str::trim).filter(|v| !v.is_empty()),
+            "sleepIdleSeconds": self.sleep_idle_seconds.as_deref().map(str::trim).filter(|v| !v.is_empty()),
+        })
+    }
+}
+
 pub struct LlProcess {
     child: Child,
     url: String,
@@ -38,6 +145,8 @@ pub struct LlProcess {
     version: String,
     models_dir: PathBuf,
     plugin_path: Option<PathBuf>,
+    /// Flags que se usaron en **este** arranque (F8).
+    flags: Value,
 }
 
 #[derive(Default)]
@@ -62,8 +171,21 @@ impl LlState {
 }
 
 #[tauri::command]
-pub async fn llama_start(app: AppHandle, state: State<'_, LlState>) -> Result<Value, String> {
+pub async fn llama_start(
+    app: AppHandle,
+    state: State<'_, LlState>,
+    flags: Option<LlFlags>,
+) -> Result<Value, String> {
     let slot = state.0.clone();
+    let flags = flags.unwrap_or_default();
+    // Los flags del panel se validan aquí y se pasan al router. El router los propaga al
+    // hijo que carga cada modelo (medido), así que `-c` y `-fa` llegan al modelo.
+    let extra_args = flags.to_args()?;
+    let gpu_layers_written = flags
+        .gpu_layers
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|v| !v.is_empty());
 
     // El lock se suelta aquí a propósito: `tokio::sync::Mutex` **no es reentrante** y
     // este comando vuelve a bloquearlo al final para publicar el proceso. Si se
@@ -82,6 +204,7 @@ pub async fn llama_start(app: AppHandle, state: State<'_, LlState>) -> Result<Va
                 "pid": p.child.id(),
                 "modelsDir": p.models_dir.display().to_string(),
                 "pluginPath": p.plugin_path.as_ref().map(|p| p.display().to_string()),
+                "flags": p.flags.clone(),
             })
         });
         (existing, guard.config.clone())
@@ -108,33 +231,41 @@ pub async fn llama_start(app: AppHandle, state: State<'_, LlState>) -> Result<Va
 
     let path_env = crate::sidecar_path().await;
     let models_dir_str = models_dir.display().to_string();
+    // `--n-gpu-layers` fijo (99 GPU / 0 CPU) **solo** si el panel no escribió capas GPU.
     let n_gpu_layers_str = if backend == "cpu" { "0" } else { "99" }.to_string();
+    let mut launch_args: Vec<String> = vec![
+        "--models-dir".to_string(),
+        models_dir_str.clone(),
+        "--no-models-autoload".to_string(),
+    ];
+    if !gpu_layers_written {
+        launch_args.push("--n-gpu-layers".to_string());
+        launch_args.push(n_gpu_layers_str.clone());
+    }
+    launch_args.extend(extra_args.clone());
+    launch_args.extend([
+        "--host".to_string(),
+        "127.0.0.1".to_string(),
+        "--port".to_string(),
+        "0".to_string(),
+        "--api-key".to_string(),
+        api_key.clone(),
+        "--cors-origins".to_string(),
+        // llama.cpp copia este valor **tal cual** en `Access-Control-Allow-Origin`, y
+        // esa cabecera solo admite **un** origen (o `*`): una lista con comas es
+        // inválida y el webview rechaza el `fetch` (el catálogo y el chat fallaban
+        // sin mensaje claro). Con `*` el server refleja el `Origin` de la petición,
+        // así que sirve para dev (`http://localhost:1421`) y para producción
+        // (`tauri://localhost`). La protección real es la API key, que es efímera.
+        "*".to_string(),
+        "--metrics".to_string(),
+        "--log-colors".to_string(),
+        "off".to_string(),
+    ]);
+
     let mut command = Command::new(&bin);
     command
-        .args([
-            "--models-dir",
-            &models_dir_str,
-            "--no-models-autoload",
-            "--n-gpu-layers",
-            &n_gpu_layers_str,
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "0",
-            "--api-key",
-            &api_key,
-            "--cors-origins",
-            // llama.cpp copia este valor **tal cual** en `Access-Control-Allow-Origin`, y
-            // esa cabecera solo admite **un** origen (o `*`): una lista con comas es
-            // inválida y el webview rechaza el `fetch` (el catálogo y el chat fallaban
-            // sin mensaje claro). Con `*` el server refleja el `Origin` de la petición,
-            // así que sirve para dev (`http://localhost:1421`) y para producción
-            // (`tauri://localhost`). La protección real es la API key, que es efímera.
-            "*",
-            "--metrics",
-            "--log-colors",
-            "off",
-        ])
+        .args(launch_args)
         .env("PATH", &path_env)
         .current_dir(bin.parent().unwrap_or_else(|| Path::new(".")))
         .stdin(Stdio::null())
@@ -253,6 +384,7 @@ pub async fn llama_start(app: AppHandle, state: State<'_, LlState>) -> Result<Va
     eprintln!("[llama] escuchando en {url}");
 
     let pid = child.id();
+    let applied = flags.applied();
     let mut guard = slot.lock().await;
     guard.process = Some(LlProcess {
         child,
@@ -263,6 +395,7 @@ pub async fn llama_start(app: AppHandle, state: State<'_, LlState>) -> Result<Va
         version: version.clone(),
         models_dir: models_dir.clone(),
         plugin_path: plugin_path.clone(),
+        flags: applied.clone(),
     });
     guard.config = config.clone();
     drop(guard);
@@ -297,6 +430,8 @@ pub async fn llama_start(app: AppHandle, state: State<'_, LlState>) -> Result<Va
         "pluginDirForBackend": llama_detect::plugin_dir_for(&backend).display().to_string(),
         "pluginExists": llama_detect::plugin_exists(&backend),
         "nGpuLayers": n_gpu_layers_str.parse::<i32>().unwrap_or(0),
+        "flags": applied,
+        "flagArgs": extra_args,
         "configPath": llama_detect::config_path().display().to_string(),
         "detection": detection,
         "fallback": backend != detection.get("recommended").and_then(|v| v.as_str()).unwrap_or("cpu"),
@@ -335,6 +470,7 @@ pub async fn llama_status(state: State<'_, LlState>) -> Result<Value, String> {
         "backendPreferences": guard.config.backend_preferences,
         "overrides": guard.config.overrides,
         "detectionCache": guard.config.detection_cache,
+        "flags": p.flags.clone(),
     }))
 }
 
@@ -1020,6 +1156,79 @@ mod tests {
             "vulkan",
             "Available devices:\n  Vulkan0: AMD Radeon 780M Graphics (RADV PHOENIX)"
         ));
+    }
+
+    // ---------------------------------------------------------------------
+    // F8: flags de arranque del panel
+    // ---------------------------------------------------------------------
+
+    fn flags(ctx: Option<&str>, np: Option<&str>, ngl: Option<&str>, fa: Option<&str>, sleep: Option<&str>) -> LlFlags {
+        LlFlags {
+            ctx_size: ctx.map(str::to_string),
+            parallel: np.map(str::to_string),
+            gpu_layers: ngl.map(str::to_string),
+            flash_attn: fa.map(str::to_string),
+            sleep_idle_seconds: sleep.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn flags_vacios_no_escriben_argumentos() {
+        // Vacío = lo decide el server (la regla de D-L11 aplicada al arranque).
+        assert_eq!(flags(None, None, None, None, None).to_args().unwrap(), Vec::<String>::new());
+        assert_eq!(flags(Some(""), Some("  "), None, None, None).to_args().unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn flags_escriben_la_forma_que_acepta_b12521() {
+        // Nombres medidos con el router empaquetado (los acepta y los propaga al hijo).
+        let args = flags(Some("8192"), Some("1"), Some("all"), Some("off"), Some("30"))
+            .to_args()
+            .unwrap();
+        assert_eq!(
+            args.join(" "),
+            "--ctx-size 8192 --parallel 1 --n-gpu-layers all --flash-attn off --sleep-idle-seconds 30"
+        );
+    }
+
+    #[test]
+    fn capas_gpu_aceptan_auto_y_numeros_negativos() {
+        // `auto`, `all` y `-1` (auto-selección) arrancan: medido en `b12521`.
+        for valor in ["auto", "all", "ALL", "-1", "0", "99"] {
+            let args = flags(None, None, Some(valor), None, None).to_args().unwrap();
+            assert_eq!(args, vec!["--n-gpu-layers".to_string(), valor.to_lowercase()]);
+        }
+    }
+
+    #[test]
+    fn flags_rechazan_basura_con_motivo() {
+        // Un valor mal formado no se manda: el server lo ignoraría en silencio y la UI
+        // enseñaría algo que no está pasando.
+        let err = flags(Some("abc"), None, None, None, None).to_args().unwrap_err();
+        assert!(err.contains("contexto"), "{err}");
+        let err = flags(Some("2000000"), None, None, None, None).to_args().unwrap_err();
+        assert!(err.contains("fuera de"), "{err}");
+        let err = flags(None, None, Some("todo"), None, None).to_args().unwrap_err();
+        assert!(err.contains("capas GPU"), "{err}");
+        let err = flags(None, None, None, Some("yes"), None).to_args().unwrap_err();
+        assert!(err.contains("flash attention"), "{err}");
+        let err = flags(None, None, None, None, Some("-2")).to_args().unwrap_err();
+        assert!(err.contains("descanso"), "{err}");
+    }
+
+    #[test]
+    fn flags_se_leen_en_camel_case() {
+        // La UI manda camelCase; `serde(rename_all = "camelCase")` lo acepta.
+        let config: LlFlags = serde_json::from_str(
+            r#"{"ctxSize":"8192","parallel":"2","gpuLayers":"auto","flashAttn":"on","sleepIdleSeconds":"60"}"#,
+        )
+        .expect("camelCase");
+        assert_eq!(config.ctx_size.as_deref(), Some("8192"));
+        assert_eq!(config.sleep_idle_seconds.as_deref(), Some("60"));
+        let aplicado = config.applied();
+        assert_eq!(aplicado["ctxSize"], "8192");
+        assert!(config.applied()["parallel"].is_string());
+        assert!(flags(Some(""), None, None, None, None).applied()["ctxSize"].is_null());
     }
 
     // ---------------------------------------------------------------------

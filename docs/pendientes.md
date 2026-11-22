@@ -80,7 +80,7 @@ Con plan escrito, sin código:
 | F5 | **Linter + formatter** (ESLint + Prettier con reglas existentes) | `plan-mejoras-proyecto.md` M3 | 3 fases | M | **P1** |
 | F6 | **Check ligero en PR** (tsc + cargo test + build, solo manual hoy) | `plan-mejoras-proyecto.md` M4 | 3 fases | M | **P2** (paga cómputo) |
 | F7 | **Refresco del catálogo por proveedor** desde la UI (el botón REFRESCAR hoy manda `providers: []` = los 42) | `plan-refresco-modelos.md` (limitaciones 2 y 3) | — | S | **P1** |
-| F8 | **Campos de flags de arranque** en el panel de llama (`-c`, `-fa`, `--sleep-idle-seconds`, `-np`, y `--n-gpu-layers` configurable — hoy fijo 99/0). `llama_start` ya los aceptaría | `plan-llama-cpp.md` §17 | — | M | **P1** |
+| [x] F8 | **Campos de flags de arranque** en el panel de llama (`-c`, `-np`, `-ngl`, `-fa`, `--sleep-idle-seconds`): sección **arranque**, con «vacío = lo decide el server» y **APLICAR (REINICIAR)**. Los valida Rust (`LlFlags::to_args`) y `llama_start` los devuelve aplicados | `plan-llama-cpp.md` §17 | — | M | **[x] 2026-11-23** |
 | F9 | **Reparto explícito entre dos GPU** (`--tensor-split`, `--main-gpu`): hoy solo se elige **una** GPU por preferencia de `pciId` y GGML reparte | `plan-llama-cpp.md` §13 punto 27 + §14.1 | — | M | **P3** (el hueco de la carpeta `prueba-Dual-gpu`) |
 | F10 | **Ficha de sesión** (drawer) para llama y MLX — los datos están en el pie, falta el panel | `plan-llama-cpp.md` §17 | — | S | **P1** |
 | F11 | **Borrado de modelos** desde la UI de llama (`can_remove` se muestra, no se acciona) | `plan-llama-cpp.md` §17 | — | S | **P1** |
@@ -115,6 +115,7 @@ Verificado por grep en `src/App.tsx`, `src/opencode`, `src/llama`, `src/mlx`.
 | Compactación de contexto | ✅ | ✅ | ❌ | ✅ (con presupuesto) |
 | Muestreo (`temperature`/`top_p`/`top_k`/`min_p`) | ❌ | ❌ | ✅ | ✅ |
 | Refresco del catálogo | ✅ (`refresh_models`) | ✅ (`loadModelsNow` + SSE) | ✅ (`watchModels`) | ✅ (caché HF) |
+| Flags de arranque (`-c`, `-np`, `-ngl`, `-fa`, idle) | ❌ | ❌ | ✅ (panel → `llama_start`) | ❌ |
 
 ---
 

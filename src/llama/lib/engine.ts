@@ -114,6 +114,8 @@ export interface EngineStatusPayload {
   backendPreferences?: Record<string, string>;
   /** `HSA_OVERRIDE_GFX_VERSION` activado por GPU (`pciId` → versión, D-L27). */
   overrides?: Record<string, string>;
+  /** Flags aplicados en este arranque (F8). `llama_start` los devuelve validados. */
+  flags?: Record<string, string | null>;
   detectionCache?: Detection | null;
   /** Solo lo devuelve `llama_start` (nunca `llama_status`, que no expone secretos). */
   apiKey?: string;

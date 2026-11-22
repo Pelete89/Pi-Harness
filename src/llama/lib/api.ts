@@ -32,6 +32,8 @@ export interface LlamaServerHandle {
   pluginDirForBackend?: string;
   pluginExists?: boolean;
   nGpuLayers?: number;
+  /** Flags aplicados en **este** arranque (F8): lo que Rust validó, no lo que escribió la UI. */
+  flags?: Record<string, string | null>;
   configPath?: string;
   detection?: unknown;
   fallback?: boolean;

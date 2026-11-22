@@ -25,6 +25,14 @@ import {
   effectiveSampling,
   type LlamaSampling,
 } from "./lib/sampling";
+import {
+  FLAG_FIELDS,
+  FLASH_ATTN_VALUES,
+  appliedSummary,
+  flagsSummary,
+  type LlamaFlags,
+} from "./lib/options";
+import { statusLabel } from "./lib/adapters";
 import { timeAgo } from "../utils";
 import {
   GPU_BACKENDS,
@@ -60,6 +68,15 @@ interface Props {
   onSamplingChange: (next: LlamaSampling) => void;
   /** `/props` del modelo activo (para enseñar el muestreo efectivo). */
   modelProps: LlamaModelProps | null;
+
+  /** Flags de arranque escritos en el panel (F8). Vacío = lo decide el server. */
+  flags: LlamaFlags;
+  onFlagsChange: (next: LlamaFlags) => void;
+  /** Lo que Rust aplicó en **este** arranque (`llama_start` → `flags`). */
+  appliedFlags: Record<string, string | null> | null;
+  /** `n_ctx` efectivo de `/props`: con varios slots es `ctx / slots`. */
+  ctxEffective: number | null;
+
   pid?: number | null;
   modelsDir: string | null;
   pluginDir: string | null;
@@ -586,6 +603,100 @@ export default function EnginePanel(props: Props) {
           >
             TODO AUTOMÁTICO
           </button>
+        </section>
+
+        {/* --- arranque (F8): solo se aplican al reiniciar --- */}
+        <section className="mb-4">
+          <h3 className="mb-1 font-mono text-[0.625rem] uppercase tracking-[0.2em] text-zinc-600">
+            arranque
+          </h3>
+          <p className="mb-1 font-mono text-[0.625rem] leading-relaxed text-zinc-500">
+            Vacío = lo decide el server. Estos flags se aplican **al reiniciar**: el
+            `llama-server` no admite cambiarlos en caliente.
+          </p>
+
+          <div className="space-y-1">
+            {FLAG_FIELDS.map((field) => {
+              const escrito = props.flags[field.key].trim();
+              const ctxEfetivo = field.key === "ctxSize" ? props.ctxEffective : null;
+              return (
+                <label key={field.key} className="flex items-center gap-2 font-mono text-[0.625rem]">
+                  <span className="w-24 shrink-0 text-zinc-400" title={`${field.flag} · ${field.hint}`}>
+                    {field.label}
+                  </span>
+                  <input
+                    value={props.flags[field.key]}
+                    onChange={(event) =>
+                      props.onFlagsChange({ ...props.flags, [field.key]: event.target.value })
+                    }
+                    inputMode="numeric"
+                    placeholder={field.placeholder}
+                    spellCheck={false}
+                    className="w-24 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-right text-zinc-200 outline-none transition focus:border-amber-600/60"
+                  />
+                  <span className="min-w-0 flex-1 truncate text-zinc-600">
+                    {escrito
+                      ? `${field.flag} forzado`
+                      : ctxEfetivo != null
+                        ? `efectivo del server: ${ctxEfetivo}`
+                        : field.hint}
+                  </span>
+                </label>
+              );
+            })}
+
+            <div className="flex items-center gap-2 font-mono text-[0.625rem]">
+              <span className="w-24 shrink-0 text-zinc-400" title="-fa · FlashAttention (RADV PHOENIX no soporta sobre K/V)">
+                flash attn
+              </span>
+              <div className="flex items-center gap-1">
+                {FLASH_ATTN_VALUES.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => props.onFlagsChange({ ...props.flags, flashAttn: value })}
+                    className={`rounded border px-2 py-0.5 transition ${
+                      props.flags.flashAttn === value
+                        ? "border-amber-700/60 bg-amber-950/35 text-amber-300"
+                        : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700"
+                    }`}
+                  >
+                    {value}
+                  </button>
+                ))}
+              </div>
+              <span className="min-w-0 flex-1 truncate text-zinc-600">
+                {props.flags.flashAttn ? "-fa forzado" : "auto del server"}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[0.625rem]">
+            <button
+              type="button"
+              onClick={() => props.onFlagsChange({ ctxSize: "", parallel: "", gpuLayers: "", flashAttn: "", sleepIdleSeconds: "" })}
+              className="rounded border border-zinc-800 px-2 py-0.5 text-zinc-400 transition hover:border-zinc-700"
+            >
+              TODO AUTOMÁTICO
+            </button>
+            <button
+              type="button"
+              onClick={props.onRestart}
+              disabled={props.restarting}
+              title="Para aplicar los flags hace falta reiniciar el motor"
+              className="flex items-center gap-1 rounded border border-amber-800/60 bg-amber-950/30 px-2 py-0.5 text-amber-300 transition hover:bg-amber-900/25 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RotateCcw size={10} />
+              APLICAR (REINICIAR)
+            </button>
+          </div>
+
+          <div className="mt-1 font-mono text-[0.625rem] leading-relaxed text-zinc-500">
+            escrito: {flagsSummary(props.flags) ?? "todo automático"}
+          </div>
+          <div className="font-mono text-[0.625rem] leading-relaxed text-zinc-600">
+            aplicado en este arranque: {appliedSummary(props.appliedFlags) ?? "sin flags (defaults del server)"}
+          </div>
         </section>
 
         {/* --- descargar modelo (GGUF desde Hugging Face) --- */}

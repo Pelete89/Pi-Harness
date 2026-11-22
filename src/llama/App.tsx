@@ -51,6 +51,16 @@ import {
   type LlamaUsage,
 } from "./lib/api";
 import {
+  EMPTY_FLAGS,
+  effectiveCtx,
+  flagsActive,
+  flagsRequest,
+  flagsSummary,
+  loadFlags,
+  saveFlags,
+  type LlamaFlags,
+} from "./lib/options";
+import {
   EMPTY_SAMPLING,
   loadSampling,
   samplingActive,
@@ -169,6 +179,11 @@ export default function LlamaApp() {
   const [sampling, setSampling] = useState<LlamaSampling>(() => loadSampling());
   /** `/props` del modelo activo, para enseñar muestreo/contexto efectivos. */
   const [modelPropsRaw, setModelPropsRaw] = useState<LlamaModelProps | null>(null);
+
+  // ---- Flags de arranque (F8) ----
+  /** Vacío = lo decide el server. Se aplican **solo al reiniciar**. */
+  const [flags, setFlags] = useState<LlamaFlags>(() => loadFlags());
+  const flagsRef = useRef(flags);
 
   // ---- Herramientas y permisos (L6) ----
   /** Escritura permitida en este proyecto (recordada en `config.json`). */
@@ -305,7 +320,10 @@ export default function LlamaApp() {
       // preguntar antes con `llama_status`, que a propósito **no** expone la clave:
       // el shell se quedaba con `Bearer undefined` y el server respondía
       // `unauthorized: Invalid API Key` (bug real visto en el log tras una recarga).
-      const started = await invoke<LlamaServerHandle>("llama_start");
+      // Los flags del panel (F8) van en el invoke: Rust los valida y los escribe.
+      const started = await invoke<LlamaServerHandle>("llama_start", {
+        flags: flagsRequest(flagsRef.current),
+      });
 
       if (!started) {
         setStatus("error");
@@ -680,6 +698,13 @@ export default function LlamaApp() {
       setRestarting(false);
     }
   }, [loadDetection, startEngine]);
+
+  /** Escribe y persiste los flags del panel (F8). Rust los valida al arrancar. */
+  const changeFlags = useCallback((next: LlamaFlags) => {
+    setFlags(next);
+    flagsRef.current = next;
+    saveFlags(next);
+  }, []);
 
   const refreshProps = useCallback(
     async (model: string) => {
@@ -1224,6 +1249,10 @@ export default function LlamaApp() {
             <span title="Campos de muestreo forzados en el panel del motor (vacío = automático)">
               muestreo: {samplingActive(sampling) > 0 ? `${samplingActive(sampling)} campo(s)` : "automático"}
             </span>
+            <span className="text-zinc-700">·</span>
+            <span title="Flags de arranque escritos en el panel: se aplican al reiniciar el motor">
+              arranque: {flagsSummary(flags) ?? "automático"}
+            </span>
           </div>
 
           {error && (
@@ -1394,6 +1423,10 @@ export default function LlamaApp() {
           saveSampling(next);
         }}
         modelProps={modelPropsRaw}
+        flags={flags}
+        onFlagsChange={changeFlags}
+        appliedFlags={handle?.flags ?? engineInfo?.flags ?? null}
+        ctxEffective={effectiveCtx(modelPropsRaw)}
         pid={engineInfo?.pid ?? null}
         modelsDir={handle?.modelsDir ?? engineInfo?.modelsDir ?? null}
         pluginDir={handle?.pluginDir ?? engineInfo?.pluginDir ?? null}
