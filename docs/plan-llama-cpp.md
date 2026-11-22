@@ -813,6 +813,12 @@ Las herramientas **sí entran** en v1 (D-L9 = B), pero solo el conjunto cerrado 
 Repaso decisión por decisión contra lo implementado, con lo que quedó **parcial** y lo que
 **no** entra. Lo corregido en este repaso va marcado con «(repaso)»; el resto estaba ya en pie.
 
+**Repaso 5 (Fase 2, 2026-11-23)**: tres limitaciones de la sección de abajo quedan **cerradas** —
+F8 (flags de arranque), F10 (ficha en llama) y F11 (borrado de modelos). Se midió antes de
+escribir: `DELETE /models?model=<id>` es la única forma de borrar (el cuerpo se ignora y
+`POST /models/delete` es 404), `can_remove` solo vale para entradas de la caché, y `-c` es
+contexto **total** (el slot recibe `ctx / parallel`).
+
 | # | Estado | Evidencia / matiz |
 |---|---|---|
 | D-L1 motor propio | ✅ | `src/llama/` con cliente HTTP/SSE propio; nada de proveedor de Pi ni de opencode |
@@ -834,7 +840,7 @@ Repaso decisión por decisión contra lo implementado, con lo que quedó **parci
 | D-L17 panel + chip en cabecera | ✅ **(repaso 3)** | Panel (`EnginePanel`) y **chip en `SessionHeader`**: el componente compartido admite ahora `chip` y hace **opcionales** los botones de archivos/cambios/terminal, así que llama.cpp usa la misma cabecera sin pintar paneles que no tiene. El chip lleva punto de estado + `llama.cpp · <backend>`; la línea de abajo mantiene el detalle (catálogo, props, tools, permisos, muestreo) |
 | D-L18 CSP `null` | ✅ | Sin cambios; por eso el confinamiento de `files.rs` y de `llama_tools` es la frontera |
 | D-L19 gfx1103 con override | ✅ / ⚠️ | Se documenta y se sugiere `HSA_OVERRIDE_GFX_VERSION=11.0.2`; ver D-L27 |
-| D-L20 QA con script | ✅ | `qa-llama.mjs` (13 PASS sin cargar modelo), `qa-llama-client.mjs` (10), `qa-llama-tools.mjs` (7) |
+| D-L20 QA con script | ✅ | `qa-llama.mjs` (11 PASS · 2 FAIL sin GPU en macOS; +4 sondas no destructivas de borrado H4b–H4f), `qa-llama-client.mjs` (15), `qa-llama-tools.mjs` (7) |
 | D-L21 misma release | ✅ | El descargador solo acepta assets de `b12521` |
 | D-L22 retención en el data dir | ✅ / ⚠️ | `<versión>/<backend>` + `.stamp` (version+backend+arch+digest). **Falta** el borrado de un plugin desde el panel |
 | D-L23 consentimiento + topes + 2 GB | ✅ **(repaso)** | Consentimiento explícito ✅, hueco `tamaño + 2 GB` ✅ y, desde el repaso, **tope por backend** (100/300/200 MB) con test |
@@ -890,10 +896,12 @@ MCP, herramientas definidas por el usuario, y la web UI de llama.cpp.
 ```text
 npm run build / npx tsc --noEmit         limpios
 cargo check                              limpio
-cargo test                               145 passed
-npm run qa-llama-client                  10 PASS
+cargo test                               150 passed
+npm run qa-llama-client                  15 PASS
 npm run qa-llama-tools (modelo cargado)   7 PASS
-npm run qa-llama (sin cargar modelo)     13 PASS · 6 SKIP
+npm run qa-llama (sin cargar modelo)     11 PASS · 2 FAIL · 8 SKIP en macOS
+                                          (los 2 FAIL son D1/D1b: sin GPU visible
+                                          en esta máquina; en Linux con GPU pasan)
 cargo run --example sessions_check       OK (crear, añadir, abrir, listar, confinamiento)
 cargo run --example tools_check          OK (6 herramientas, confinamiento, shell)
 cargo run --example detect_check         VRAM 16,0 GB (aprox.) · nota UMA/APU

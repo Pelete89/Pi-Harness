@@ -1,7 +1,7 @@
 # Índice único de pendientes
 
 **Propósito:** un solo sitio para consultar **qué queda** en el proyecto, con prioridad, motor afectado y la prueba que lo cierra. Los planes (`docs/plan-*.md`) siguen siendo la referencia de detalle; este índice **enlaza**, no duplica la explicación.
-**Actualizado:** 2026-11-22 — extraído de los 18 planes, de `AGENTS.md` y de la verificación del repo de hoy: `npx tsc --noEmit` **limpio**, `cargo test` **145 passed · 0 failed**. **Fase 1 aplicada el 2026-11-22**: C1–C6 corregidos, F2 resultó **ya implementado** (`c676c42`) y se añadió **V15** (la prueba visual que falta).
+**Actualizado:** 2026-11-23 — extraído de los 18 planes, de `AGENTS.md` y de la verificación: `npx tsc --noEmit` **limpio**, `cargo test` **150 passed · 0 failed**, `npm run qa-llama-client` **15 PASS**. **Fase 1 aplicada el 2026-11-22**: C1–C6 corregidos, F2 resultó **ya implementado** (`c676c42`) y se añadió **V15** (la prueba visual que falta). **Fase 2 aplicada el 2026-11-23**: cerradas **F8** (flags de arranque), **F10** (ficha en llama) y **F11** (borrado de modelos).
 **Máquinas:** Linux (Ubuntu 26.10 x86_64, `~/Pi-Harness`) y macOS (Apple Silicon). Hay pendientes que **solo** se pueden cerrar en una de las dos.
 
 ---
@@ -22,7 +22,7 @@ Atajos de verificación que casi siempre bastan:
 
 ```text
 npx tsc --noEmit            # frontend
-cargo test                  # src-tauri (145)
+cargo test                  # src-tauri (150)
 npm run build               # tsc + vite
 npm run qa-opencode         # contra un `opencode serve` desechable
 npm run qa-bridge-refresh   # driver del sidecar, HOME temporal, sin red
@@ -131,7 +131,7 @@ Verificado por grep en `src/App.tsx`, `src/opencode`, `src/llama`, `src/mlx`.
 | DU5 | **Estimación del presupuesto de contexto de MLX** (1 token / 3 caracteres) sobrestima ~33 %; `mlx_lm.server` no tiene `--max-kv-size` | `mlx/lib/context.ts` | Solo UI: el dato exacto es `usage.prompt_tokens` | **D** |
 | DU6 | **Copia de `DEFAULT_MODEL`** en `piBridge.ts` hay que compararla con `dist/core/model-resolver.js` en cada subida del SDK (en 1.5.2 faltaba un proveedor y 19 defaults viejos) | `src/backend/piBridge.ts` | Tarea manual en cada bump | **D** |
 | DU7 | **Firma ad hoc sin notarización**: distribuir a terceros exige Developer ID + notarización | `plan-macos.md` D-M11, M4 | Diferido a propósito (uso propio) | **X** |
-| DU8 | **CI solo manual** (`workflow_dispatch`) y **0 tests de frontend** (sí hay 145 Rust y 7 QA) | `.github/workflows/build.yml` | Una rotura puede pasar meses sin detectarse | **D** (M1, M4) |
+| DU8 | **CI solo manual** (`workflow_dispatch`) y **0 tests de frontend** (sí hay 150 Rust y 7 QA) | `.github/workflows/build.yml` | Una rotura puede pasar meses sin detectarse | **D** (M1, M4) |
 
 ---
 

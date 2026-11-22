@@ -448,7 +448,7 @@ Medido: `npm run qa-mlx-client` = **17 PASS · 0 FAIL** (incluye `streamChat` co
 - Captura de la ventana (regla de `AGENTS.md`: capturas de la ventana, no de pantalla completa).
 
 **Resultado (2026-11-21).**
-- `cargo test` = **139**/139; `cargo check --all-targets` limpio; `npx tsc --noEmit` limpio; `npm run build` limpio; `npm run qa-mlx-client` = 17/17; `npm run qa-llama-client` = 10/10.
+- `cargo test` = **139**/139; `cargo check --all-targets` limpio; `npx tsc --noEmit` limpio; `npm run build` limpio; `npm run qa-mlx-client` = 17/17; `npm run qa-llama-client` = 15/15.
 - Dos conversaciones de 3 turnos con el server real y el cliente de la app (`streamChat`), guardadas con las funciones `mlx_session_*`: A y B con 6 mensajes cada una, la A reabierta con sus roles y modelo `qwen3.5-4b-optiq-4bit`, ambas en el listado. Mismo modelo ⇒ mismo proceso (`mlx_start` idempotente) comprobado en M6 con el wrapper de arranque.
 - **Cambio de modelo entre conversaciones: no aplicable en v1**, el catálogo solo tiene una entrada usable. Queda para cuando haya un segundo modelo.
 - **Captura de la ventana: no hecha.** Desde terminal no se pudo fotografiar la ventana (otra ventana la tapaba) y no se escribió en la app a mano para no tocar sesiones reales. La prueba de la UI se hizo con el server y el cliente reales, no con la ventana.
