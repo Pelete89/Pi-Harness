@@ -104,7 +104,7 @@ La app lleva **dos motores**: Pi (el de siempre, por defecto) y **opencode** (se
 - **Compartido sin tocar**: `components/{Markdown,CodeBlock,Thinking,ToolCard,Chat,Dropdown,SearchBar,Highlighted}.tsx`, `lib/{export,search,highlight,theme,prefs}.ts`, `utils.ts`, `index.css`, `tailwind.config.js`.
 - **Compartido con retoque**: `Markdown.tsx` usa `lib/platform.ts` (no `lib/pi.ts`); `ToolCard` acepta el estado `streaming` de opencode además de `running`/`done`/`error`; `SessionStats`/`SessionInfoPanel`/`SettingsDialog`/`OptionsMenu` se generalizan o se duplican.
 - **Duplicado a propósito**: `src/opencode/{App,Sidebar,Composer,PermissionDialog,FormDialog}.tsx` y `src/opencode/lib/*` (los modelos de sesión y login son incompatibles).
-- **Regla**: nada de `src/opencode/` importa `src/App.tsx`, `src/lib/pi.ts` ni `src/types/pi.ts`. Lo que necesite del sistema, `src/lib/platform.ts` (`openUrl`/`pickFolder`/`saveText`; sin Tauri devuelve error claro).
+- **Regla**: nada de `src/opencode/` importa `src/App.tsx`, `src/lib/pi.ts` ni `src/types/pi.ts`. Lo que necesite del sistema, `src/lib/platform.ts` (`openUrl`/`pickFolder`/`saveText`; sin Tauri devuelve error claro). **La separación de shells es decisión deliberada (D-E1, `plan-estructura-y-optimizacion.md`)**: los cuatro motores mantienen su identidad y su `lib/*`; se comparte primitivas, cajón y librerías puras, nunca la identidad. El diagnóstico medido del 2026-11-23 (ficheros de 1219–2034 líneas, `React.memo` = 1 en todo `src/`, ≈1 ms por mensaje en el render del chat, `STREAM_FLUSH_MS` en 4 sitios) está en ese plan; las fases son **F19–F23** de `docs/pendientes.md`.
 
 **Tipos**: `src/types/ui.ts` (compartido: `UiMessage`, `ToolState`, `ModelInfo`, `SessionStatsPayload`, `EngineStatus`) y `src/types/pi.ts` (protocolo de Pi). `src/types.ts` reexporta los dos: los imports existentes (`"../types"`) no cambian.
 
@@ -284,6 +284,7 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Config Tauri**: `src-tauri/tauri.conf.json`
 * **Estilos**: `src/index.css` (base Tailwind) y las clases del mapa de `Markdown.tsx`
 * **Índice único de pendientes**: `docs/pendientes.md` (verificaciones, decisiones, funciones sin implementar, huecos por motor, deuda y fuera de alcance)
+* **Estructura y optimización de los cuatro motores (diagnóstico medido, 2026-11-23)**: `docs/plan-estructura-y-optimizacion.md` (**leer antes de tocar `Chat`, `ToolCard`, los `App.tsx` o los paneles de cualquier motor**): regla **D-E1** (shells separados a propósito) y fases E0–E6 = **F19–F23**
 * **Mejoras de madurez (sin implementar)**: `docs/plan-mejoras-proyecto.md` (M1 tests, M2 README/AGENTS, M3 linter, M4 CI, M5 duplicación)
 * **Soft-wrap de bloques de código**: `docs/plan-soft-wrap-bash.md` (**implementado** el 2026-11-11, `c676c42`, en `CodeBlock.tsx`)
 * **Plan y estado del chat**: `docs/plan-chat-render.md` (fases 0–7 hechas)
