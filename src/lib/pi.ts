@@ -23,8 +23,18 @@ export const PI_EVENT = "pi://event";
  */
 export const pi = {
   init: (workspace: string) => invoke<ReadyPayload>("pi_init", { workspace }),
-  prompt: (text: string, behavior?: "steer" | "followUp") =>
-    invoke("pi_send_prompt", { text, behavior }),
+  prompt: (
+    text: string,
+    behavior?: "steer" | "followUp",
+    images?: { data: string; mimeType: string }[],
+    files?: string[],
+  ) =>
+    invoke("pi_send_prompt", {
+      text,
+      behavior: behavior ?? null,
+      images: images && images.length ? images : null,
+      files: files && files.length ? files : null,
+    }),
   /** Ejecuta un comando de shell directo (`! comando`), como en el CLI de Pi. */
   runCommand: (text: string) => invoke("pi_run_command", { text }),
   abort: () => invoke("pi_abort"),

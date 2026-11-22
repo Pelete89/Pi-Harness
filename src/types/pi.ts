@@ -61,9 +61,29 @@ export interface ModelChangedPayload {
 /** Alias histórico del estado del puente de Pi. */
 export type BridgeStatus = EngineStatus;
 
+/** Imagen inline de un mensaje de usuario, como la guarda el transcript (D-A6). */
+export interface TranscriptImage {
+  name?: string;
+  mimeType: string;
+  /** Base64 sin prefijo. Falta cuando se superó el tope acumulado de D-A6. */
+  data?: string;
+  /** Marcador `[imagen no cargada]`: el base64 no viajó en `ready`. */
+  skipped?: boolean;
+}
+
 /** Entrada del transcript: mensaje de texto o herramienta ya ejecutada. */
 export type TranscriptEntry =
-  | { kind?: "text"; role: string; text: string; thinking?: string; at?: number }
+  | {
+      kind?: "text";
+      role: string;
+      text: string;
+      thinking?: string;
+      at?: number;
+      /** Bloques `image` del mensaje de usuario (D-A6). */
+      images?: TranscriptImage[];
+      /** Rutas de los adjuntos por referencia (D-A1). */
+      files?: string[];
+    }
   | {
       kind: "tool";
       toolId: string;

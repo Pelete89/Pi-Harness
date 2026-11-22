@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { PanelRight, Square } from "lucide-react";
+import { PanelRight, Paperclip, Square } from "lucide-react";
+import AttachmentTray from "./components/AttachmentTray";
 import Chat from "./components/Chat";
 import ConfirmDialog from "./components/ConfirmDialog";
+import DragDropOverlay from "./components/DragDropOverlay";
 import ChangesPanel from "./components/ChangesPanel";
 import FilesPanel, { type FilesHandle } from "./components/FilesPanel";
 import OptionsMenu from "./components/OptionsMenu";
@@ -12,6 +14,9 @@ import SessionStats from "./components/SessionStats";
 import TerminalPanel from "./components/TerminalPanel";
 import SettingsDialog from "./components/SettingsDialog";
 import { useAuthFlow } from "./hooks/useAuthFlow";
+import { useDragDropAttachments } from "./hooks/useDragDropAttachments";
+import { attachmentRefLine, attachmentsFromPaths, base64Of, nameFromPath } from "./lib/attachments";
+import { pickFiles } from "./lib/platform";
 import Sidebar from "./components/Sidebar";
 import ToolStatusPanel from "./components/ToolStatus";
 import { exportJson, exportMarkdown, suggestedFileName } from "./lib/export";
@@ -38,6 +43,8 @@ import type {
   SessionResources,
   SessionStatsPayload,
   ToolState,
+  TranscriptEntry,
+  UiAttachment,
   UiMessage,
   UiTextMessage,
 } from "./types";
@@ -46,6 +53,30 @@ function uid(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
+}
+
+/**
+ * Adjuntos de una entrada del transcript (D-A6): los bloques `image` y las rutas de
+ * referencia. El nombre del fichero no está en el bloque `image` del SDK, así que se
+ * reconstruye de la ruta cuando la hay.
+ */
+function transcriptAttachments(t: TranscriptEntry): UiAttachment[] {
+  const out: UiAttachment[] = [];
+  if (!("text" in t)) return out;
+  for (const image of t.images ?? []) {
+    out.push({
+      kind: "image",
+      name: image.name ?? "imagen",
+      mime: image.mimeType,
+      dataUrl: image.data ? `data:${image.mimeType};base64,${image.data}` : "",
+      size: image.data ? Math.round((image.data.length * 3) / 4) : 0,
+      skipped: image.skipped,
+    });
+  }
+  for (const path of t.files ?? []) {
+    out.push({ kind: "file", name: nameFromPath(path), path, size: 0 });
+  }
+  return out;
 }
 
 /**
@@ -85,6 +116,8 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<number | null>(null);
   const [input, setInput] = useState("");
+  /** Adjuntos del compositor: imágenes inline y ficheros por referencia (D-A1). */
+  const [attachments, setAttachments] = useState<UiAttachment[]>([]);
   /** Contador que fuerza al chat a bajar al final (envío propio / cambio de sesión). */
   const [pinRequest, setPinRequest] = useState(0);
   /** Contador que pide al chat abrir la barra de búsqueda (menú de opciones). */
@@ -226,10 +259,13 @@ export default function App() {
                 text: t.text,
                 thinking: t.thinking || undefined,
                 at: t.at,
+                ...(t.role === "user" ? { attachments: transcriptAttachments(t) } : {}),
               },
       ),
     );
     setTools([]);
+    // La bandeja es de la sesión actual: al cambiar se vacía (plan §5).
+    setAttachments([]);
     setBusy(false);
     setStatus("idle");
     setError(null);
@@ -489,6 +525,8 @@ export default function App() {
     // cierran y se olvida lo cargado (si no, se verían los cambios del anterior).
     setDiffOpen(false);
     setTerminalOpen(false);
+    // Los adjuntos también son del proyecto: si no, quedarían del anterior.
+    setAttachments([]);
   };
 
   const changeWorkspace = (ws: string) => {
@@ -673,15 +711,59 @@ export default function App() {
     diffOpenRef.current = diffOpen;
   }, [diffOpen]);
 
+  /** D-A3: el modelo activo admite la modalidad `image`; los ficheros por referencia siempre. */
+  const activeModelInfo = models.find((m) => `${m.provider}/${m.id}` === modelKey) ?? null;
+  const acceptsImages = Boolean(activeModelInfo?.input?.includes("image"));
+  const acceptsImagesRef = useRef(acceptsImages);
+  acceptsImagesRef.current = acceptsImages;
+
+  /** Pipeline común del botón ✛ y del drag & drop (D-A9): rutas → descriptor en Rust → chips. */
+  const addPaths = useCallback(async (paths: string[]) => {
+    if (!paths.length) return;
+    try {
+      const added = await attachmentsFromPaths(paths);
+      const images = added.filter((a) => a.kind === "image");
+      if (images.length && !acceptsImagesRef.current) {
+        setError("El modelo actual no admite imágenes (modalidad image)");
+        return;
+      }
+      setAttachments((prev) => [...prev, ...added]);
+      setError(null);
+    } catch (err) {
+      setError(String((err as Error)?.message ?? err));
+    }
+  }, []);
+
+  /** Selector nativo multi-fichero (el mismo que usa `pi_pick_folder`). */
+  const pickAttachments = useCallback(async () => {
+    try {
+      const paths = await pickFiles(workspace);
+      await addPaths(paths);
+    } catch (err) {
+      setError(String((err as Error)?.message ?? err));
+    }
+  }, [addPaths, workspace]);
+
+  /** Arrastre nativo de Tauri; sin overlay cuando hay un modal abierto. */
+  const dragging = useDragDropAttachments(addPaths, auth.flow !== null || settingsOpen);
+
   const send = async (asSteer = false) => {
     const text = input.trim();
-    if (!text || status === "starting" || status === "error" || auth.flow) return;
+    // El filtro con predicado conserva el narrowing de la unión (TS no lo deduce del `kind`).
+    const images = attachments.filter(
+      (a): a is Extract<UiAttachment, { kind: "image" }> => a.kind === "image" && !a.skipped,
+    );
+    const files = attachments.filter((a): a is Extract<UiAttachment, { kind: "file" }> => a.kind === "file");
+    // D-A8: se permite enviar solo adjunto (con texto vacío), pero no nada.
+    if ((!text && !attachments.length) || status === "starting" || status === "error" || auth.flow) return;
     setInput("");
     // Un comando directo (`! comando`), como en el CLI de Pi: no pasa por el
-    // modelo, se ejecuta y se muestra en su propio bloque del hilo.
+    // modelo, se ejecuta y se muestra en su propio bloque del hilo. Los adjuntos
+    // no aplican (D-A7): se ignoran y se avisa.
     if (text.startsWith("!")) {
       const command = text.slice(1).trim();
       if (!command) return;
+      if (attachments.length) setNotice("El comando directo no admite adjuntos: se han ignorado");
       setError(null);
       const id = uid();
       currentCommand.current = { id, command };
@@ -712,15 +794,22 @@ export default function App() {
       }
       return;
     }
+    const imagePayloads = images.map((a) => ({ data: base64Of(a.dataUrl), mimeType: a.mime }));
+    const filePaths = files.map((a) => a.path);
+    // La referencia va en el texto del prompt (el modelo la lee con `read`, D-A1);
+    // el hilo pinta los chips y omite esas líneas.
+    const body = text + attachmentRefLine(filePaths);
+    const ownAttachments = attachments.length ? [...attachments] : undefined;
+    setAttachments([]);
     setMessages((prev) => [
       ...prev,
-      { kind: "text", id: uid(), role: "user", text, at: Date.now() },
+      { kind: "text", id: uid(), role: "user", text: body, at: Date.now(), attachments: ownAttachments },
     ]);
     // El mensaje propio tiene que ser visible aunque el usuario estuviera leyendo arriba.
     setPinRequest((n) => n + 1);
     setError(null);
     try {
-      await pi.prompt(text, asSteer || busy ? "steer" : undefined);
+      await pi.prompt(body, asSteer || busy ? "steer" : undefined, imagePayloads, filePaths);
     } catch (err) {
       setError(String((err as Error)?.message ?? err));
     }
@@ -754,6 +843,7 @@ export default function App() {
 
   return (
     <div className="relative flex h-full bg-zinc-950 text-zinc-200">
+      <DragDropOverlay visible={dragging} />
       <Sidebar
         workspace={workspace}
         onWorkspaceChange={changeWorkspace}
@@ -849,7 +939,14 @@ export default function App() {
         {/* ---- Entrada de prompts (se envía con ENTER; sin botón) ---- */}
         <div className="bg-zinc-950 px-3 py-3">
           <div className={`mx-auto w-full ${READ_COLUMN}`}>
-            <div className="relative">
+            <div className="relative rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 focus-within:border-amber-600/60">
+              {/* Bandeja de adjuntos (D-A1): dentro del mismo recuadro, encima del textarea. */}
+              <AttachmentTray
+                items={attachments}
+                onRemove={(index) => setAttachments((prev) => prev.filter((_, i) => i !== index))}
+                onClear={() => setAttachments([])}
+                onOpenFile={openInFiles}
+              />
               <textarea
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -868,36 +965,57 @@ export default function App() {
                       ? "Escribe para STEER (interrompe la ejecución actual)…"
                       : "Escribe un prompt para Pi…"
                 }
-                className="max-h-60 min-h-[72px] w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2.5 pr-10 text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none focus:border-amber-600/60 disabled:cursor-not-allowed disabled:opacity-60"
+                className="max-h-60 min-h-[48px] w-full resize-none bg-transparent text-sm leading-relaxed text-zinc-200 placeholder-zinc-600 outline-none disabled:cursor-not-allowed disabled:opacity-60"
               />
-              <button
-                onClick={() =>
-                  setSessionInfoOpen((value) => {
-                    const next = !value;
-                    if (next) setFilesOpen(false);
-                    return next;
-                  })
-                }
-                title={
-                  sessionInfoOpen
-                    ? "Ocultar la información de la sesión"
-                    : "Ver la información de la sesión"
-                }
-                aria-expanded={sessionInfoOpen}
-                className={`absolute right-2 top-2 rounded p-1 transition hover:bg-zinc-800 hover:text-amber-400 ${
-                  sessionInfoOpen ? "text-amber-400" : "text-zinc-500"
-                }`}
-              >
-                <PanelRight size={13} />
-              </button>
+              <div className="absolute right-2 top-2 flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void pickAttachments()}
+                  disabled={auth.flow !== null}
+                  title={
+                    acceptsImages
+                      ? "Adjuntar archivos o imágenes (también puedes arrastrarlos a la ventana)"
+                      : "El modelo actual no admite imágenes; solo se adjuntan ficheros como referencia"
+                  }
+                  className="rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Paperclip size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSessionInfoOpen((value) => {
+                      const next = !value;
+                      if (next) setFilesOpen(false);
+                      return next;
+                    })
+                  }
+                  title={
+                    sessionInfoOpen
+                      ? "Ocultar la información de la sesión"
+                      : "Ver la información de la sesión"
+                  }
+                  aria-expanded={sessionInfoOpen}
+                  className={`rounded p-1 transition hover:bg-zinc-800 hover:text-amber-400 ${
+                    sessionInfoOpen ? "text-amber-400" : "text-zinc-500"
+                  }`}
+                >
+                  <PanelRight size={13} />
+                </button>
+              </div>
             </div>
           </div>
-          {(busy || notice || error || auth.flow) && (
+          {(busy || notice || error || auth.flow || !acceptsImages) && (
             <div
               className={`mx-auto mt-1 flex w-full items-center justify-between gap-3 font-mono text-[0.6875rem] text-zinc-600 ${READ_COLUMN}`}
             >
               <span className={`shrink-0 ${auth.flow ? "text-amber-400" : ""}`}>
                 {auth.flow ? "LOGIN EN CURSO" : notice}
+                {!acceptsImages && (
+                  <span className="ml-2 text-zinc-500">
+                    el modelo actual no admite imágenes (solo referencia)
+                  </span>
+                )}
               </span>
               <div className="flex min-w-0 items-center justify-end gap-3">
                 {busy && (

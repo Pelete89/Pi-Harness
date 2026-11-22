@@ -20,10 +20,12 @@ import {
   type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
 // Solo tipos: esbuild los borra, así que `pi-ai` no entra en el bundle.
-import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
+import type { AuthEvent, AuthInteraction, AuthPrompt, ImageContent } from "@earendil-works/pi-ai";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import { homedir } from "node:os";
+// Solo la parte pura de los adjuntos: `src/lib/attachments.ts` trae `canvas` (navegador).
+import { splitRefLine } from "../lib/attachmentsRefs";
 
 type SessionMode =
   | { kind: "new" }
@@ -162,8 +164,45 @@ function truncateResult(text: string): { text: string; truncated: boolean } {
   return { text: text.slice(0, MAX_RESULT_CHARS), truncated: true };
 }
 
+/**
+ * Tope acumulado de base64 de imágenes en el payload `ready` (D-A6). El transcript
+ * viaja entero por una línea JSON, así que una sesión con muchas imágenes podría
+ * tardar demasiado al abrirse; lo que pasa del presupuesto se marca.
+ */
+const MAX_TRANSCRIPT_IMAGE_BYTES = 10 * 1024 * 1024;
+
+/** Bloques `image` de un mensaje de usuario (el nombre real no está en el bloque). */
+function imagesOf(
+  content: unknown,
+  budget: { left: number },
+): { mimeType: string; data?: string; skipped?: boolean }[] {
+  if (!Array.isArray(content)) return [];
+  const items: { mimeType: string; data?: string; skipped?: boolean }[] = [];
+  for (const c of content as { type?: string; data?: unknown; mimeType?: unknown }[]) {
+    if (!c || c.type !== "image") continue;
+    const data = String(c.data ?? "");
+    const mimeType = String(c.mimeType ?? "image/png");
+    if (!data) continue;
+    if (data.length > budget.left) {
+      items.push({ mimeType, skipped: true });
+      continue;
+    }
+    budget.left -= data.length;
+    items.push({ mimeType, data });
+  }
+  return items;
+}
+
 type TranscriptEntry =
-  | { kind?: "text"; role: string; text: string; thinking?: string; at?: number }
+  | {
+      kind?: "text";
+      role: string;
+      text: string;
+      thinking?: string;
+      at?: number;
+      images?: { name?: string; mimeType: string; data?: string; skipped?: boolean }[];
+      files?: string[];
+    }
   | {
       kind: "tool";
       toolId: string;
@@ -200,11 +239,23 @@ function transcriptOf(s: AgentSession): TranscriptEntry[] {
   }
 
   const out: TranscriptEntry[] = [];
+  const imageBudget = { left: MAX_TRANSCRIPT_IMAGE_BYTES };
   for (const m of raw) {
     // `timestamp` del mensaje = epoch ms (el de la entrada JSONL es ISO).
     const at = typeof m.timestamp === "number" ? m.timestamp : undefined;
     if (m.role === "user") {
-      out.push({ role: "user", text: textOf(m.content), at });
+      const text = textOf(m.content);
+      const images = imagesOf(m.content, imageBudget);
+      // Las rutas de referencia están dentro del texto (el JSONL no guarda un campo
+      // `files`), así que se reconstruyen con el mismo prefijo que usa el frontend.
+      const files = splitRefLine(text).paths;
+      out.push({
+        role: "user",
+        text,
+        at,
+        ...(images.length ? { images } : {}),
+        ...(files.length ? { files } : {}),
+      });
       continue;
     }
     if (m.role !== "assistant") continue;
@@ -586,15 +637,30 @@ function sourceLabel(skill: { sourceInfo: { scope: string; origin: string; sourc
   return info.scope === "user" ? "usuario" : info.scope === "project" ? "proyecto" : "temporal";
 }
 
-async function handlePrompt(text: string, behavior?: "steer" | "followUp"): Promise<void> {
+/**
+ * Prompt con adjuntos (D-A1 y D-A5). El texto ya lleva la línea de referencia
+ * (`Archivo adjunto: …`), que compone el frontend para que el chat y el transcript
+ * coincidan; aquí solo se añaden las imágenes inline del `PromptOptions`.
+ * En steer/followUp el SDK encola y normaliza las imágenes al entregar.
+ */
+async function handlePrompt(
+  text: string,
+  behavior?: "steer" | "followUp",
+  images?: { data: string; mimeType: string }[],
+  files?: string[],
+): Promise<void> {
   if (!session) {
     out({ type: "error", message: "No active session. Call init first." });
     return;
   }
   // Si ya hay una ejecución en curso, el SDK exige declarar la intención.
-  const options = busy ? { streamingBehavior: (behavior ?? "followUp") as "steer" | "followUp" } : undefined;
+  const options: { streamingBehavior?: "steer" | "followUp"; images?: ImageContent[] } = {};
+  if (busy) options.streamingBehavior = behavior ?? "followUp";
+  if (images?.length) options.images = images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType }));
+  // Solo cantidades: el base64 nunca se registra.
+  log(`prompt: ${text.length} car., ${images?.length ?? 0} imágenes, ${files?.length ?? 0} ficheros`);
   try {
-    await session.prompt(text, options);
+    await session.prompt(text, Object.keys(options).length ? options : undefined);
   } catch (err) {
     out({ type: "error", message: String((err as Error)?.message ?? err) });
   }
@@ -673,7 +739,12 @@ rl.on("line", (line: string) => {
         }
         case "prompt":
           if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
-          await handlePrompt(String(cmd.text ?? ""), cmd.behavior);
+          await handlePrompt(
+            String(cmd.text ?? ""),
+            cmd.behavior,
+            Array.isArray(cmd.images) ? cmd.images : undefined,
+            Array.isArray(cmd.files) ? cmd.files : undefined,
+          );
           break;
         case "run_command":
           if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");

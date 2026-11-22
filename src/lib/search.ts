@@ -1,4 +1,4 @@
-import type { UiMessage } from "../types";
+import type { UiMessage, UiTextMessage } from "../types";
 
 /**
  * Normaliza para comparar: minúsculas y sin diacríticos, así `nino` encuentra
@@ -19,7 +19,12 @@ export function haystackOf(m: UiMessage): string {
   if (m.kind === "command") {
     return [m.command, m.output ?? ""].join("\n");
   }
-  return [m.text, m.thinking ?? ""].join("\n");
+  const parts = [m.text, m.thinking ?? ""];
+  // Los adjuntos también son texto buscable (nombre y ruta), aunque se pinten como chips.
+  if (m.attachments?.length) {
+    parts.push(m.attachments.map((a) => `${a.name} ${a.path ?? ""}`.trim()).join("\n"));
+  }
+  return parts.join("\n");
 }
 
 function safeJson(v: unknown): string {

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown } from "lucide-react";
-import type { BridgeStatus, UiMessage } from "../types";
+import { ArrowDown, Paperclip } from "lucide-react";
+import type { BridgeStatus, UiAttachment, UiMessage, UiTextMessage } from "../types";
 import { countOccurrences, findMatches, haystackOf } from "../lib/search";
+import { fmtSize, splitRefLine } from "../lib/attachments";
 import Markdown from "./Markdown";
 import SearchBar from "./SearchBar";
 import ThinkingBlock from "./Thinking";
@@ -31,6 +32,77 @@ interface Props {
   assistantLabel?: string;
   /** Abre una ruta desde una tarjeta de herramienta en el panel de archivos. */
   onOpenFile?: (path: string) => void;
+}
+
+/**
+ * Texto sin las líneas de referencia (`Archivo adjunto: …`): los adjuntos ya se pintan
+ * como chips, así que la ruta no sale dos veces. El mensaje guardado conserva el texto
+ * completo —el que recibió el modelo— para la búsqueda y el export.
+ */
+function shownText(m: UiTextMessage): string {
+  if (m.role !== "user" || !m.attachments?.length) return m.text;
+  return splitRefLine(m.text).body || m.text;
+}
+
+/**
+ * Adjuntos de la burbuja de usuario (Fase 2, paso 10): miniaturas en fila y chips
+ * de fichero con la ruta en el `title`. Van **dentro** del nodo del mensaje, sin ids
+ * propios, para no romper `data-msg-id` (búsqueda N2 y auto-scroll anclado).
+ */
+function AttachmentChips({
+  items,
+  onOpenFile,
+}: {
+  items: UiAttachment[];
+  onOpenFile?: (path: string) => void;
+}) {
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2">
+      {items.map((a, index) => {
+        if (a.kind === "image") {
+          if (a.skipped) {
+            return (
+              <span key={index} className="font-mono text-[0.6875rem] text-zinc-500">
+                [imagen no cargada]
+              </span>
+            );
+          }
+          const open = a.path && onOpenFile ? () => onOpenFile(a.path as string) : undefined;
+          return (
+            <button
+              key={index}
+              type="button"
+              onClick={open}
+              title={a.path ? `${a.path} · ${fmtSize(a.size ?? 0)}` : `${a.name} · ${a.mime}`}
+              className={open ? "cursor-pointer hover:ring-1 hover:ring-amber-500/50" : "cursor-default"}
+            >
+              <img
+                src={a.dataUrl}
+                alt={a.name || "imagen adjunta"}
+                className="max-h-28 max-w-[12rem] rounded border border-zinc-700 object-cover"
+              />
+            </button>
+          );
+        }
+        const open = onOpenFile ? () => onOpenFile(a.path) : undefined;
+        return (
+          <button
+            key={index}
+            type="button"
+            onClick={open}
+            title={`${a.path} · ${fmtSize(a.size)}`}
+            className={`flex max-w-[24rem] items-center gap-1.5 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-[0.6875rem] text-zinc-300 ${
+              open ? "cursor-pointer hover:border-amber-500/50" : "cursor-default"
+            }`}
+          >
+            <Paperclip size={12} className="shrink-0 text-amber-500" />
+            <span className="truncate">{a.name || a.path}</span>
+            <span className="shrink-0 text-zinc-600">{fmtSize(a.size)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 export default function Chat({
@@ -257,6 +329,9 @@ export default function Chat({
                       </span>
                     )}
                   </div>
+                  {fromUser && m.attachments?.length && (
+                    <AttachmentChips items={m.attachments} onOpenFile={onOpenFile} />
+                  )}
                   {m.thinking?.trim() && (
                     <ThinkingBlock
                       text={m.thinking}
@@ -265,7 +340,10 @@ export default function Chat({
                     />
                   )}
                   <div className="text-sm leading-relaxed text-zinc-200">
-                    <Markdown text={m.text} highlight={m.id === focusId && query ? query : ""} />
+                    <Markdown
+                      text={shownText(m)}
+                      highlight={m.id === focusId && query ? query : ""}
+                    />
                     {m.streaming && m.text && <span className="cursor-blink" />}
                   </div>
                 </div>
