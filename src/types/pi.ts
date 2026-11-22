@@ -25,10 +25,22 @@ export interface SessionInfo {
   firstMessage: string;
 }
 
-/** Respuesta de `pi_list_models`. */
+/** Bloque `refresh` que solo manda `refresh_models` (D-R2). */
+export interface ModelsRefreshInfo {
+  /** Proveedores pedidos; vacío = todos los configurados (D-R6). */
+  providers: string[];
+  /** `Models.refresh()` no rechaza: los errores vienen aquí. */
+  errors: { provider: string; message: string }[];
+  aborted: boolean;
+  elapsedMs: number;
+}
+
+/** Respuesta de `pi_list_models` (y de `pi_refresh_models`, con `refresh`). */
 export interface ModelsPayload {
   current: { provider: string; id: string } | null;
   models: ModelInfo[];
+  /** Presente solo en la respuesta de `pi_refresh_models`. */
+  refresh?: ModelsRefreshInfo;
 }
 
 /** Proyecto = directorio de trabajo con sesiones guardadas. */

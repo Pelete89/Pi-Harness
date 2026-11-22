@@ -95,6 +95,20 @@ impl Bridge {
             pending_auth: None,
         }
     }
+
+    /// ¿Hay alguna respuesta del sidecar en vuelo? `take_pending` entrega un
+    /// `error` al comando pendiente **más antiguo**, así que con otro comando
+    /// esperando no se puede lanzar `refresh_models`: su rechazo robaría su
+    /// oneshot (D-R4, regla de la fase R1).
+    pub fn any_pending(&self) -> bool {
+        self.pending_ready.is_some()
+            || self.pending_model_change.is_some()
+            || self.pending_models.is_some()
+            || self.pending_thinking.is_some()
+            || self.pending_projects.is_some()
+            || self.pending_sessions.is_some()
+            || self.pending_auth.is_some()
+    }
 }
 
 /// Versión mínima de Node que exige Pi (`engines`: `>=22.19.0`).
@@ -572,6 +586,48 @@ async fn pi_list_models(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<Value, 
     wait_ready(rx).await
 }
 
+/// Refresca el catálogo dinámico del runtime (D-R1) y espera la misma respuesta
+/// `models` (`list_models` es la lectura barata de la última lista conocida).
+/// Comparte `pending_models`: un solo comando de catálogo a la vez (D-R3).
+#[tauri::command]
+async fn pi_refresh_models(
+    bridge: State<'_, Arc<Mutex<Bridge>>>,
+    providers: Option<Vec<String>>,
+    timeout_ms: Option<u64>,
+) -> Result<Value, String> {
+    let (tx, rx) = oneshot::channel();
+    // Solo conteos: nunca el nombre de un proveedor con credencial (D-A4).
+    let count = providers.as_ref().map(|p| p.len()).unwrap_or(0);
+    let timeout = timeout_ms.unwrap_or(15_000);
+    {
+        let mut g = bridge.lock().await;
+        if g.pending_models.is_some() {
+            return Err("ya hay una petición de modelos en curso".into());
+        }
+        // Con otro comando pendiente el `error` del refresco se entregaría al
+        // comando más antiguo (regla de `take_pending`, D-R4): no se lanza.
+        if g.any_pending() {
+            return Err("ya hay otra petición del sidecar en curso".into());
+        }
+        g.pending_models = Some(tx);
+        let stdin = g
+            .stdin
+            .as_mut()
+            .ok_or("bridge no inicializado (llama pi_init primero)")?;
+        send_line(
+            stdin,
+            &json!({
+                "cmd": "refresh_models",
+                "providers": providers,
+                "timeoutMs": timeout,
+            }),
+        )
+        .await?;
+    }
+    eprintln!("[bridge] refresh_models: proveedores={count} timeout={timeout}");
+    wait_ready(rx).await
+}
+
 /// Cambia el modelo de la sesión activa y espera la confirmación `model_changed`.
 #[tauri::command]
 async fn pi_set_model(
@@ -1014,6 +1070,7 @@ pub fn run() {
             pi_abort,
             pi_list_sessions,
             pi_list_models,
+            pi_refresh_models,
             pi_set_model,
             pi_get_thinking,
             pi_list_projects,

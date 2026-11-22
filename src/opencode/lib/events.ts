@@ -120,6 +120,56 @@ export function subscribe({
   };
 }
 
+/** Eventos que cambian el catálogo de modelos (D-R10). */
+const MODEL_REFRESH_EVENTS = new Set([
+  "credential.updated",
+  "credential.switched",
+  "integration.updated",
+]);
+
+/**
+ * ¿Este evento justifica volver a pedir `GET /api/model`? (D-R11)
+ *
+ * Función pura a propósito: `scripts/qa-opencode.mjs` la comprueba sin app ni
+ * servidor. `server.connected` **no** está aquí (llega en cada apertura del
+ * stream y no informa de cambios de catálogo).
+ */
+export function shouldRefreshModels(type: string): boolean {
+  return MODEL_REFRESH_EVENTS.has(type);
+}
+
+/** Planificador del debounce; se sustituye en QA para no esperar temporizadores reales. */
+export type DebounceScheduler = (fire: () => void, ms: number) => () => void;
+
+/**
+ * Debounce de 400 ms (D-R10): una ráfaga de eventos produce **una** petición,
+ * no una por evento. El primer `push()` arma el temporizador; los siguientes,
+ * mientras está armado, no vuelven a armarlo.
+ */
+export function createDebouncer(
+  delayMs: number,
+  fire: () => void,
+  schedule: DebounceScheduler = (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+): { push: () => void; cancel: () => void } {
+  let cancel: (() => void) | null = null;
+  return {
+    push() {
+      if (cancel) return;
+      cancel = schedule(() => {
+        cancel = null;
+        fire();
+      }, delayMs);
+    },
+    cancel() {
+      if (cancel) cancel();
+      cancel = null;
+    },
+  };
+}
+
 /**
  * Suscripción a los eventos del proceso que emite Rust (no confundir con la SSE):
  * hoy solo `oc://exited`. Se importa `listen` de forma perezosa para que este

@@ -137,7 +137,7 @@ import {
   toUiMessages,
   type StreamBuffer,
 } from "./lib/adapters";
-import { listenProcessExit, subscribe, type OcEvent } from "./lib/events";
+import { createDebouncer, listenProcessExit, shouldRefreshModels, subscribe, type OcEvent } from "./lib/events";
 
 const EXPECTED_VERSION = "2.3.2";
 const PAGE_SIZE = 30;
@@ -321,6 +321,9 @@ export default function OpenCodeApp() {
   const [freeOnly, setFreeOnly] = useState(loadFreeOnly);
   /** Contador para recargar modelos tras conectar/desconectar un proveedor. */
   const [modelsRefresh, setModelsRefresh] = useState(0);
+  /** Refresco del catálogo en curso (D-R9) y hora del último refresco (D-R13). */
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [lastModelsAt, setLastModelsAt] = useState<number | null>(null);
   const [preferredModel, setPreferredModel] = useState<string | null>(
     () => readStoredModel(readStoredDirectory() ?? ""),
   );
@@ -734,20 +737,23 @@ export default function OpenCodeApp() {
     return () => controller.abort();
   }, [client, phase, directory, freeOnly, modelsRefresh]);
 
-  // Modelos disponibles (solo gratis en v1) + preferencia por proyecto.
-  useEffect(() => {
-    if (!client || phase !== "ready" || !directory) return;
-    const controller = new AbortController();
-    void (async () => {
+  /**
+   * Modelos + preferencia por proyecto (fase O5, ahora extraída para poder
+   * reutilizarse desde el botón REFRESCAR y desde el SSE, D-R11). Respeta
+   * `freeOnly` y **no** pisa la preferencia guardada si sigue en la lista.
+   */
+  const loadModelsNow = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!client || phase !== "ready" || !directory) return;
       try {
         // Agentes (V7): los primarios van al selector del sidebar.
-        void listAgents(client, directory, controller.signal)
+        void listAgents(client, directory, signal)
           .then((list) => {
-            if (!controller.signal.aborted) setAgents(list);
+            if (!signal?.aborted) setAgents(list);
           })
           .catch(() => undefined);
-        const available = visibleModels(await listModels(client, directory, controller.signal), freeOnly);
-        if (controller.signal.aborted) return;
+        const available = visibleModels(await listModels(client, directory, signal), freeOnly);
+        if (signal?.aborted) return;
         setModels(available);
 
         const stored = readStoredModel(directory);
@@ -756,8 +762,8 @@ export default function OpenCodeApp() {
           setPreferredVariant(readStoredVariant(directory, stored) ?? DEFAULT_VARIANT);
           return;
         }
-        const fallback = await defaultModel(client, directory, controller.signal);
-        if (controller.signal.aborted) return;
+        const fallback = await defaultModel(client, directory, signal);
+        if (signal?.aborted) return;
         if (fallback) {
           const key = modelRefKey(fallback);
           setPreferredModel(key);
@@ -767,9 +773,40 @@ export default function OpenCodeApp() {
       } catch {
         // sin modelos la UI sigue funcionando (el selector queda deshabilitado)
       }
-    })();
+    },
+    [client, phase, directory, freeOnly],
+  );
+
+  useEffect(() => {
+    if (!client || phase !== "ready" || !directory) return;
+    const controller = new AbortController();
+    void loadModelsNow(controller.signal);
     return () => controller.abort();
-  }, [client, phase, directory, freeOnly, modelsRefresh]);
+  }, [client, phase, directory, freeOnly, modelsRefresh, loadModelsNow]);
+
+  /**
+   * Refresco manual del catálogo (D-R9): el mismo gesto que en Pi. Aquí es una
+   * petición al servidor (`GET /api/model`); la caché la tiene él, no la app
+   * (D-R13), así que no hay TTL ni temporizador propio.
+   */
+  const refreshModels = useCallback(async () => {
+    if (!client || phase !== "ready" || !directory) return;
+    // `busy` se deriva más abajo; aquí se usa `busyIds` para no leerlo antes.
+    if (busyIds.size > 0) {
+      setError("No se puede refrescar el catálogo mientras el agente trabaja.");
+      return;
+    }
+    setRefreshingModels(true);
+    setError(null);
+    try {
+      await loadModelsNow();
+      setLastModelsAt(Date.now());
+    } catch (cause) {
+      setError(String((cause as Error)?.message ?? cause));
+    } finally {
+      setRefreshingModels(false);
+    }
+  }, [busyIds, client, directory, phase, loadModelsNow]);
 
   // ---- SSE ----------------------------------------------------------------
 
@@ -785,6 +822,16 @@ export default function OpenCodeApp() {
       }, 400);
     };
 
+    // D-R10: credenciales e integraciones refrescan el catálogo con el mismo
+    // debounce (400 ms): una ráfaga de eventos es **una** petición. La señal es
+    // la de esta suscripción, así que al desmontar no se escribe estado (regla
+    // de `:750`).
+    const modelsController = new AbortController();
+    const refreshModelsDebounced = createDebouncer(400, () => {
+      if (modelsController.signal.aborted) return;
+      void loadModelsNow(modelsController.signal);
+    });
+
     const close = subscribe({
       url: handle.url,
       password: handle.password,
@@ -798,6 +845,13 @@ export default function OpenCodeApp() {
 
         const { type, data } = eventPayload(event);
         const sessionID = data.sessionID ?? null;
+
+        // Catálogo: `credential.updated` / `credential.switched` /
+        // `integration.updated` (D-R10, criterio en `shouldRefreshModels`, D-R11).
+        if (shouldRefreshModels(type)) {
+          refreshModelsDebounced.push();
+          return;
+        }
 
         // Permisos: bloquean el turno hasta que se responden.
         if (type === "permission.asked") {
@@ -937,19 +991,23 @@ export default function OpenCodeApp() {
             .catch(() => undefined);
         }
         refreshList();
+        // D-R10: en la resincronización también el catálogo (hubo eventos perdidos).
+        refreshModelsDebounced.push();
       },
       onError: () => undefined,
     });
 
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
+      refreshModelsDebounced.cancel();
+      modelsController.abort();
       close();
       if (flushTimer.current) {
         clearTimeout(flushTimer.current);
         flushTimer.current = null;
       }
     };
-  }, [handle, phase, client, directory, search, load, flush, scheduleFlush, replaceMessages, refreshSession, loadMessages, enqueuePermission, showNotice]);
+  }, [handle, phase, client, directory, search, load, flush, scheduleFlush, replaceMessages, refreshSession, loadMessages, enqueuePermission, showNotice, loadModelsNow]);
 
   // ---- Acciones -----------------------------------------------------------
 
@@ -1575,6 +1633,9 @@ export default function OpenCodeApp() {
         models={models}
         modelKey={effectiveModelKey}
         onModelChange={(key) => void changeModel(key)}
+        onRefreshModels={() => void refreshModels()}
+        refreshingModels={refreshingModels}
+        lastModelsAt={lastModelsAt}
         variant={effectiveVariant}
         variantOptions={variantOptions}
         onVariantChange={(variant) => void changeVariant(variant)}

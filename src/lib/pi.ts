@@ -45,6 +45,16 @@ export const pi = {
   newSession: (workspace: string) =>
     invoke<ReadyPayload>("pi_new_session", { workspace }),
   listModels: () => invoke<ModelsPayload>("pi_list_models"),
+  /**
+   * Refresco explícito del catálogo dinámico (D-R1). `providers` vacío = todos los
+   * configurados (D-R6); `timeoutMs` se acota a 1–30 s en el sidecar (D-R4).
+   * Comparte el oneshot `pending_models` con `list_models`: no lanzar los dos a la vez (D-R3).
+   */
+  refreshModels: (providers?: string[], timeoutMs?: number) =>
+    invoke<ModelsPayload>("pi_refresh_models", {
+      providers: providers && providers.length ? providers : null,
+      timeoutMs: timeoutMs ?? null,
+    }),
   setModel: (provider: string, id: string) =>
     invoke<ModelChangedPayload>("pi_set_model", { provider, id }),
   listProjects: () => invoke<ProjectsPayload>("pi_list_projects"),

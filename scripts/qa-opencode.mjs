@@ -12,9 +12,10 @@
  *
  *   QA_URL=http://127.0.0.1:4995 QA_PASSWORD=pw npm run qa-opencode
  *
- * Comprueba: proyectos/sesiones, hilo (invariantes + recarga idempotente),
- * streaming simulado, export, búsqueda, modelos, cola/interrupción, permisos y
- * los dos caminos de fallo del turno (`step.failed` / `execution.failed`).
+ * Comprueba: refresco del catálogo (funciones puras, D-R10/D-R11), proyectos y
+ * sesiones, hilo (invariantes + recarga idempotente), streaming simulado, export,
+ * búsqueda, modelos, cola/interrupción, permisos y los dos caminos de fallo del
+ * turno (`step.failed` / `execution.failed`).
  *
  * Requiere `node --experimental-transform-types` (lo pasa el script npm) y el
  * resolver de `scripts/qa/resolver.mjs`, que imita a Vite resolviendo imports
@@ -42,6 +43,7 @@ const { freeModels, listModels, switchModel } = await import(`${R}/models.ts`);
 const { cancelInboxItem, interruptSession, listInbox, sendPrompt } = await import(`${R}/prompt.ts`);
 const { exportJson, exportMarkdown } = await import("../src/lib/export.ts");
 const { findMatches } = await import("../src/lib/search.ts");
+const { createDebouncer, shouldRefreshModels } = await import(`${R}/events.ts`);
 
 let pass = 0, fail = 0, skipped = 0;
 const check = (name, ok, detail = "") => {
@@ -59,7 +61,47 @@ const checkHistory = (name, ok, detail = "") => {
 };
 
 const client = new OcClient(BASE, PASSWORD);
-await waitForServer(client, { timeoutMs: 8000 });
+
+// K. Refresco del catálogo (plan-refresco-modelos.md, D-R10 y D-R11).
+// Funciones puras: se comprueban antes de tocar el servidor, así la fase R3 se
+// verifica aunque no haya `opencode serve` levantado.
+check("K1 shouldRefreshModels: credenciales e integraciones (D-R10)",
+  shouldRefreshModels("credential.updated") &&
+    shouldRefreshModels("credential.switched") &&
+    shouldRefreshModels("integration.updated"));
+check("K2 shouldRefreshModels: el hilo y server.connected no refrescan",
+  !shouldRefreshModels("session.text.delta") &&
+    !shouldRefreshModels("server.connected") &&
+    !shouldRefreshModels("session.execution.succeeded"));
+
+// K3–K5: una ráfaga de eventos produce **una** petición. El planificador es
+// falso para no esperar 400 ms reales.
+const armed = [];
+const fakeSchedule = (fn) => {
+  armed.push(fn);
+  return () => {
+    armed.length = 0;
+  };
+};
+const fired = [];
+const debouncer = createDebouncer(400, () => fired.push(1), fakeSchedule);
+debouncer.push();
+debouncer.push();
+debouncer.push();
+check("K3 debounce: ráfaga de 3 eventos → 1 temporizador", armed.length === 1, `${armed.length} en cola`);
+armed[0]();
+check("K4 debounce: la ráfaga dispara una sola petición", fired.length === 1, `${fired.length} llamadas`);
+debouncer.push();
+debouncer.cancel();
+check("K5 debounce: cancel desarma sin disparar", fired.length === 1 && armed.length === 0, `${fired.length} llamadas`);
+
+try {
+  await waitForServer(client, { timeoutMs: 8000 });
+} catch (cause) {
+  console.log(`\nSin servidor en ${BASE}: el resto de casos no se ejecuta.`);
+  console.log(`\nRESUMEN: ${pass} PASS · ${fail} FAIL · ${skipped} SKIP`);
+  process.exit(1);
+}
 
 // A. Proyectos y listado
 const projects = await listProjects(client);

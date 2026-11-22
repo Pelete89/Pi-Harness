@@ -20,7 +20,7 @@ import {
   type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
 // Solo tipos: esbuild los borra, así que `pi-ai` no entra en el bundle.
-import type { AuthEvent, AuthInteraction, AuthPrompt, ImageContent } from "@earendil-works/pi-ai";
+import type { Api, AuthEvent, AuthInteraction, AuthPrompt, ImageContent, Model } from "@earendil-works/pi-ai";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import { homedir } from "node:os";
@@ -66,6 +66,71 @@ type ActiveLogin = {
 };
 
 let activeLogin: ActiveLogin | null = null;
+
+/**
+ * Refresco del catálogo en curso (`refresh_models`). Uno solo a la vez y
+ * cancelable al apagar: un `refresh()` colgado dejaría `inFlight > 0` y
+ * `maybeExit()` nunca llegaría a salir (D-R4).
+ */
+let activeRefresh: AbortController | null = null;
+
+/** Tope del refresco (el mismo de D-L13 b) y de la lectura posterior del catálogo. */
+const REFRESH_TIMEOUT_MS = 15_000;
+const REFRESH_READ_TIMEOUT_MS = 10_000;
+
+/** Bloque `refresh` del evento `models` (D-R2); `list_models` no lo manda. */
+type RefreshInfo = {
+  /** Proveedores pedidos; vacío = todos los configurados (D-R6). */
+  providers: string[];
+  /** `Models.refresh()` no rechaza: los errores y la cancelación vienen aquí. */
+  errors: { provider: string; message: string }[];
+  aborted: boolean;
+  elapsedMs: number;
+};
+
+function refreshTimeoutMs(raw: unknown): number {
+  const n = typeof raw === "number" && Number.isFinite(raw) ? raw : REFRESH_TIMEOUT_MS;
+  return Math.min(30_000, Math.max(1_000, n));
+}
+
+/** Una sola entrada `models` para el catálogo. */
+function modelInfoOf(m: Model<Api>): Record<string, unknown> {
+  return {
+    provider: m.provider,
+    id: m.id,
+    name: m.name,
+    reasoning: m.reasoning,
+    input: m.input,
+    contextWindow: m.contextWindow,
+    maxTokens: m.maxTokens,
+    cost: m.cost
+      ? {
+          input: m.cost.input,
+          output: m.cost.output,
+          cacheRead: m.cost.cacheRead,
+          cacheWrite: m.cost.cacheWrite,
+          tiers: m.cost.tiers,
+        }
+      : undefined,
+  };
+}
+
+/**
+ * Payload del evento `models`, compartido por `list_models` y `refresh_models`
+ * (D-R2): el frontend usa el mismo `applyModels()` para los dos.
+ */
+function modelsEventOf(
+  s: AgentSession,
+  models: readonly Model<Api>[],
+  refresh?: RefreshInfo,
+): Record<string, unknown> {
+  return {
+    type: "models",
+    current: s.model ? { provider: s.model.provider, id: s.model.id } : null,
+    models: models.map(modelInfoOf),
+    ...(refresh ? { refresh } : {}),
+  };
+}
 
 /** Una sola pasada de cierre: no repetir el volcado ni salir dos veces. */
 let exitGate: Promise<void> | null = null;
@@ -780,28 +845,50 @@ rl.on("line", (line: string) => {
         case "list_models": {
           if (!session) throw new Error("No active session.");
           const available = await session.modelRuntime.getAvailable();
-          out({
-            type: "models",
-            current: session.model
-              ? { provider: session.model.provider, id: session.model.id }
-              : null,
-            models: available.map((m) => ({
-              provider: m.provider,
-              id: m.id,
-              name: m.name,
-              reasoning: m.reasoning,
-              input: m.input,
-              contextWindow: m.contextWindow,
-              maxTokens: m.maxTokens,
-              cost: m.cost ? {
-                input: m.cost.input,
-                output: m.cost.output,
-                cacheRead: m.cost.cacheRead,
-                cacheWrite: m.cost.cacheWrite,
-                tiers: m.cost.tiers,
-              } : undefined,
-            })),
+          out(modelsEventOf(session, available));
+          break;
+        }
+        case "refresh_models": {
+          if (!session) throw new Error("No active session.");
+          // D-R5: el login en curso ya ocupa la cola de credenciales del proveedor.
+          if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
+          const runtime = session.modelRuntime;
+          const providers = Array.isArray(cmd.providers)
+            ? cmd.providers.map((p: unknown) => String(p)).filter((p: string) => p.length > 0)
+            : undefined;
+          const timeoutMs = refreshTimeoutMs(cmd.timeoutMs);
+          // D-R15: el refresco lo pide el usuario, así que se ignora la comprobación
+          // de frescura del proveedor (`force`); sin eso devolvería la lista en caché.
+          const force = cmd.force !== false;
+          const controller = new AbortController();
+          activeRefresh = controller;
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+          const startedAt = Date.now();
+          let info: RefreshInfo;
+          try {
+            const refreshed = await runtime.refresh({ providers, force, signal });
+            info = {
+              providers: providers ?? [],
+              errors: [...refreshed.errors.entries()].map(([provider, err]) => ({
+                provider,
+                message: String((err as Error)?.message ?? err),
+              })),
+              aborted: refreshed.aborted,
+              elapsedMs: Date.now() - startedAt,
+            };
+          } finally {
+            activeRefresh = null;
+          }
+          // Catálogo leído después del refresco, con su propio tope: si el refresco
+          // se cortó, `getAvailable()` devuelve la última lista conocida.
+          const available = await runtime.getAvailable(undefined, {
+            signal: AbortSignal.timeout(REFRESH_READ_TIMEOUT_MS),
           });
+          // Solo conteos: nunca nombres de proveedor con credencial en el log.
+          log(
+            `refresh_models: modelos=${available.length} errores=${info.errors.length} aborted=${info.aborted} ${info.elapsedMs}ms`,
+          );
+          out(modelsEventOf(session, available, info));
           break;
         }
         case "set_model": {
@@ -1140,6 +1227,8 @@ rl.on("line", (line: string) => {
           shuttingDown = true;
           // Un login colgado impediría que `maybeExit()` llegue a inFlight === 0.
           activeLogin?.controller.abort();
+          // Igual con un refresco de catálogo en curso (D-R4).
+          activeRefresh?.abort();
           maybeExit();
           break;
         default:
@@ -1159,6 +1248,7 @@ rl.on("close", () => {
   shuttingDown = true;
   // Cancela el login activo para que `maybeExit()` no espere a `inFlight`.
   activeLogin?.controller.abort();
+  activeRefresh?.abort();
   maybeExit();
 });
 

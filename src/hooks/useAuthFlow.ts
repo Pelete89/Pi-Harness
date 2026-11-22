@@ -43,6 +43,8 @@ export interface AuthFlowApi {
   pendingLogout: string | null;
   /** Inicio de sesión en curso o terminado y aún abierto. */
   flow: AuthFlow | null;
+  /** `true` mientras el sidecar tiene un login activo (`prompt`/`secret` pendiente). */
+  activeLogin: boolean;
   /** Comprobación de la clave en curso (D-L10 b). */
   checking: boolean;
   /** Último resultado de comprobar la clave pendiente (se pinta en el diálogo). */
@@ -328,6 +330,8 @@ export function useAuthFlow(onAuthChanged: () => void): AuthFlowApi {
     actionError,
     pendingLogout,
     flow,
+    /** El sidecar solo tiene login activo mientras el flujo no terminó (D-R5). */
+    activeLogin: flow !== null && flow.done === null,
     checking,
     checkResult,
     keyValidated,

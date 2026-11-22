@@ -1,8 +1,8 @@
-import { FolderPlus, GripVertical, ImageIcon, MessagesSquare, Plus } from "lucide-react";
+import { FolderPlus, GripVertical, ImageIcon, Loader2, MessagesSquare, Plus, RefreshCw } from "lucide-react";
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { clampSidebarWidth } from "../lib/prefs";
 import type { BridgeStatus, ModelInfo, ProjectInfo, SessionInfo } from "../types";
-import { timeAgo, fmtCostPerMillion, totalCost } from "../utils";
+import { timeAgo, fmtCostPerMillion, totalCost, hhmm } from "../utils";
 import Dropdown, { type DropdownItem } from "./Dropdown";
 import EngineSwitch from "./EngineSwitch";
 import type { Engine } from "../lib/engine";
@@ -20,6 +20,13 @@ interface Props {
   models: ModelInfo[];
   modelKey: string | null;
   onModelChange: (key: string) => void;
+  /** Refresco del catálogo (D-R1) y estado del botón (D-R9). */
+  onRefreshModels: () => void;
+  refreshingModels: boolean;
+  /** Hora del último refresco, para el `title` (D-R13). */
+  lastModelsAt?: number | null;
+  /** Login de proveedor en curso: el sidecar rechaza el refresco (D-R5). */
+  activeLogin: boolean;
   thinkingLevel: string | null;
   thinkingOptions: string[];
   onThinkingChange: (level: string) => void;
@@ -134,6 +141,9 @@ function ProjectDetails({ pr, home }: { pr: ProjectInfo; home: string | null }) 
 
 export default function Sidebar(p: Props) {
   const busy = p.status === "busy";
+  const refreshTitle = p.refreshingModels
+    ? "Refrescando el catálogo de modelos…"
+    : `Refrescar el catálogo de modelos${p.lastModelsAt ? ` · último ${hhmm(p.lastModelsAt)}` : ""}`;
   const asideRef = useRef<HTMLElement>(null);
   /**
    * Ancho vivo durante el arrastre. Se aplica en cada `pointermove` (mismo tacto
@@ -308,23 +318,43 @@ export default function Sidebar(p: Props) {
           </span>
         </div>
 
-        <Dropdown
-          items={p.models.map((m) => ({
-            key: `${m.provider}/${m.id}`,
-            label: `${m.provider} / ${m.name ?? m.id}`,
-            tooltip: <ModelDetails m={m} />,
-            hint: m.input?.includes("image") ? (
-              <ImageIcon size={12} className="shrink-0 text-amber-500" aria-label="acepta imagen" />
-            ) : null,
-          }))}
-          value={p.modelKey}
-          placeholder={p.model ? `model: ${p.model}` : "model: —"}
-          title="Cambiar modelo (no disponible mientras el agente trabaja)"
-          disabled={busy || p.models.length === 0}
-          searchable
-          searchPlaceholder="buscar modelo…"
-          onChange={p.onModelChange}
-        />
+        <div className="flex items-center gap-1">
+          <div className="min-w-0 flex-1">
+            <Dropdown
+              items={p.models.map((m) => ({
+                key: `${m.provider}/${m.id}`,
+                label: `${m.provider} / ${m.name ?? m.id}`,
+                tooltip: <ModelDetails m={m} />,
+                hint: m.input?.includes("image") ? (
+                  <ImageIcon size={12} className="shrink-0 text-amber-500" aria-label="acepta imagen" />
+                ) : null,
+              }))}
+              value={p.modelKey}
+              placeholder={p.model ? `model: ${p.model}` : "model: —"}
+              title="Cambiar modelo (no disponible mientras el agente trabaja)"
+              disabled={busy || p.models.length === 0}
+              searchable
+              searchPlaceholder="buscar modelo…"
+              onChange={p.onModelChange}
+            />
+          </div>
+          {/* D-R9: el botón va en la misma fila del selector. Con la lista vacía
+              también se puede refrescar, que es justo cuando llegó vacía. */}
+          <button
+            type="button"
+            onClick={p.onRefreshModels}
+            disabled={busy || p.refreshingModels || p.activeLogin}
+            title={refreshTitle}
+            aria-label="Refrescar el catálogo de modelos"
+            className="mt-1.5 shrink-0 rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400 disabled:opacity-40 disabled:text-zinc-700"
+          >
+            {p.refreshingModels ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <RefreshCw size={12} />
+            )}
+          </button>
+        </div>
 
         <Dropdown
           items={p.thinkingOptions.map((l) => ({ key: l, label: l }))}

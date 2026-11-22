@@ -37,6 +37,7 @@ import type {
   CommandDonePayload,
   CommandUpdatePayload,
   ModelInfo,
+  ModelsPayload,
   ProjectInfo,
   ReadyPayload,
   SessionInfo,
@@ -101,6 +102,9 @@ export default function App() {
   const [modelKey, setModelKey] = useState<string | null>(null);
   const [thinkingLevel, setThinkingLevel] = useState<string | null>(null);
   const [thinkingOptions, setThinkingOptions] = useState<string[]>([]);
+  /** Refresco del catálogo en curso (D-R1) y hora del último refresco (D-R13). */
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [lastModelsAt, setLastModelsAt] = useState<number | null>(null);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [home, setHome] = useState<string | null>(null);
   const [activePath, setActivePath] = useState<string | null>(null);
@@ -273,14 +277,16 @@ export default function App() {
     setPinRequest((n) => n + 1);
   };
 
+  /** Aplica una respuesta `models`. La comparten `loadModels()` y `refreshModels()` (D-R2). */
+  const applyModels = (r: ModelsPayload) => {
+    setModelKey(r.current ? `${r.current.provider}/${r.current.id}` : null);
+    // También el id suelto: tras un login el sidecar puede cambiar de modelo.
+    if (r.current) setModel(r.current.id);
+    setModels(r.models ?? []);
+  };
+
   /** Pide la lista de modelos y el activo (respuesta directa del invoke, sin eventos). */
-  const loadModels = () =>
-    pi.listModels().then((r) => {
-      setModelKey(r.current ? `${r.current.provider}/${r.current.id}` : null);
-      // También el id suelto: tras un login el sidecar puede cambiar de modelo.
-      if (r.current) setModel(r.current.id);
-      setModels(r.models ?? []);
-    });
+  const loadModels = () => pi.listModels().then(applyModels);
 
   /** Tras crear/abrir sesión: aplica el ready y recarga los modelos. */
   /** Lee el nivel de thinking activo y los niveles que admite el modelo. */
@@ -298,6 +304,46 @@ export default function App() {
     void loadModels().catch(() => undefined);
     void loadThinking().catch(() => undefined);
   });
+
+  /**
+   * Refresco explícito del catálogo dinámico (D-R1). La lectura barata sigue siendo
+   * `loadModels()`: aquí el sidecar vuelve a consultar los proveedores configurados
+   * (D-R6), con tope de 15 s (D-R4).
+   */
+  const refreshModels = async (providers?: string[]) => {
+    if (busy) {
+      setError("No se puede refrescar el catálogo mientras el agente trabaja.");
+      return;
+    }
+    // D-R5: el login en curso ya ocupa la cola de credenciales del proveedor.
+    if (auth.activeLogin) {
+      setError("No se puede refrescar el catálogo mientras hay un login en curso.");
+      return;
+    }
+    setRefreshingModels(true);
+    setError(null);
+    try {
+      const r = await pi.refreshModels(providers);
+      applyModels(r);
+      setLastModelsAt(Date.now());
+      // D-R8: los niveles admitidos dependen del modelo, así que se recalcan.
+      void loadThinking().catch(() => undefined);
+      const info = r.refresh;
+      const current = r.current;
+      // D-R7: el refresco no cambia el modelo activo; solo avisa si ya no está.
+      if (current && !(r.models ?? []).some((m) => m.provider === current.provider && m.id === current.id)) {
+        setError(`El modelo activo ya no está en el catálogo: ${current.provider}/${current.id}`);
+      } else if (info && info.aborted) {
+        setError(`Refresco cancelado tras ${info.elapsedMs} ms: se usa la última lista conocida.`);
+      } else if (info && info.errors.length) {
+        setError(`Refresco parcial: ${info.errors.length} proveedor(es) sin catálogo (${info.errors[0].message}).`);
+      }
+    } catch (err) {
+      setError(String((err as Error)?.message ?? err));
+    } finally {
+      setRefreshingModels(false);
+    }
+  };
 
   /** Lista las sesiones del workspace (respuesta directa del invoke, sin eventos). */
   const loadSessions = (ws: string) =>
@@ -857,6 +903,10 @@ export default function App() {
         models={models}
         modelKey={modelKey}
         onModelChange={changeModel}
+        onRefreshModels={() => void refreshModels()}
+        refreshingModels={refreshingModels}
+        lastModelsAt={lastModelsAt}
+        activeLogin={auth.activeLogin}
         thinkingLevel={thinkingLevel}
         thinkingOptions={thinkingOptions}
         projects={projects}

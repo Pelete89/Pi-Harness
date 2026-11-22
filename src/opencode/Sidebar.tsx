@@ -8,12 +8,13 @@
  */
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { FolderPlus, GitBranch, GripVertical, MessagesSquare, Plus, Search } from "lucide-react";
+import { FolderPlus, GitBranch, GripVertical, Loader2, MessagesSquare, Plus, RefreshCw, Search } from "lucide-react";
 import { clampSidebarWidth } from "../lib/prefs";
 import type { EngineStatus } from "../types";
 import Dropdown, { type DropdownItem } from "../components/Dropdown";
 import EngineSwitch from "../components/EngineSwitch";
 import type { Engine } from "../lib/engine";
+import { hhmm } from "../utils";
 import { ago, fmtCost, shortPath } from "./lib/format";
 import { fmtLimit, modelKey, type OcModel } from "./lib/models";
 import { sessionLabel, type OcProject, type OcSession } from "./lib/sessions";
@@ -48,6 +49,11 @@ interface Props {
   /** `provider/id` del modelo elegido (o `null`). */
   modelKey: string | null;
   onModelChange: (key: string) => void;
+  /** Refresco del catálogo (D-R9, el mismo gesto que en Pi). */
+  onRefreshModels: () => void;
+  refreshingModels: boolean;
+  /** Hora del último refresco, para el `title` (D-R13). */
+  lastModelsAt?: number | null;
   /** Variante del modelo («thinking»): `default`, `low`, `high`… */
   variant: string;
   variantOptions: string[];
@@ -85,6 +91,9 @@ function Led({ status }: { status: EngineStatus }) {
 }
 
 export default function Sidebar(p: Props) {
+  const refreshTitle = p.refreshingModels
+    ? "Refrescando el catálogo de modelos…"
+    : `Refrescar el catálogo de modelos${p.lastModelsAt ? ` · último ${hhmm(p.lastModelsAt)}` : ""}`;
   const asideRef = useRef<HTMLElement>(null);
   const [live, setLive] = useState<number | null>(null);
   const liveRef = useRef<number | null>(null);
@@ -346,16 +355,36 @@ export default function Sidebar(p: Props) {
       </div>
 
       <div className="border-t border-zinc-800/80 px-4 pb-3 pt-2">
-        <Dropdown
-          items={modelItems}
-          value={p.modelKey}
-          placeholder="modelo: —"
-          title="Cambiar modelo (solo gratis en v1)"
-          disabled={p.models.length === 0}
-          searchable
-          searchPlaceholder="buscar modelo…"
-          onChange={p.onModelChange}
-        />
+        <div className="flex items-center gap-1">
+          <div className="min-w-0 flex-1">
+            <Dropdown
+              items={modelItems}
+              value={p.modelKey}
+              placeholder="modelo: —"
+              title="Cambiar modelo (solo gratis en v1)"
+              disabled={p.models.length === 0}
+              searchable
+              searchPlaceholder="buscar modelo…"
+              onChange={p.onModelChange}
+            />
+          </div>
+          {/* D-R9: el botón va en la misma fila del selector. Con la lista vacía
+              también se puede refrescar, que es justo cuando llegó vacía. */}
+          <button
+            type="button"
+            onClick={p.onRefreshModels}
+            disabled={p.status === "busy" || p.refreshingModels}
+            title={refreshTitle}
+            aria-label="Refrescar el catálogo de modelos"
+            className="mt-1.5 shrink-0 rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400 disabled:opacity-40 disabled:text-zinc-700"
+          >
+            {p.refreshingModels ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <RefreshCw size={12} />
+            )}
+          </button>
+        </div>
         <Dropdown
           items={p.agentOptions.map((agent) => ({ key: agent, label: agent }))}
           value={p.agent ?? ""}
