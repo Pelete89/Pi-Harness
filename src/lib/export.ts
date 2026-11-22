@@ -1,5 +1,6 @@
 import type { UiCommandMessage, UiMessage, UiTextMessage, UiToolMessage } from "../types";
 import { fullDate, hhmm } from "../utils";
+import { splitRefLine } from "./attachments";
 
 /** Datos de contexto que acompañan a cualquier export. */
 export interface ExportMeta {
@@ -46,7 +47,19 @@ function textSection(m: UiTextMessage): string {
       "",
     );
   }
-  parts.push(m.text.trim() || "_(sin texto)_");
+  const body = m.attachments?.length ? splitRefLine(m.text).body || m.text : m.text;
+  parts.push(body.trim() || "_(sin texto)_");
+  // Adjuntos como notas: nunca el base64 de una imagen en el Markdown.
+  if (m.attachments?.length) {
+    parts.push("", "Adjuntos:");
+    for (const a of m.attachments) {
+      parts.push(
+        a.kind === "image"
+          ? `- Imagen adjunta: ${a.name}${a.skipped ? " (no cargada)" : ""}`
+          : `- Adjunto: ${a.path}`,
+      );
+    }
+  }
   return parts.join("\n");
 }
 

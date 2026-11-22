@@ -23,7 +23,8 @@
     "qa-llama": "node scripts/qa-llama.mjs",
     "qa-llama-client": "node --experimental-strip-types scripts/qa-llama-client.mjs",
     "qa-mlx-client": "node --experimental-strip-types scripts/qa-mlx-client.mjs",
-    "qa-llama-tools": "node --experimental-strip-types scripts/qa-llama-tools.mjs"
+    "qa-llama-tools": "node --experimental-strip-types scripts/qa-llama-tools.mjs",
+    "qa-attachments": "node --experimental-strip-types scripts/qa-attachments.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
