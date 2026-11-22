@@ -10,6 +10,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import type { AttachmentPayload } from "../types";
 
 /** `true` cuando corremos dentro de la webview de Tauri (no en un navegador). */
 export function inTauri(): boolean {
@@ -36,4 +37,19 @@ export async function pickFolder(start?: string): Promise<string | null> {
 export async function saveText(suggested: string, contents: string): Promise<string | null> {
   if (!inTauri()) throw new Error("guardar un fichero necesita la app de escritorio (Tauri)");
   return invoke<string | null>("pi_save_text", { suggested, contents });
+}
+
+/**
+ * Diálogo nativo de selección múltiple de ficheros (adjuntos); `[]` si se cancela.
+ * Las rutas no se confinan al workspace: vienen del usuario (D-A4).
+ */
+export async function pickFiles(start?: string, filters?: { name: string; extensions: string[] }[]): Promise<string[]> {
+  if (!inTauri()) throw new Error("elegir ficheros necesita la app de escritorio (Tauri)");
+  return invoke<string[]>("pi_pick_files", { start: start ?? null, filters: filters ?? null });
+}
+
+/** Lee un adjunto fuera del webview (Rust es quien puede leer rutas arbitrarias). */
+export async function readAttachment(path: string): Promise<AttachmentPayload> {
+  if (!inTauri()) throw new Error("leer un adjunto necesita la app de escritorio (Tauri)");
+  return invoke<AttachmentPayload>("pi_read_attachment", { path });
 }

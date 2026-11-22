@@ -96,6 +96,44 @@ export interface ToolState {
   startedAt: number;
 }
 
+/** Lo que devuelve el comando Rust `pi_read_attachment` (camelCase). */
+export interface AttachmentPayload {
+  name: string;
+  path: string;
+  mime: string;
+  size: number;
+  /** `image` (base64 inline) | `text` | `file` (solo referencia). */
+  kind: string;
+  dataBase64?: string | null;
+  text?: string | null;
+}
+
+/**
+ * Adjunto de un mensaje de usuario (D-A1).
+ *
+ * - `image`: viaja inline (base64 en `dataUrl`) porque el modelo la lee como
+ *   bloque `image` de su contexto.
+ * - `file`: solo referencia. El modelo lo lee con su herramienta `read`; aquí no
+ *   hay bytes, sólo nombre/ruta/tamaño.
+ *
+ * `path` es la ruta de origen (para abrir la imagen en el visor de archivos); en
+ * un transcript reconstruido puede faltar, porque el bloque `image` del SDK no
+ * guarda el nombre del fichero.
+ */
+export type UiAttachment =
+  | {
+      kind: "image";
+      name: string;
+      mime: string;
+      /** `data:<mime>;base64,…` ya re-codificado en el webview (D-A2). */
+      dataUrl: string;
+      path?: string;
+      size?: number;
+      /** Base64 no incluido por el tope acumulado del transcript (D-A6): se pinta el marcador. */
+      skipped?: boolean;
+    }
+  | { kind: "file"; name: string; path: string; size: number };
+
 /** Mensaje de conversación (operador o respuesta del modelo). */
 export interface UiTextMessage {
   kind: "text";
@@ -107,6 +145,8 @@ export interface UiTextMessage {
   /** Momento del mensaje en epoch ms (hora del original si viene del transcript). */
   at?: number;
   streaming?: boolean;
+  /** Adjuntos del mensaje de usuario (se pintan antes del texto). */
+  attachments?: UiAttachment[];
 }
 
 /**

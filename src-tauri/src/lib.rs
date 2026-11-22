@@ -28,6 +28,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{oneshot, Mutex, OnceCell};
 
+/// Adjuntos de los mensajes de usuario (diálogo nativo + lectura con base64).
+/// Ver `docs/plan-adjuntos.md`.
+mod attachments;
 /// Segundo motor (opencode): `oc_start` / `oc_stop` y el ciclo de vida del
 /// servidor. Ver `opencode.rs` y `docs/plan-opencode.md` §3.3.
 mod files;
@@ -467,17 +470,35 @@ async fn pi_init(
 
 /// Envía un prompt a `session.prompt()`. Si la sesión está ocupada,
 /// `behavior` declara "steer" (interrumpe) o "followUp" (cola).
+/// `images` son las imágenes inline (`ImageContent`) y `files` las rutas de los
+/// adjuntos por referencia; ambos son opcionales (D-A1 y D-A5).
 #[tauri::command]
 async fn pi_send_prompt(
     bridge: State<'_, Arc<Mutex<Bridge>>>,
     text: String,
     behavior: Option<String>,
+    images: Option<Vec<attachments::PromptImage>>,
+    files: Option<Vec<String>>,
 ) -> Result<(), String> {
     let mut cmd = json!({ "cmd": "prompt", "text": text });
     if let Some(b) = behavior {
         cmd["behavior"] = json!(b);
     }
-    eprintln!("[bridge] prompt enviado ({} chars)", text.len());
+    let image_count = images.as_ref().map(|v| v.len()).unwrap_or(0);
+    let file_count = files.as_ref().map(|v| v.len()).unwrap_or(0);
+    if image_count > 0 {
+        cmd["images"] = json!(images);
+    }
+    if file_count > 0 {
+        cmd["files"] = json!(files);
+    }
+    // Solo cantidades: el base64 de las imágenes nunca se registra.
+    eprintln!(
+        "[bridge] prompt enviado ({} chars, {} imágenes, {} ficheros)",
+        text.len(),
+        image_count,
+        file_count
+    );
     let mut g = bridge.lock().await;
     let stdin = g
         .stdin
@@ -1061,7 +1082,9 @@ pub fn run() {
             files::fs_write,
             files::fs_create,
             files::fs_find,
-            files::fs_stat
+            files::fs_stat,
+            attachments::pi_pick_files,
+            attachments::pi_read_attachment
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
