@@ -82,7 +82,7 @@ Con plan escrito, sin código:
 | F7 | **Refresco del catálogo por proveedor** desde la UI (el botón REFRESCAR hoy manda `providers: []` = los 42) | `plan-refresco-modelos.md` (limitaciones 2 y 3) | — | S | **P1** |
 | [x] F8 | **Campos de flags de arranque** en el panel de llama (`-c`, `-np`, `-ngl`, `-fa`, `--sleep-idle-seconds`): sección **arranque**, con «vacío = lo decide el server» y **APLICAR (REINICIAR)**. Los valida Rust (`LlFlags::to_args`) y `llama_start` los devuelve aplicados | `plan-llama-cpp.md` §17 | — | M | **[x] 2026-11-23** |
 | F9 | **Reparto explícito entre dos GPU** (`--tensor-split`, `--main-gpu`): hoy solo se elige **una** GPU por preferencia de `pciId` y GGML reparte | `plan-llama-cpp.md` §13 punto 27 + §14.1 | — | M | **P3** (el hueco de la carpeta `prueba-Dual-gpu`) |
-| F10 | **Ficha de sesión** (drawer) para llama y MLX — los datos están en el pie, falta el panel | `plan-llama-cpp.md` §17 | — | S | **P1** |
+| [x] F10 | **Ficha de sesión** (drawer) para **llama**: botón FICHA en el compositor y `SessionInfoPanel` compartido. **MLX sigue pendiente** | `plan-llama-cpp.md` §17 | — | S | **[x] 2026-11-23** (llama; MLX sigue en F10) |
 | [x] F11 | **Borrado de modelos** desde la UI de llama: catálogo en el panel con CARGAR/SOLTAR/BORRAR y confirmación (el borrado toca `~/.cache/huggingface/hub`) | `plan-llama-cpp.md` §17 | — | S | **[x] 2026-11-23** |
 | F12 | **Herramientas en MLX**: reutilizar `llama_tools.rs` y el bucle de 6 pasos; gate: V13 | `plan-catalogo-mlx.md` §12 (D5) | — | M | **P3** |
 | F13 | **Persistir el estado plegado** de las rachas de herramientas entre sesiones (hoy `useState` por mount) | `plan-chat-visual.md` §8 | — | S | **P1** |
@@ -106,7 +106,7 @@ Verificado por grep en `src/App.tsx`, `src/opencode`, `src/llama`, `src/mlx`.
 | Panel de archivos (CodeMirror) | ✅ | ✅ | ✅ | ❌ |
 | Terminal PTY | ✅ (Rust) | ✅ (WS del server) | ❌ | ❌ |
 | Panel de cambios | ✅ working tree + historial | ✅ diff por turno + revert | ❌ | ❌ |
-| Ficha de sesión | ✅ | ✅ | ❌ (F10) | ❌ (F10) |
+| Ficha de sesión | ✅ | ✅ | ✅ (FICHA → `SessionInfoPanel`) | ❌ (F10) |
 | Ajustes (fuente, tema, proveedores, recursos) | ✅ | ✅ | ❌ (no hay provedores que gestionar) | ❌ |
 | Permisos | n/a (core) | ✅ | ✅ por proyecto | n/a |
 | Formularios del agente | ❌ | ✅ | ❌ | ❌ |

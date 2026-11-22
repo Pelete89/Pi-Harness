@@ -294,7 +294,8 @@ export default function Sidebar(p: Props) {
                 {s.firstMessage || "(sin mensajes)"}
               </div>
               <div className="mt-1 flex items-center gap-2 font-mono text-[0.6875rem] text-zinc-600">
-                <span>{timeAgo(s.modified)}</span>
+                {/* `modified` es opcional: el JSONL de llama/MLX puede no traer fechas. */}
+                <span>{s.modified ? timeAgo(s.modified) : "—"}</span>
                 <span>·</span>
                 <span>{s.messageCount} msgs</span>
               </div>

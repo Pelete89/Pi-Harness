@@ -870,8 +870,10 @@ limitaciones de la sección siguiente, no decisiones abiertas.
   fijo cuando el usuario escribe capas GPU. **Se aplican solo al reiniciar** (el server no admite
   cambiarlos en caliente) y los valida Rust.
 - **Modo single-model** no soportado en la UI (el catálogo del router es la única vía).
-- **Sin ficha de sesión** (drawer) para este motor: los datos están en el pie de estadísticas y en la
-  barra de estado.
+- **Ficha de sesión** (F10, cerrada para llama 2026-11-23): botón **FICHA** en el compositor y el
+  `SessionInfoPanel` compartido, con `SessionInfo` movido a `src/types/ui.ts` (lo usan los cuatro
+  motores) y `created`/`modified` **opcionales** porque el JSONL de llama puede no traer fechas. En
+  MLX sigue pendiente.
 - **Borrado de modelos** (F11, cerrada 2026-11-23): el catálogo del panel tiene
   CARGAR/SOLTAR/BORRAR y `DELETE /models?model=<id>` con confirmación. **Solo** se ofrece
   con `can_remove: true` (una entrada de `models_dir` responde 500 «not removable»). El

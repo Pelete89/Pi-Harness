@@ -168,11 +168,11 @@ export default function SessionInfoPanel({
           <Row label="cwd" value={workspace} />
           <Row
             label="creada"
-            value={session ? fullDate(new Date(session.created).getTime()) : "—"}
+            value={session?.created ? fullDate(new Date(session.created).getTime()) : "—"}
           />
           <Row
             label="modificada"
-            value={session ? fullDate(new Date(session.modified).getTime()) : "—"}
+            value={session?.modified ? fullDate(new Date(session.modified).getTime()) : "—"}
           />
         </Section>
 
@@ -198,7 +198,11 @@ export default function SessionInfoPanel({
         <Section title="Consumo">
           <Row
             label="turnos"
-            value={stats ? `${stats.userMessages} operador · ${stats.assistantMessages} pi` : "—"}
+            value={
+              stats
+                ? `${stats.userMessages} operador · ${stats.assistantMessages} asistente`
+                : "—"
+            }
           />
           <Row label="tools" value={fmt(stats?.toolCalls)} />
           <Row label="tokens entrada" value={fmt(tokens?.input)} />

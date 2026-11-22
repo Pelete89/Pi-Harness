@@ -6,6 +6,25 @@
  * Pi están en `./pi.ts`; `src/types.ts` reexporta ambos para no romper imports.
  */
 
+/**
+ * Ficha de sesión: la entrada que el sidebar lista y que `SessionInfoPanel` pinta.
+ *
+ * La comparten los cuatro motores: Pi la lee del JSONL de `~/.pi/agent/sessions/` y
+ * llama/MLX del suyo (`llama/sessions/`, `mlx/sessions/`), así que `created` y
+ * `modified` son **opcionales**: un JSONL recién creado puede no traer fechas.
+ */
+export interface SessionInfo {
+  path: string;
+  id: string;
+  cwd: string;
+  name?: string;
+  /** `null` = el JSONL no trajo fecha. */
+  created?: string | null;
+  modified?: string | null;
+  messageCount: number;
+  firstMessage: string;
+}
+
 export interface ModelInfo {
   provider: string;
   id: string;

@@ -13,17 +13,8 @@ import type {
   SkillInfo,
 } from "./ui";
 
-/** Sesión de Pi leída de `~/.pi/agent/sessions/<cwd>/*.jsonl`. */
-export interface SessionInfo {
-  path: string;
-  id: string;
-  cwd: string;
-  name?: string;
-  created: string;
-  modified: string;
-  messageCount: number;
-  firstMessage: string;
-}
+/** Ficha de sesión: el tipo vive en `./ui` porque lo usan los cuatro motores. */
+export type { SessionInfo } from "./ui";
 
 /** Bloque `refresh` que solo manda `refresh_models` (D-R2). */
 export interface ModelsRefreshInfo {

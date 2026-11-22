@@ -19,17 +19,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Gauge, Square } from "lucide-react";
+import { Gauge, PanelRight, Square } from "lucide-react";
 import Chat from "../components/Chat";
 import Dropdown from "../components/Dropdown";
 import SessionStats from "../components/SessionStats";
 import Sidebar from "./Sidebar";
 import EnginePanel from "./EnginePanel";
 import SessionHeader from "../components/SessionHeader";
+import SessionInfoPanel from "../components/SessionInfoPanel";
 import ConfirmDialog from "../components/ConfirmDialog";
 import PermissionDialog, { type PermissionRequest } from "./PermissionDialog";
 import { inTauri, pickFolder, saveText } from "../lib/platform";
-import { applyFont, loadFont, loadSidebarWidth, saveSidebarWidth } from "../lib/prefs";
+import {
+  applyFont,
+  loadFont,
+  loadInfoWidth,
+  loadSidebarWidth,
+  saveInfoWidth,
+  saveSidebarWidth,
+} from "../lib/prefs";
 import { readEngine, saveEngine, type Engine } from "../lib/engine";
 import { exportJson, exportMarkdown, suggestedFileName } from "../lib/export";
 import { READ_COLUMN } from "../utils";
@@ -185,6 +193,9 @@ export default function LlamaApp() {
   /** Vacío = lo decide el server. Se aplican **solo al reiniciar**. */
   const [flags, setFlags] = useState<LlamaFlags>(() => loadFlags());
   const flagsRef = useRef(flags);
+  /** F10: ficha de la sesión, drawer derecho con el mismo ancho persistido que en Pi. */
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [infoWidth, setInfoWidth] = useState(() => loadInfoWidth());
   /** F11: modelo pendiente de confirmar y modelo que se está borrando. */
   const [confirmRemoveModel, setConfirmRemoveModel] = useState<string | null>(null);
   const [removingModel, setRemovingModel] = useState<string | null>(null);
@@ -1317,14 +1328,39 @@ export default function LlamaApp() {
         </div>
       </div>
 
-      <Chat
-        messages={messages}
-        busy={busy}
-        status={status}
-        pinRequest={pinRequest}
-        assistantLabel="LLAMA"
-        error={error}
-      />
+      {/* F10: el chat vive en un contenedor `relative`, así la ficha se superpone
+          solo al hilo y no tapa el compositor (misma regla que en Pi). */}
+      <div className="relative flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <Chat
+            messages={messages}
+            busy={busy}
+            status={status}
+            pinRequest={pinRequest}
+            assistantLabel="LLAMA"
+            error={error}
+          />
+        </div>
+
+        <SessionInfoPanel
+          open={infoOpen}
+          onClose={() => setInfoOpen(false)}
+          session={sessions.find((session) => session.path === sessionPath) ?? null}
+          sessionId={sessions.find((session) => session.path === sessionPath)?.id ?? null}
+          sessionFile={sessionPath}
+          workspace={workspace}
+          model={activeModel}
+          modelKey={activeModel}
+          thinkingLevel={thinkingOn ? "sí (enable_thinking)" : "no"}
+          stats={stats}
+          status={status}
+          width={infoWidth}
+          onWidthChange={(width) => {
+            setInfoWidth(width);
+            saveInfoWidth(width);
+          }}
+        />
+      </div>
 
       <div className="shrink-0 border-t border-zinc-800 px-4 py-3">
         <div className={`mx-auto flex w-full flex-col gap-2 ${READ_COLUMN}`}>
@@ -1341,6 +1377,19 @@ export default function LlamaApp() {
           />
 
           <div className="flex flex-wrap items-center gap-2 font-mono text-[0.6875rem]">
+            <button
+              type="button"
+              onClick={() => setInfoOpen((value) => !value)}
+              title="Ficha de la sesión (fichero, modelo, turnos, tokens y contexto)"
+              className={`flex items-center gap-1 rounded border px-2 py-1 transition ${
+                infoOpen
+                  ? "border-amber-700/60 bg-amber-950/35 text-amber-300"
+                  : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
+              }`}
+            >
+              <PanelRight size={11} />
+              FICHA
+            </button>
             <button
               type="button"
               onClick={() => setPanelOpen((value) => !value)}
