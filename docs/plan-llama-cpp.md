@@ -883,7 +883,7 @@ MCP, herramientas definidas por el usuario, y la web UI de llama.cpp.
 ```text
 npm run build / npx tsc --noEmit         limpios
 cargo check                              limpio
-cargo test                               73 passed
+cargo test                               145 passed
 npm run qa-llama-client                  10 PASS
 npm run qa-llama-tools (modelo cargado)   7 PASS
 npm run qa-llama (sin cargar modelo)     13 PASS · 6 SKIP

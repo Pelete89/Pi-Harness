@@ -1,7 +1,7 @@
 # Plan: envoltura suave de líneas en bloques de código (soft-wrap)
 
 **Fecha:** 2026-11-11
-**Estado:** Propuesta
+**Estado:** **Implementado** el 2026-11-11 (commit `c676c42 feat: soft-wrap en bloques de código`). Queda la **verificación manual** de la lista de §VERIFICACIÓN (registrada como **V15** en `docs/pendientes.md`).
 
 ## PROBLEMA
 
@@ -216,3 +216,13 @@ npm run build
 ```
 
 Ambos deben pasar sin errores. No hay cambios en `tsconfig.json` ni en dependencias.
+
+---
+
+## ESTADO REAL (repaso 2026-11-22)
+
+- **`src/components/CodeBlock.tsx`** está tal cual lo previsto en §1: `<pre className="… whitespace-pre-wrap">` (l.132) y `break-words` en **las dos** ramas de `<code>` (l.134 y l.136).
+- **D-5 se respetó**: el `pre` sin hijo `code` de `Markdown.tsx` (l.101-108) **no** lleva `whitespace-pre-wrap`. Decidido: dejarlo, es el caso de Markdown mal formado.
+- El plan dice «verificar si opencode usa el mismo `CodeBlock`»: **verificado**, los cuatro motores pintan bloques con el `CodeBlock` compartido (`src/components/CodeBlock.tsx`), así que el soft-wrap aplica a Pi, opencode, llama y MLX.
+- `CodeBlock` es el único sitio de código del chat. El panel de cambios (`DiffPanel`/`ChangesPanel`), el diff de las tarjetas de edición (`editDiff.ts`) y el editor de archivos (CodeMirror) **no** lo usan: no les afecta.
+- Falta la **verificación manual** (lista de arriba): montada como **V15** en `docs/pendientes.md` — se hace con el banco temporal `src/DevSoftWrap.tsx` y **captura de la ventana** en los dos temas.

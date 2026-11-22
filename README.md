@@ -134,7 +134,7 @@ la cabecera del sidebar.
 ## Requisitos
 
 - **Node** ≥ 22.19 (lo exige Pi).
-- **Rust/cargo** (1.95+ verificado).
+- **Rust/cargo** (1.99.1 verificado en las dos máquinas; compila también con 1.95).
 
 **Linux/Ubuntu**: GTK 3 + webkit2gtk-4.1 (deps de Tauri v2) y GTK 3 para el plugin de diálogos:
 

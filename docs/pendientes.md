@@ -1,0 +1,170 @@
+# Índice único de pendientes
+
+**Propósito:** un solo sitio para consultar **qué queda** en el proyecto, con prioridad, motor afectado y la prueba que lo cierra. Los planes (`docs/plan-*.md`) siguen siendo la referencia de detalle; este índice **enlaza**, no duplica la explicación.
+**Actualizado:** 2026-11-22 — extraído de los 18 planes, de `AGENTS.md` y de la verificación del repo de hoy: `npx tsc --noEmit` **limpio**, `cargo test` **145 passed · 0 failed**. **Fase 1 aplicada el 2026-11-22**: C1–C6 corregidos, F2 resultó **ya implementado** (`c676c42`) y se añadió **V15** (la prueba visual que falta).
+**Máquinas:** Linux (Ubuntu 26.10 x86_64, `~/Pi-Harness`) y macOS (Apple Silicon). Hay pendientes que **solo** se pueden cerrar en una de las dos.
+
+---
+
+## 1. Cómo se lee y cómo se mantiene
+
+| Marca | Significado |
+|---|---|
+| **P1** | Barato, sin hardware ni cuentas: se puede cerrar en una tarde. |
+| **P2** | Verificación que necesita clics, cuenta real, hardware o la otra máquina. |
+| **P3** | Función nueva: exige plan y fases. |
+| **D** | Deuda aceptada (no bloquea, encarece cada cambio). |
+| **X** | Fuera de alcance **decidido**: no se va a hacer. |
+
+**Regla de mantenimiento:** al cerrar un pendiente se marca `[x]` con fecha y commit, y se actualizan **el plan de origen** y el bloque de estado de `AGENTS.md`. Si un pendiente se cierra con código, este índice solo cambia la marca; el detalle vive en el plan.
+
+Atajos de verificación que casi siempre bastan:
+
+```text
+npx tsc --noEmit            # frontend
+cargo test                  # src-tauri (145)
+npm run build               # tsc + vite
+npm run qa-opencode         # contra un `opencode serve` desechable
+npm run qa-bridge-refresh   # driver del sidecar, HOME temporal, sin red
+npm run qa-attachments      # 10 casos puros
+npm run qa-llama-client     # cliente SSE + adaptador, sin servidor
+npm run qa-mlx-client       # 17 casos, sin servidor
+cargo run --example {sessions,tools,detect,catalog,mlx_*}_check
+```
+
+---
+
+## 2. Verificaciones pendientes (no hay código que escribir)
+
+| # | Qué falta | Motor | Plan / sección | Dónde se hace | Prioridad |
+|---|---|---|---|---|---|
+| V1 | Gate del **arrastrar-y-soltar** en WebKitGTK: comprobar que `onDragDropEvent` entrega los ficheros en Ubuntu | Pi + opencode | `plan-adjuntos.md` (estado) | **Linux** | **P2** |
+| V2 | Adjuntos **con modelo real**: imagen inline en Pi, `files` en opencode y **STEER** con imagen | Pi + opencode | `plan-adjuntos.md` | la máquina de builds, con sesión de prueba | **P2** |
+| V3 | Capturas del rediseño del chat: **oscuro y claro**, a 1280 px y a pantalla completa, y el salto de búsqueda dentro de un grupo plegado (no se puede comprobar con render estático) | compartido | `plan-chat-visual.md` §9 y §10 | portal `org.freedesktop.portal.Screenshot`, **captura de la ventana** | **P2** |
+| V4 | Tope de 15 s del refresco con proveedor lento (`aborted: true`) — único SKIP del driver; y las capturas del botón REFRESCAR (criterio de R2) | Pi + opencode | `plan-refresco-modelos.md` (limitaciones 1 y 4) | **Linux**, con red | **P2** |
+| V5 | Guion manual de §13 de login con la UI y capturas (modal `LoginDialog`, `Esc`, bloqueo del compositor) | Pi | `plan-login.md` §13 | **Linux** | **P2** |
+| V6 | Los **4 proveedores conversacionales** de punta a punta con cuenta real (bedrock, vertex y los dos de Cloudflare) | Pi | `plan-login.md` §13 | con cuentas; hoy marcados «pendiente de prueba» | **P2** |
+| V7 | OAuth H2 (L3 y L4) con cuentas reales: `auth_url`, device code, pegar URL final | Pi | `plan-login.md` §L3 | con cuentas | **P2** |
+| V8 | Manual de macOS: `resource_dir` en dev (M1.3), diálogo de carpeta (M1.5), enlace externo (M1.6), **⌘Q** y cerrar la última ventana (M1.9), y `git status` ejecutado por el agente **desde el Dock** (M1.10, exige el `.app`) | Pi | `plan-macos.md` §M1 | **macOS** | **P2** |
+| V9 | Los 7 puntos de clic del QA de v1: hilo de 3 sesiones, `⟳` sin duplicados, chip «en cola» + ✕ + `Esc`, modal de permisos, export con diálogo nativo, conmutador ida y vuelta, **REINTENTAR** tras matar el servidor | opencode | `plan-opencode-v2.md` §9 | **Linux** | **P2** |
+| V10 | ¿Un plugin descargado en el data dir carga con `GGML_BACKEND_PATH` **sin** copiarlo junto al loader, en una máquina con **ROCm**? | llama | `plan-llama-cpp.md` §L0 punto 10 | **Linux** con AMD | **P2** |
+| V11 | Al abortar el fetch, ¿el **slot** de `llama-server` se detiene o sigue generando hasta el final? (el pie de estadísticas puede no coincidir) | llama | `plan-llama-cpp.md` §4.7 | con modelo cargado | **P2** |
+| V12 | `--list-devices` y preferencia por GPU en una máquina con **dos GPUs** (la preferencia por `pciId` debe escribirse solo en la GPU confirmada por PROBAR) | llama | `plan-llama-cpp.md` §13 punto 27, D-L30 | **Linux** con dos GPUs | **P2** |
+| V13 | `tool_calls` de MLX **en turnos de varios pasos** (M0 midió solo el parseo) | MLX | `m0-mlx-resultados.md` punto 6, `plan-catalogo-mlx.md` §12 | **macOS** | **P2** |
+| V14 | Copiar al portapapeles en WebKitGTK (necesita **clic real**; `.click()` programático no copia) | Pi + opencode | `AGENTS.md` (NOTES) | **Linux** | **P2** |
+| V15 | **Soft-wrap**: pasar la lista de verificación del plan (URL de `curl` de 200+ caracteres, path largo, indentación de `for`/`if`, línea vacía, bloque en línea, `Ctrl+F` sobre el bloque, copiar el texto original, JS/Python/JSON/Rust/diff) en **los cuatro motores**, con `src/DevSoftWrap.tsx` temporal y **captura de la ventana** en los dos temas. El **código está desde `c676c42`** (2026-11-11): solo falta la prueba | compartido | `plan-soft-wrap-bash.md` §VERIFICACIÓN | **Linux** (capturas de la ventana) | **P2** |
+
+---
+
+## 3. Decisiones pendientes (necesitan tu elección, no código)
+
+| # | Decisión | Plan | Estado |
+|---|---|---|---|
+| DEC1 | **RAZONAR por defecto en MLX**: con `enable_thinking: true` y un saludo, 4.096 y 8.192 tokens acabaron en `finish_reason: length` **sin respuesta** (8.192 → 3 min 38 s). Opciones: desactivado por defecto, o tope más bajo con aviso | `plan-catalogo-mlx.md` §M6 | **abierta, no cambiada sin tu decisión** |
+| DEC2 | **Ancho de la burbuja de usuario en `2xl`** y **fuente del razonamiento** (hoy `font-sans italic`) | `plan-chat-visual.md` §C1 y §10 | abierta, ligada a V3 |
+| DEC3 | **Motor por defecto a futuro** (mantener Pi o pasar a opencode) | `plan-opencode-v2.md` §7 | aplazada a propósito |
+| DEC4 | **Cuándo retirar la duplicación** Pi ↔ opencode (hoy: los cuatro shells son independientes) | `plan-mejoras-proyecto.md` M5 | aplazada a «opencode estabilice una capa intermedia» |
+
+---
+
+## 4. Funciones propuestas, sin implementar
+
+Con plan escrito, sin código:
+
+| # | Función | Plan | Fases | Esfuerzo | Prioridad |
+|---|---|---|---|---|---|
+| F1 | **Editar y reenviar un mensaje** (N3, la única de las cuatro funciones que quedó sin empezar): exige refactorizar `transcriptOf` sobre la rama activa del `SessionManager` (`branch()` + `refreshContext()`) | `plan-nuevas-funciones.md` §2, §8 | N3 | M–L | **P3** |
+| [x] F2 | **Soft-wrap** de las líneas largas en bloques de código (`white-space: pre-wrap`, `break-words`) — **estaba implementado desde el 2026-11-11**; lo que queda es la prueba visual (**V15**) | `plan-soft-wrap-bash.md` | — | S | **[x] 2026-11-11** (`c676c42`) |
+| F3 | **Suite de tests de frontend** (Vitest sobre las funciones puras: `diffView`, `highlight`, `search`, `editDiff`, `attachmentsRefs`, `export`) | `plan-mejoras-proyecto.md` M1 | 4 fases | M | **P1** |
+| F4 | **Armonizar README ↔ AGENTS.md** | `plan-mejoras-proyecto.md` M2 | 2 fases | S | **P1** |
+| F5 | **Linter + formatter** (ESLint + Prettier con reglas existentes) | `plan-mejoras-proyecto.md` M3 | 3 fases | M | **P1** |
+| F6 | **Check ligero en PR** (tsc + cargo test + build, solo manual hoy) | `plan-mejoras-proyecto.md` M4 | 3 fases | M | **P2** (paga cómputo) |
+| F7 | **Refresco del catálogo por proveedor** desde la UI (el botón REFRESCAR hoy manda `providers: []` = los 42) | `plan-refresco-modelos.md` (limitaciones 2 y 3) | — | S | **P1** |
+| F8 | **Campos de flags de arranque** en el panel de llama (`-c`, `-fa`, `--sleep-idle-seconds`, `-np`, y `--n-gpu-layers` configurable — hoy fijo 99/0). `llama_start` ya los aceptaría | `plan-llama-cpp.md` §17 | — | M | **P1** |
+| F9 | **Reparto explícito entre dos GPU** (`--tensor-split`, `--main-gpu`): hoy solo se elige **una** GPU por preferencia de `pciId` y GGML reparte | `plan-llama-cpp.md` §13 punto 27 + §14.1 | — | M | **P3** (el hueco de la carpeta `prueba-Dual-gpu`) |
+| F10 | **Ficha de sesión** (drawer) para llama y MLX — los datos están en el pie, falta el panel | `plan-llama-cpp.md` §17 | — | S | **P1** |
+| F11 | **Borrado de modelos** desde la UI de llama (`can_remove` se muestra, no se acciona) | `plan-llama-cpp.md` §17 | — | S | **P1** |
+| F12 | **Herramientas en MLX**: reutilizar `llama_tools.rs` y el bucle de 6 pasos; gate: V13 | `plan-catalogo-mlx.md` §12 (D5) | — | M | **P3** |
+| F13 | **Persistir el estado plegado** de las rachas de herramientas entre sesiones (hoy `useState` por mount) | `plan-chat-visual.md` §8 | — | S | **P1** |
+| F14 | **Pegar imágenes desde el portapapeles** (`Ctrl+V`) y arrastrar texto/URLs | `plan-adjuntos.md` D-A7 | — | M | **P3** |
+| F15 | **Multimodal y MTP en llama** (`--mmproj`, `--model-draft`, `--spec-type draft-mtp`) | `plan-llama-cpp.md` §14.1, fase L8 | L8 | M | **P3** |
+| F16 | **Diff por turno en Pi**: el core no guarda snapshots; harían falta snapshots propios (copiar el árbol o un repo espejo) | `plan-pi-terminal-y-cambios.md` §1 | — | L | **P3** |
+| F17 | **Virtualizar/paginar el hilo** (peor caso real medido: 656 mensajes / 8,1 MB, se renderizan todos) | `plan-chat-visual.md` §8, `plan-nuevas-funciones.md` N2 | plan aparte | L | **P3** |
+| F18 | **Windows** como plataforma (fuera de v1) | `plan-llama-cpp.md` §3 | — | L | **P3** |
+
+---
+
+## 5. Huecos por motor (qué tiene cada shell hoy)
+
+Verificado por grep en `src/App.tsx`, `src/opencode`, `src/llama`, `src/mlx`.
+
+| Función | Pi | opencode | llama | MLX |
+|---|---|---|---|---|
+| Chat Markdown/GFM + streaming + razonamiento + búsqueda (`Chat`/`SearchBar` compartidos) | ✅ | ✅ | ✅ | ✅ |
+| Sesiones JSONL propias + export | ✅ (las de Pi) | ✅ (SQLite) | ✅ (subconjunto de Pi) | ✅ (mismas funciones puras) |
+| Herramientas en el hilo | ✅ (core) | ✅ | ✅ (6, por la app) | ❌ (F12) |
+| Panel de archivos (CodeMirror) | ✅ | ✅ | ✅ | ❌ |
+| Terminal PTY | ✅ (Rust) | ✅ (WS del server) | ❌ | ❌ |
+| Panel de cambios | ✅ working tree + historial | ✅ diff por turno + revert | ❌ | ❌ |
+| Ficha de sesión | ✅ | ✅ | ❌ (F10) | ❌ (F10) |
+| Ajustes (fuente, tema, proveedores, recursos) | ✅ | ✅ | ❌ (no hay provedores que gestionar) | ❌ |
+| Permisos | n/a (core) | ✅ | ✅ por proyecto | n/a |
+| Formularios del agente | ❌ | ✅ | ❌ | ❌ |
+| Worktrees | ❌ | ✅ (reducido) | ❌ | ❌ |
+| MCP / skills | skills ✅ | skills ✅ + MCP ✅ | ❌ | ❌ |
+| Compactación de contexto | ✅ | ✅ | ❌ | ✅ (con presupuesto) |
+| Muestreo (`temperature`/`top_p`/`top_k`/`min_p`) | ❌ | ❌ | ✅ | ✅ |
+| Refresco del catálogo | ✅ (`refresh_models`) | ✅ (`loadModelsNow` + SSE) | ✅ (`watchModels`) | ✅ (caché HF) |
+
+---
+
+## 6. Deuda aceptada (no bloquea, encarece)
+
+| # | Deuda | Dónde | Coste real | Prioridad |
+|---|---|---|---|---|
+| DU1 | **Duplicación entre motores**: `App` de Pi 1219 líneas + opencode 2034 + llama 1429 + MLX 1166; `shortPath()` existe en `utils.ts` y su copia en `opencode/lib/format.ts` | 4 shells | Cada cambio de UI compartida se aplica en dos o cuatro sitios | **D** (M5) |
+| DU2 | **`"csp": null`** con `shell` ejecutado por `llama_tools.rs` (`sh -lc`): un XSS tendría un shell | `tauri.conf.json`, `llama_tools.rs` | Mitigado por conjunto cerrado + validación de `cwd`; el punto más delicado del proyecto | **D** |
+| DU3 | **Tarjetas de herramientas no persistidas** en el JSONL de llama y MLX: al reabrir se ve texto y razonamiento, no las tools | `llama_sessions.rs`, `mlx_sessions.rs` | Dato perdido, no bug | **D** |
+| DU4 | **El resumen de compactación de MLX añade detalles inventados**: es una ayuda, no una fuente fiable (medido con el 4B) | `mlx/lib/context.ts` | Riesgo de contexto engañoso en sesiones largas | **D** |
+| DU5 | **Estimación del presupuesto de contexto de MLX** (1 token / 3 caracteres) sobrestima ~33 %; `mlx_lm.server` no tiene `--max-kv-size` | `mlx/lib/context.ts` | Solo UI: el dato exacto es `usage.prompt_tokens` | **D** |
+| DU6 | **Copia de `DEFAULT_MODEL`** en `piBridge.ts` hay que compararla con `dist/core/model-resolver.js` en cada subida del SDK (en 1.5.2 faltaba un proveedor y 19 defaults viejos) | `src/backend/piBridge.ts` | Tarea manual en cada bump | **D** |
+| DU7 | **Firma ad hoc sin notarización**: distribuir a terceros exige Developer ID + notarización | `plan-macos.md` D-M11, M4 | Diferido a propósito (uso propio) | **X** |
+| DU8 | **CI solo manual** (`workflow_dispatch`) y **0 tests de frontend** (sí hay 145 Rust y 7 QA) | `.github/workflows/build.yml` | Una rotura puede pasar meses sin detectarse | **D** (M1, M4) |
+
+---
+
+## 7. Correcciones de documentación — **aplicadas el 2026-11-22** (Fase 1)
+
+| # | Qué estaba mal | Fichero | Corrección aplicada |
+|---|---|---|---|
+| [x] C1 | «`cargo test` da **73/73**» y «`cargo test` = **73**» | `AGENTS.md` (§D-L36, §repaso 3), `plan-llama-cpp.md` §Verificación de cierre | **145** (medido 2026-11-22 en macOS: `145 passed · 0 failed`) |
+| [x] C2 | «**No hay suite de tests**» | `AGENTS.md` (COMMANDS) | Sustituido por el inventario real: **145 tests Rust** en 17 módulos + **8 `examples/`** + **7 scripts QA**; y se deja explícito que **no hay tests de frontend** (F3) |
+| [x] C3 | El árbol de estructura nombraba `prueba-Pi-Desktop-Qwen3.8-27B-IQ3_S/` | `AGENTS.md` (§STRUCTURE) | **`Pi-Harness/`** (el nombre del repo; la carpeta padre varía por máquina) |
+| [x] C4 | **Where to look** no mencionaba `plan-soft-wrap-bash.md` ni `plan-mejoras-proyecto.md` ni este índice | `AGENTS.md` | Tres entradas añadidas, y `docs/pendientes.md` también en «Puntos de entrada» |
+| [x] C5 | «Rust/cargo (1.95+ verificado)» frente a «cargo 1.99, rustc 1.99» | `README.md`, `AGENTS.md` | Unificado en **1.99.1** (medido: `rustc 1.99.1`, `cargo 1.99.1`, `node v22.23.4` empaquetado, 24.19 del sistema) |
+| [x] C6 | ««Ajustes» sigue como marcador `PRONTO`» — **no es cierto**: las cinco entradas del menú `⋮` tienen `onSelect` y Ajustes abre `SettingsDialog` | `plan-nuevas-funciones.md` §8 | Tachado y documentado; `PRONTO` sigue siendo solo el estilo de las entradas sin acción |
+
+---
+
+## 8. Fuera de alcance decidido (para que nadie lo reabra)
+
+- **llama.cpp** (L8+): terminal PTY, panel de cambios, comandos `/`, MCP, herramientas definidas por el usuario, modo single-model, clasificación, embeddings/rerank, la web UI de llama.cpp.
+- **MLX**: herramientas en v1 (D5), soporte en Linux (MLX no existe fuera de macOS), autenticación (`mlx_lm.server` no la tiene).
+- **opencode** (`plan-opencode-v2.md` §7): paridad visual con la app oficial, pairing remoto, multi-ventana, sincronización entre máquinas, voz, migración automática de sesiones de Pi, sustituir el motor de Pi.
+- **Adjuntos** (`plan-adjuntos.md` D-A7): arrastre de texto/URLs, `Ctrl+V`, adjuntos en la paleta `/`, adjuntos en llama y MLX.
+- **Login** (`plan-login.md`): editar `models.json` desde la app, probar credenciales **ya guardadas**.
+- **Editor de archivos** (`plan-file-viewer.md`): gestor de ficheros fuera del workspace, abrir binarios (el IPC de strings no lo permite), seguir enlaces fuera de la raíz.
+- **Chat visual** (`plan-chat-visual.md` §8): tocar protocolo/sidecar/Rust, cambiar el volcado de 100 ms o el auto-scroll, iconos en `ToolStatus`.
+- **Unificar cabecera** (`plan-unificar-cabecera.md` §12): no se toca sidebar, composer de opencode, protocolo, Rust, `SessionInfoPanel`, `ChangesPanel`, barra `busy/notice/error/auth`.
+- **GitHub Actions** automático: solo `workflow_dispatch`, a propósito (macOS 0,062 USD/min; las releases se hacen con `scripts/release.sh`).
+
+---
+
+## 9. Orden sugerido si se retoma el trabajo
+
+1. ~~**C1–C6**~~ — **hecho el 2026-11-22** (Fase 1). ~~**F2**~~ — estaba hecho desde el 2026-11-11; queda **V15**.
+2. **V1, V3, V9, V14, V15** en Linux con capturas de la ventana: cierran la mayor parte de la incertidumbre visual.
+3. **F11 y F10** (borrado de modelos y ficha de sesión en llama) y **F8** (flags de arranque): son los huecos que más se notan al usar el tercer motor.
+4. **F9** (reparto entre dos GPU) — el motivo de la carpeta `prueba-Dual-gpu`; exige **V12** primero, para saber qué ven `--list-devices` en la máquina con dos tarjetas.
+5. **F1** (N3, editar/reenviar), la única función de producto que quedó sin empezar.
+6. **F3** (tests de frontend), que es lo que protege todo lo demás.

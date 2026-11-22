@@ -273,4 +273,4 @@ Para cada fase:
 ### Pendiente
 
 - **N3 editar/reenviar**: sin empezar.
-- **«Ajustes»** sigue como marcador `PRONTO` (el control de tamaño de fuente, que sí funciona, vive en el menú; ver `AGENTS.md`).
+- ~~«Ajustes» como marcador `PRONTO`~~ — **corregido 2026-11-22**: Ajustes **está implementado** (`components/SettingsDialog.tsx` con pestañas General/Proveedores/Recursos, abre desde el menú `⋮`). El marcador `PRONTO` es solo el estilo de las entradas sin `onSelect`, y el menú de Pi **no** tiene ninguna hoy (`onSearch`, `onCopyMarkdown`, `onSettings`, `onSaveMarkdown`, `onSaveJson`).
