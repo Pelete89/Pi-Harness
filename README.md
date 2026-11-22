@@ -51,6 +51,12 @@ la cabecera del sidebar.
   **edición** con resaltado CodeMirror (carga diferida), `Ctrl/⌘+S` con detección de conflictos,
   `Ctrl/⌘+P` para ir a archivo y creación de archivos. Solo el workspace y solo texto; avisa al
   cerrar pestañas, cambiar de proyecto/motor o cerrar la app con cambios sin guardar.
+- **Adjuntos** (los dos motores): botón ✛ con selector nativo de ficheros y **arrastrar-y-soltar** sobre
+  la ventana. Las **imágenes** se envían inline al modelo (re-codificadas en el webview: máx. 2000 px,
+  JPEG q82, tope 20 MiB); el resto viaja como **referencia** (chip con nombre y tamaño, y la ruta en el
+  prompt para que el agente la lea con `read`). Las miniaturas siguen en el hilo al reabrir la sesión
+  (con tope acumulado de 10 MiB; si se excede, `[imagen no cargada]`). El modelo sin modalidad `image`
+  bloquea las imágenes con aviso; `! comando` no admite adjuntos.
 - **Estado del runtime**: modelo activo, nivel de thinking, ID de sesión, busy/idle.
 - **Segundo motor: opencode** (conmutador `pi | opencode` bajo el título): chat propio con
   streaming SSE, permisos, cola/steer, **modelos gratis** de OpenCode Zen, variantes
@@ -264,10 +270,14 @@ src/
                         # ToolStatus, Dropdown, SearchBar, SessionStats, SessionInfoPanel,
                         # SettingsDialog, OptionsMenu, Highlighted, ProvidersPanel,
                         # LoginDialog, TerminalPanel, DiffPanel, ChangesPanel,
-                        # CommandBlock, EngineSwitch, ResourcesPanel, ErrorBoundary
+                        # CommandBlock, EngineSwitch, ResourcesPanel, ErrorBoundary,
+                        # FilesPanel, ConfirmDialog, AttachmentTray, DragDropOverlay
   hooks/useAuthFlow.ts  # estado de los flujos de /login (prompts, eventos, resultado)
+  hooks/useDragDropAttachments.ts # tauri://drag-drop → pipeline de adjuntos + overlay
   lib/pi.ts             # wrappers de invoke() Tauri + suscripción a eventos
-  lib/platform.ts       # openUrl / pickFolder / saveText (compartido por los dos motores)
+  lib/platform.ts       # openUrl / pickFolder / pickFiles / readAttachment / saveText
+  lib/attachments.ts    # imagen inline (canvas, D-A2) y pipeline rutas → UiAttachment
+  lib/attachmentsRefs.ts # parte pura de los adjuntos (la puede importar el sidecar y el QA)
   lib/terminalTransport.ts # PTY de Rust → TerminalPanel
   lib/git.ts            # gitStatus/gitDiff del working tree (solo lectura)
   lib/diffView.ts       # parseo del patch para el panel de cambios
@@ -286,6 +296,8 @@ src-tauri/
   src/opencode.rs       # segundo motor: `serve --stdio`, handshake y resolución del binario
   src/pty.rs            # terminal PTY de Pi (openpty, shell con sesión, canales)
   src/git.rs            # estado, diff e historial del repo (solo lectura)
+  src/files.rs          # visor/editor: fs_list/fs_read/fs_write/fs_create/fs_find/fs_stat (confinado al workspace)
+  src/attachments.rs    # adjuntos: pi_pick_files (diálogo nativo) y pi_read_attachment (mime + base64 solo para imágenes)
   tauri.conf.json       # devUrl :1421, bundle deb+appimage
   tauri.macos.conf.json # solo macOS: app+dmg, icns, externalBin (Node + opencode), firma ad hoc
   Info.plist            # solo macOS: permisos TCC

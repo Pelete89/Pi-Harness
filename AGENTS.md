@@ -1,7 +1,7 @@
 # PROJECT KNOWLEDGE BASE
 
 **Generated:** 2026-11-05
-**Actualizado:** 2026-11-12 — **visor/editor de archivos F1–F3** (lectura y escritura, conflicto, `Ctrl/⌘+P`, crear archivo y guardas): `files.rs` (`fs_*`), `FilesPanel` compartido con pestañas y CodeMirror cargado en diferido. **2026-11-08**: segundo motor opencode integrado en `main` (rama `opencode` ya fusionada): engine completo (chat, permisos, composer, modelos gratis, thinking, ficha, `/`, compactar, shell `!`, **terminal PTY**, **formularios**, **diff/revert**, **proveedores/login**, **subagentes/agentes/MCP** y **worktrees**), conmutable desde la cabecera del sidebar y **empaquetado dentro del binario**. Antes: login de proveedores de Pi (H1), render del chat (fases 0–7), export (N1), búsqueda (N2), tema (N4), tamaño de fuente; N3 (editar/reenviar) pendiente.
+**Actualizado:** 2026-11-22 — **adjuntos (Pi + opencode)**: imágenes inline y ficheros por referencia, botón ✛ con selector nativo y drag & drop nativo de Tauri (`attachments.rs`, `AttachmentTray`, `useDragDropAttachments`, `Chat.tsx`). Pendiente de verificar en Ubuntu el `onDragDropEvent` en WebKitGTK. **2026-11-12**: **visor/editor de archivos F1–F3** (lectura y escritura, conflicto, `Ctrl/⌘+P`, crear archivo y guardas): `files.rs` (`fs_*`), `FilesPanel` compartido con pestañas y CodeMirror cargado en diferido. **2026-11-08**: segundo motor opencode integrado en `main` (rama `opencode` ya fusionada): engine completo (chat, permisos, composer, modelos gratis, thinking, ficha, `/`, compactar, shell `!`, **terminal PTY**, **formularios**, **diff/revert**, **proveedores/login**, **subagentes/agentes/MCP** y **worktrees**), conmutable desde la cabecera del sidebar y **empaquetado dentro del binario**. Antes: login de proveedores de Pi (H1), render del chat (fases 0–7), export (N1), búsqueda (N2), tema (N4), tamaño de fuente; N3 (editar/reenviar) pendiente.
 
 Puntos de entrada para una sesión nueva: `README.md` (visión general), `docs/plan-chat-render.md` (lo implementado del chat, con medidas y decisiones), `docs/plan-login.md` (proveedores/credenciales), `docs/plan-opencode.md` (segundo motor opencode; **leer antes de tocar `src/opencode/`**), `docs/plan-opencode-v2.md` (lo que queda fuera de v1: ficha, diff/revert, skills/comandos, compactación, PTY, proveedores, empaquetado), `docs/plan-modelos-opencode.md` (por qué los modelos gratis de Zen solo funcionan desde opencode), `docs/plan-llama-cpp.md` (tercer motor llama.cpp; **leer antes de tocar `src/llama/` o `src-tauri/src/llama*.rs`**), `docs/plan-nuevas-funciones.md` (lo siguiente de Pi, sin implementar), `docs/plan-pi-terminal-y-cambios.md` (PTY y panel de cambios para Pi; **implementado**), `docs/plan-file-viewer.md` (visor/editor de archivos; **F1–F3 implementadas**) y este archivo (arquitectura y trampas).
 
@@ -181,7 +181,46 @@ Plan: `docs/plan-catalogo-mlx.md` (**leer antes de tocar `src/mlx/` o `src-tauri
 - **Compactar el contexto (panel MOTOR → contexto)**: `mlx_session_compact` añade una línea `compaction` al JSONL y `mlx_session_open` devuelve `compaction: {summary, messagesBefore}`. El hilo no cambia; el modelo recibe el resumen + los turnos posteriores (`src/mlx/lib/context.ts`). Los mensajes reabiertos llevan ids `persisted-N` para saber qué cubre el resumen. El resumen de 4B **añade detalles inventados**: es una ayuda, no una fuente fiable.
 - **M5 integrado**: cuarto botón en `EngineSwitch` (solo con `mlx_available` = macOS arm64), `React.lazy` en `main.tsx`, `Ctrl+Shift+E` de cuatro motores y `npm run tauri-dev-mlx`. Prueba real hecha: el arranque automático con runtime listo, los turnos (con y sin razonamiento) y la parada al cambiar de motor. El cierre normal de la app (⌘Q) para el server (`origen: exit`) sin huérfanos. La ruta del modelo en la petición es obligatoria: con el nombre del repo `mlx_lm.server` recarga (5 s frente a 120 ms).
 
+## ADJUNTOS (implementado 2026-11-22, Pi + opencode)
+
+Plan: `docs/plan-adjuntos.md` (**leer antes de tocar `src/lib/attachments*`, `src/components/AttachmentTray.tsx`, `src/hooks/useDragDropAttachments.ts` o `src-tauri/src/attachments.rs`**).
+
+- **D-A1**: imagen → inline (Pi: `ImageContent` base64; opencode: `data:` URI en `files`); todo lo
+  demás → **referencia** (chip con nombre/ruta y la línea `Archivo adjunto: <ruta>` en el texto, que el
+  modelo lee con `read`).
+- **D-A2**: tope **20 MiB** por adjunto (en Rust, `MAX_ATTACHMENT_BYTES`) y **re-encode en el webview**
+  con `canvas` (máx. 2000 px, JPEG q82) solo cuando hace falta; si el navegador no decodifica, pasa el
+  original. El re-encode existe para que el base64 no dispare líneas JSON gigantes en el stdin del sidecar.
+- **D-A3**: gate por modalidad `image` del modelo (`ModelInfo.input` en Pi, `OcModel.capabilities.input`
+  en opencode). Sin ella las imágenes se rechazan con aviso; la referencia siempre está permitida.
+- **D-A4**: las rutas vienen del diálogo nativo o del arrastre del SO → **no** se confinan al workspace.
+  En Rust y en el sidecar **solo se loguean longitudes** (nunca bytes ni base64).
+- **D-A6**: tope acumulado de **10 MiB** de base64 en el payload `ready`; lo que pasa se marca con
+  `skipped: true` y `Chat.tsx` pinta `[imagen no cargada]`.
+- **D-A8**: en opencode el payload exige `text` → con solo adjunto se manda el marcador
+  `[imagen adjunta]` / `[fichero adjunto: nombre]` (`markerText`). En Pi sí se admite texto vacío.
+- **D-A9**: el arrastre usa la vía **nativa** (`getCurrentWindow().onDragDropEvent` → `tauri://drag-drop`),
+  no HTML5. No se cablea `onDrop` del documento (con `dragDropEnabled` true, por defecto, el webview no
+  entrega los ficheros al DOM). El hook se monta una vez por shell y hace `unlisten` en el cleanup.
+- **Comandos Rust nuevos** (`src-tauri/src/attachments.rs`, registrado en `lib.rs`): `pi_pick_files(app,
+  start?, filters?)` y `pi_read_attachment(path)` → `{name, path, mime, size, kind, dataBase64?, text?}`.
+  `pi_read_attachment` devuelve base64 **solo** para imágenes. Base64 escrito a mano (no se añadió el crate).
+  **Trampa**: un filtro del diálogo con `extensions` vacío se **ignora** (en GTK un filtro sin patrones no
+  muestra nada) → por defecto el diálogo va sin filtros.
+- **La línea de referencia la compone el frontend**, no el sidecar, para que el chat y el transcript
+  coincidan. La parte pura vive en `src/lib/attachmentsRefs.ts` (la importa el sidecar, `Chat.tsx`,
+  `export.ts`, `adapters.ts` y el QA); `src/lib/attachments.ts` añade lo que necesita el navegador/IPC.
+  **Por eso `src/opencode/lib/adapters.ts` importa `../../lib/attachmentsRefs.ts` con extensión `.ts`**:
+  hace falta para `node --experimental-strip-types` (`npm run qa-attachments`).
+- El texto del mensaje de usuario guarda el cuerpo **con** la referencia (lo que recibió el modelo);
+  `Chat.tsx` pinta el cuerpo sin esas líneas (`shownText`) y los chips, y `src/lib/search.ts` sí busca
+  nombres y rutas. El export los saca como notas (`Adjunto: /ruta`, `Imagen adjunta: nombre`) — **nunca
+  base64 en el Markdown**.
+- Los adjuntos se limpian en los mismos puntos que `input` (envío, `applyReady`/cambio de sesión,
+  cambio de proyecto) y el comando directo `! comando` **no** los admite.
+
 ## COMMANDS
+
 | Action | Command |
 |--------|---------|
 | Install (JS) | `npm install` |
@@ -199,6 +238,7 @@ Plan: `docs/plan-catalogo-mlx.md` (**leer antes de tocar `src/mlx/` o `src-tauri
 | QA del motor opencode | `QA_URL=http://127.0.0.1:4995 QA_PASSWORD=pw npm run qa-opencode` (contra un `opencode serve` desechable; ver `scripts/qa-opencode.mjs`) |
 | QA cliente/adaptador L3 | `npm run qa-llama-client` (`scripts/qa-llama-client.mjs`; funciones puras del cliente SSE y adaptador, sin servidor) |
 | QA bucle de herramientas L6 | `QA_URL=http://127.0.0.1:PORT QA_PASSWORD=clave npm run qa-llama-tools` (`scripts/qa-llama-tools.mjs`; necesita el modelo cargado) |
+| QA de funciones puras de adjuntos | `npm run qa-attachments` (`scripts/qa-attachments.mjs`; 10 casos, sin app ni modelo) |
 | Verificación de herramientas | `cd src-tauri && cargo run --example tools_check` (workspace temporal) · `cargo run --example sessions_check` |
 | Base llama.cpp empaquetada | `npm run fetch-llama-cpp` (`scripts/fetch-llama-cpp.mjs`: base `b12521` → `src-tauri/resources/llama/`; `--backend vulkan|rocm` → data dir) |
 | Run (dev, segundo motor) | `npm run tauri-dev-opencode` (`VITE_ENGINE=opencode tauri dev`; sin compilar el sidecar de Pi) |
@@ -229,6 +269,7 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Proveedores y credenciales**: `docs/plan-login.md` (H1 implementado) y `src/hooks/useAuthFlow.ts`
 * **Siguiente propuesta (sin implementar)**: `docs/plan-nuevas-funciones.md` (exportar, búsqueda, edición/reenvío, tema claro)
 * **Visor/editor de archivos (F1–F3 hechas)**: `docs/plan-file-viewer.md`; `src-tauri/src/files.rs` (`fs_list`/`fs_read`/`fs_write`/`fs_create`/`fs_find`/`fs_stat`), `src/lib/files.ts`, `src/components/FilesPanel.tsx` y `ConfirmDialog.tsx` (CodeMirror diferido)
+* **Adjuntos (implementado)**: `docs/plan-adjuntos.md`; `src-tauri/src/attachments.rs` (`pi_pick_files`/`pi_read_attachment`), `src/lib/attachments.ts` + `src/lib/attachmentsRefs.ts` (la parte pura), `src/components/AttachmentTray.tsx`, `src/components/DragDropOverlay.tsx`, `src/hooks/useDragDropAttachments.ts` y los chips de la burbuja de usuario en `src/components/Chat.tsx`
 * **Fixture de verificación visual**: `docs/fixtures/chat-casos.md`
 * **Docs del core Pi**: `node_modules/@earendil-works/pi-coding-agent/docs/` (sdk.md, sessions)
 
