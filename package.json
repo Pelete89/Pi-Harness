@@ -25,7 +25,8 @@
     "qa-mlx-client": "node --experimental-strip-types scripts/qa-mlx-client.mjs",
     "qa-llama-tools": "node --experimental-strip-types scripts/qa-llama-tools.mjs",
     "qa-attachments": "node --experimental-strip-types scripts/qa-attachments.mjs",
-    "qa-bridge-refresh": "node scripts/qa-bridge-refresh.mjs"
+    "qa-bridge-refresh": "node scripts/qa-bridge-refresh.mjs",
+    "bench-chat": "node scripts/bench-chat.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

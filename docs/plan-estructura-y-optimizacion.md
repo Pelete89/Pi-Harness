@@ -4,8 +4,11 @@
 de verdad el rendimiento, con **medidas**, y proponer fases. **No** es un plan de unificación:
 la separación Pi ↔ opencode ↔ llama ↔ MLX es una decisión deliberada del proyecto.
 
-**Actualizado:** 2026-11-23, sobre `df7fb72` (HEAD). Medidas hechas en esta máquina (macOS,
-Node 22), con `npm run build`, un proxy SSR del `Chat` y `wc`/`comm` sobre los ficheros.
+**Actualizado:** 2026-11-23, sobre `df7fb72` (HEAD); **corregido el mismo 23** tras la revisión
+(las cifras se volvieron a correr y se ajustó lo que no cuadraba). Medidas en esta máquina
+(macOS, Node 22), con `npm run build`, un proxy SSR del motor de parseo y `wc`/`comm` sobre los
+ficheros. **Reproducible:** `npm run bench-chat` y los comandos de §2.7. Las cifras son de esta
+máquina y cambian en cada run; lo que sostiene el plan es la forma de la curva, no el decimal.
 
 ---
 
@@ -17,7 +20,8 @@ Node 22), con `npm run build`, un proxy SSR del `Chat` y `wc`/`comm` sobre los f
   `types/pi.ts` de otro. La identidad de cada shell es valor, no deuda.
 - **D-E2 — Se comparte lo que no es identidad**: primitivas de UI (fila etiqueta/valor, sección,
   chip, cajón con asa de arrastre), librerías puras (`export`, `search`, `highlight`, `editDiff`,
-  `attachmentsRefs`, `toolMeta`, `prefs`, `theme`) y el visor de archivos. Comparte identidad no.
+  `attachmentsRefs`, `toolMeta`, `prefs`, `theme`) y el visor de archivos. La identidad de cada
+  motor **no** se comparte.
 - **D-E3 — La duplicación de paneles de datos se acepta solo si ya divergió.** Si dos copias
   dicen lo mismo con distinto origen de datos, se unifica el cajón y se deja el panel por motor.
 
@@ -41,7 +45,7 @@ Node 22), con `npm run build`, un proxy SSR del `Chat` y `wc`/`comm` sobre los f
 Rust: `mlx.rs` 1518 · `llama.rs` 1402 · `mlx_download.rs` 1343 · `files.rs` 1285 · `lib.rs` 1161 ·
 `llama_detect.rs` 1081.
 
-### 2.2 Coste de render del chat (proxy SSR con el motor real: react-markdown 10 + remark-gfm 4)
+### 2.2 Coste de render del chat (proxy SSR del motor de parseo: react-markdown 10 + remark-gfm 4; `npm run bench-chat`)
 
 | Mensajes en el hilo | Render |
 |---|---|
@@ -52,32 +56,49 @@ Rust: `mlx.rs` 1518 · `llama.rs` 1402 · `mlx_download.rs` 1343 · `files.rs` 1
 
 ≈ **1 ms por mensaje**: el coste crece con el hilo, y `Chat` se renderiza **entero** en cada
 vuelco de streaming (`STREAM_FLUSH_MS` = 100 ms). Con 60 mensajes y un turno largo, 10
-renders/s ≈ 67 % de la CPU del hilo de UI consumida en re-render, y la cifra es de SSR: el
-número del webview se mide en la fase E1 (el parseo de Markdown es el término dominante, así
-que la forma de la curva es la misma).
+renders/s ≈ 67 % de la CPU del hilo de UI consumida en re-render.
+
+**Qué mide y qué no:** el proxy **no memoriza**, así que estas cifras son el **techo** de un
+vuelco (parsear los 60 mensajes), no lo que la app paga hoy. En la app `Markdown` está memorizado
+y solo se re-parsea el mensaje que cambia, así que un vuelco real se parece más a las cifras de
+mensaje suelto de abajo. Lo que se paga en cada vuelco es: parsear el mensaje en curso + repintar
+las filas que cambian (eso es E1). El número del webview hay que medirlo en la fase E1.
 
 Parseo de un solo mensaje (mismo motor): 1,4 KB → 3,8 ms · 5,5 KB → 8,2 ms · 13,7 KB → 14,8 ms ·
-34,3 KB → 38,7 ms. Casaba con lo medido en la app (8 ms con 3,4 KB, 18 ms con 8,5 KB).
+34,3 KB → 38,7 ms. Es el **mismo orden de magnitud** que lo medido en la app (8 ms con 3,4 KB,
+18 ms con 8,5 KB), pero no casa cifra a cifra: el proxy no lleva el mapa de componentes de
+`Markdown.tsx` ni el resaltado de hljs, que es lo que acerca a la app a esos ~1 ms por mensaje.
+
+Por eso el objetivo de E1 (**< 16 ms por vuelco con 60 mensajes**) es alcanzable sin tocar la
+cadencia de 100 ms: con las filas memorizadas, el vuelco deja de ser «parsear todo el hilo».
 
 ### 2.3 Hooks y memorización
 
 | Shell | `useState` | `useEffect` | `useMemo` | `useCallback` |
 |---|---|---|---|---|
 | Pi (`src/App.tsx`) | 38 | 9 | **0** | **4** |
-| opencode | 64 | 9 | 6 | 49 |
-| llama | 44 | 9 | 30 → 0 | 30 |
-| MLX | 31 | 7 | 0 | 23 |
+| opencode (`src/opencode/App.tsx`) | 64 | 9 | 6 | 49 |
+| llama (`src/llama/App.tsx`) | 44 | 9 | **0** | 30 |
+| MLX (`src/mlx/App.tsx`) | 31 | 7 | **0** | 23 |
+
+Método: ocurrencias textuales en el `App.tsx` de cada shell. Por directorio completo sale más
+(hooks de `lib/*` y componentes): opencode 119/37/17/70, llama 52/16/0/33, MLX 37/9/0/23.
 
 `React.memo` en **todo** `src/`: **1** (`Markdown`). `ToolCard`, `RunRow`, `CommandBlock`,
-`ThinkingBlock`, `AttachmentChips` se reconstruyen en cada render. En Pi, los handlers del shell
-no están memorizados, así que ni `Markdown` puede aprovechar su memo cuando la app le pasa
-callbacks nuevos.
+`ThinkingBlock`, `AttachmentChips` se reconstruyen en cada render.
+
+Lo que **sí funciona hoy** es el memo de `Markdown`: solo recibe cadenas (`text` y `highlight`),
+y para los mensajes que no cambian esas cadenas son iguales, así que durante el streaming solo se
+re-parsea el mensaje en curso. Lo que no funciona es el resto del hilo: en Pi los handlers que
+llegan a `Chat` no están memorizados (`openInFiles`, `src/App.tsx:696`; los 4 `useCallback` de Pi
+son de terminal y adjuntos), así que en cuanto una fila reciba un callback su memo se caerá en
+cada render.
 
 ### 2.4 Paquetes (medido con `npm run build`)
 
 | Chunk | Minificado | gzip | Carga |
 |---|---|---|---|
-| `index-*.js` | 574 kB | 173 kB | arranque (React, react-markdown, 11 lenguajes de hljs, 40 iconos lucide, shell de Pi) |
+| `index-*.js` | 574 kB | 173 kB | arranque (React, react-markdown, 11 lenguajes de hljs, **49** iconos lucide en los ficheros de arranque, shell de Pi) |
 | `codeMirror-*.js` | 769 kB | 268 kB | **diferido** (visor de archivos) |
 | `xterm-*.js` | 329 kB | 82 kB | **diferido** (terminal) |
 | `App-*.js` (3) | 41,8 / 72,2 / 130,8 kB | 13,3 / 19,9 / 34,7 kB | **diferidos** (opencode, llama, MLX) |
@@ -94,23 +115,46 @@ solo se cargan al abrir el panel. **No hay `manualChunks`**, y Vite avisa de un 
 | `SettingsDialog` | 226 | 201 | 83 (≈38 %) |
 | `SessionInfoPanel` | 217 | 306 | 88 (≈34 %) |
 
+Método: `comm -12 <(sort a) <(sort b) | wc -l` (con líneas en blanco; sin blancos sale 20 / 71 / 72).
+El porcentaje es sobre la **media** de los dos ficheros.
+
 Lo idéntico es el **cajón y las primitivas** (`Row`, `Section`, `fmt`, asa de arrastre, cabecera,
 copiar, cerrar), no el contenido: los paneles de proveedores leen de sitios incompatibles
 (sidecar en Pi, HTTP en opencode). La ficha de sesión de llama reutilizó la compartida sin fork
 (F10): eso es el modelo a seguir.
 
+El alcance de E0a es **mayor** que esta tabla, porque las primitivas están copiadas en más sitios:
+`SessionStats.tsx`, `Sidebar.tsx`, `utils.ts`, `llama/EnginePanel.tsx`, `mlx/EnginePanel.tsx`,
+`opencode/lib/format.ts`. Y MLX no tiene ficha ni Ajustes: cuando se diga «los cuatro shells» hay
+que leer «los que tienen paneles» (Pi, opencode, llama).
+
 ### 2.6 Otras señales
 
-- **`STREAM_FLUSH_MS = 100` está escrito en cuatro sitios** (`src/App.tsx`, `src/opencode/App.tsx`,
-  `src/llama/lib/adapters.ts`, `src/mlx/lib/adapters.ts`).
+- **`STREAM_FLUSH_MS = 100` está definido en cuatro sitios** (`src/App.tsx:91`,
+  `src/opencode/App.tsx:151`, `src/llama/lib/adapters.ts:27`, `src/mlx/lib/adapters.ts:23`).
 - `tsconfig.json` tiene **`noUnusedLocals: false`** y **`noUnusedParameters: false`** (se apagaron
   para poder commitear por partes); no hay linter (F5).
 - Vite avisa: `@tauri-apps/api/core` se importa **dinámicamente** en `main.tsx` y **estáticamente**
-  en 16 ficheros → el aviso de chunking es ruido que se quita importándolo una vez.
+  en **14** ficheros (15 en total contando el dinámico) → el aviso de chunking es ruido que se quita
+  usando **una sola vía**, no importándolo «una vez».
 - No hay `content-visibility` en `src/` (0 ocurrencias): las filas fuera de pantalla del chat se
-  se pintan y se calcula su layout igualmente.
-- `sampling.ts` y `sessions.ts` de llama y MLX comparten ~55 % de líneas (88 y 100 de diff sobre
-  120/82 y 126/146): son el mismo concepto, dos implementaciones.
+  pintan y se calcula su layout igualmente.
+- `sampling.ts` y `sessions.ts` de llama y MLX comparten **59 y 87 líneas** sobre 120/82 y 126/146
+  (`comm -12` con blancos; por LCS ordenado, 58 y 87) → **49 %** y **54 %** de la media
+  (71 % y 69 % del fichero menor). Son el mismo concepto, dos implementaciones.
+
+### 2.7 Cómo se reproduce cada cifra
+
+- **Render del chat:** `npm run bench-chat` (`scripts/bench-chat.mjs`). Node no puede importar
+  `Chat.tsx` (JSX), así que el proxy usa `react-markdown` + `remark-gfm` sin el mapa de
+  componentes de `Markdown.tsx` ni hljs: por eso sale algo por debajo de las cifras de la app.
+- **Líneas:** `wc -l` sobre los ficheros de §2.1.
+- **Líneas idénticas:** `comm -12 <(sort a) <(sort b) | wc -l` (con blancos).
+- **Hooks:** `grep -oh 'useState' src/App.tsx | wc -l` y lo mismo con `useEffect`, `useMemo`,
+  `useCallback`.
+- **Iconos:** `import { ... } from "lucide-react"` en los ficheros que van al chunk de arranque.
+- **Chunks:** `npm run build` y `gzip -c dist/assets/<chunk> | wc -c`. `dist/` no está en el repo,
+  así que las cifras de §2.4 son del build del 2026-11-23: hay que recompilar para comparar.
 
 ## 3. Diagnóstico
 
@@ -122,17 +166,22 @@ copiar, cerrar), no el contenido: los paneles de proveedores leen de sitios inco
 
 **Lo que duele, en orden de impacto:**
 1. **`Chat` se renderiza entero en cada vuelco** y la curva es lineal con el tamaño del hilo
-   (≈1 ms/mensaje). Con hilos largos el streaming consume la mayor parte del frame.
-2. **Las filas memorizadas no existen**: solo `Markdown` es `memo`. Y en Pi, al no haber
-   `useCallback`, ni siquiera eso se aprovecha.
+   (≈1 ms/mensaje en el techo sin memo). Con hilos largos el streaming consume la mayor parte del
+   frame, pero lo que se paga **no** es el parseo de todo el hilo: con `Markdown` memorizado se paga
+   el parseo del mensaje en curso + el repintado de las filas.
+2. **Las filas memorizadas no existen**: solo `Markdown` es `memo`, y ese memo ya está funcionando.
+   Lo que falta es memorizar las filas, y para eso hace falta que los handlers que llegan a `Chat`
+   sean estables (en Pi, `openInFiles` no lo es).
 3. **Ficheros monolíticos**: los cuatro `App.tsx` (1219–2034 líneas) mezclan conexión, chat,
    modelos, paneles, sesiones y diálogos; `FilesPanel` (1186) y `EnginePanel` de llama (951)
-   también. No es un problema de rendimiento, es de **revolución de cambios**: cada función nueva
+   también. No es un problema de rendimiento, es de **revisión de cambios**: cada función nueva
    entra en un fichero de 1500 líneas.
 4. **Paneles de datos duplicados sin necesidad**: el cajón y las primitivas se copian tres veces
-   y ya divergieron (`fmt`, `Row` con firmas distintas). La divergencia es real, no teórica.
-5. **Constantes y primitivas repartidas**: `STREAM_FLUSH_MS` en cuatro sitios, `Row`/`Section` en
-   dos, `fmt`/`withThousands` en dos.
+   en los paneles y ya divergieron (`fmt`, `Row` con firmas distintas). La divergencia es real, no
+   teórica. Y son **más** que tres: las mismas primitivas están en `SessionStats`, `Sidebar`,
+   `utils.ts` y los `EnginePanel` de llama y MLX (§2.5).
+5. **Constantes y primitivas repartidas**: `STREAM_FLUSH_MS` en cuatro definiciones, `Row`/`Section`
+   en los dos `SessionInfoPanel` y en los dos `EnginePanel`, `fmt`/`withThousands` en dos librerías.
 
 ## 4. Fases
 
@@ -140,23 +189,27 @@ copiar, cerrar), no el contenido: los paneles de proveedores leen de sitios inco
 
 | # | Qué | Criterio |
 |---|---|---|
-| E0a | `src/components/ui.tsx` con `Row`, `Section`, `Field`, `Chip` (únicos dueños) | Los cuatro shells y `SessionInfoPanel` las usan; desaparecen las copias locales |
-| E0b | `src/lib/stream.ts` con `STREAM_FLUSH_MS` (único) | Los cuatro shells lo importan; `grep -c STREAM_FLUSH_MS` da 1 definición |
+| E0a | `src/components/ui.tsx` con `Row`, `Section`, `Field`, `Chip` (únicos dueños) | Las usan los shells con paneles (Pi, opencode, llama) y `SessionInfoPanel`; desaparecen las copias locales, incluidas las de `SessionStats`, `Sidebar`, `utils.ts` y los `EnginePanel` de llama y MLX |
+| E0b | `src/lib/stream.ts` con `STREAM_FLUSH_MS` (único dueño) | Los cuatro shells lo importan de ahí; `grep -c "export const STREAM_FLUSH_MS" src/` da **1** (los `adapters.ts` de llama y MLX dejan de exportarlo) |
 | E0c | `src/components/Drawer.tsx` (cajón `absolute` + asa + cabecera + cerrar) | Lo usan `SessionInfoPanel`, `FilesPanel`, `EnginePanel`; el arrastre y el `clamp` quedan en un sitio |
 
-Sin tocar ningún shell: `npx tsc --noEmit`, `npm run build`, `npm run qa-llama-client` (15), `cargo test` (150) limpios.
+Aquí «sin riesgo» significa **sin cambio de comportamiento**: los shells se tocan solo para importar
+la primitiva o la constante. `npx tsc --noEmit`, `npm run build`, `npm run qa-llama-client` (15),
+`cargo test` (150) limpios.
 
 ### E1 — Filas memorizadas (el mayor salto de rendimiento)
 
 | # | Qué | Criterio |
 |---|---|---|
-| E1a | `React.memo` en `ToolCard`, `RunRow`, `CommandBlock`, `ThinkingBlock`, `AttachmentChips`, y la fila de mensaje de texto | Un mensaje que no cambia no se repinta |
-| E1b | `useCallback` en los handlers de Pi, llama y MLX (hoy 4 / 0 / 0) | Las filas memorizadas reciben props estables |
-| E1c | Clave estable en la lista (`key` por `id`, no por índice) | `messages.map` no re-monta al agrupar rachas |
+| E1a | `React.memo` en `ToolCard`, `RunRow`, `CommandBlock`, `ThinkingBlock`, `AttachmentChips` y la fila de mensaje de texto | Un mensaje que no cambia no se repinta |
+| E1b | Memorizar el handler que llega a `Chat` en **Pi y opencode** (`openInFiles`, `src/App.tsx:696` y `src/opencode/App.tsx:358`) | Las filas memorizadas reciben props estables. En llama y MLX `Chat` no recibe callbacks, así que su memo ya vale sin tocar nada |
+| E1c | Pasar de `key={index}` a `key` por id en `AttachmentChips` (`Chat.tsx:83/91/108`) | Los mensajes **ya** keyean por id (`key={m.id}` y `run.key` = id del primer mensaje de la racha), así que `messages.map` no re-monta al agrupar rachas |
 
 Medir antes y después en la app con el **Web Inspector → Performance** (WebKitGTK y WKWebView lo
 tienen en dev), con un hilo de 60 mensajes y un turno de ~10 s: objetivo **< 16 ms por vuelco**
-de streaming. El proxy SSR de §2.2 sirve como referencia de la forma de la curva.
+de streaming. `npm run bench-chat` da la referencia de la curva (techo sin memo); con las filas
+memorizadas el vuelco se parece a las cifras de mensaje suelto de §2.2, así que el objetivo es
+factible sin tocar la cadencia de 100 ms.
 
 ### E2 — Coste del parseo durante el streaming
 
@@ -172,10 +225,17 @@ encima, se aplica **B** (la que menos sacrifica fidelidad).
 
 ### E3 — `content-visibility` para las filas del chat
 
-Una línea de CSS (`content-visibility: auto` + `contain-intrinsic-size`) convierte el pintado del
-hilo largo en algo proporcional a lo visible. **Pendiente de comprobar la implementación en
-WebKitGTK/WebKit** (medir en la máquina de builds, no dar por supuesto): si no la soporta, E3 se
-cierra como «no aplica en Linux» y se documenta. No se introduce con polyfill.
+Una línea de CSS (`content-visibility: auto` + `contain-intrinsic-size`) convierte el pintado y el
+layout del hilo largo en algo proporcional a lo visible. **No** reduce el trabajo de React: sigue
+renderizando los mensajes, así que E3 es complementario de E1, no su sustituto.
+
+Dos cosas que hay que comprobar antes de dar nada por supuesto:
+- **Soporte en WebKitGTK/WebKit** (medir en la máquina de builds). Si no lo soporta, E3 se cierra
+  como «no aplica en Linux» y se documenta. No se introduce con polyfill.
+- **Que no rompa el auto-scroll**: con `contain-intrinsic-size` el `scrollHeight` es una estimación,
+  y eso puede alterar el pinning (`pinnedRef`) y el botón «nuevos mensajes», que se basa en medir
+  la distancia al final. Si E3 cambia esas medidas, se descarta para el chat y se deja solo en los
+  paneles.
 
 ### E4 — División de los monolitos (estructura, no rendimiento)
 
@@ -193,15 +253,19 @@ el protocolo es distinto), y **una sección por componente** en los paneles.
 | Rust: `mlx.rs` | `mlx_server.rs` (proceso + handshake) y `mlx_catalog.rs` (catálogo y estados) |
 | Rust: `src-tauri/src/lib.rs` | `commands.rs` (los `pi_*`), dejando `Bridge` en `bridge.rs` |
 
-Criterio: ningún fichero de `src/` por encima de **600 líneas**; `cargo test` (150) y `tsc`
-limpios; **el comportamiento no cambia** (verificación manual de cada motor al final de cada
-ficha).
+Criterio: ningún fichero de `src/` (frontend) por encima de **600 líneas**; `cargo test` (150) y `tsc`
+limpios; **el comportamiento no cambia** (verificación manual de cada motor al final de cada ficha).
+
+Con ese criterio también entran, y la tabla no los listaba: `src/components/Chat.tsx` (651, se
+separa `buildRuns` + `RunRow` + `AttachmentChips`), `src/opencode/lib/adapters.ts` (766),
+`src/llama/lib/api.ts` (730) y `src/opencode/ConnectionDialog.tsx` (696). En estos cuatro la división
+es por secciones del módulo, no en hooks.
 
 ### E5 — Herramientas y avisos
 
 | # | Qué | Criterio |
 |---|---|---|
-| E5a | `@tauri-apps/api/core` importado una sola vez en `main.tsx` | El aviso de Vite desaparece |
+| E5a | Una sola **vía** para `@tauri-apps/api/core` (hoy 1 import dinámico en `main.tsx` + 14 estáticos) | El aviso de Vite desaparece; se quita el `await import()` del arranque y el resto se queda estático |
 | E5b | `manualChunks` para `react`/`react-dom`, `react-markdown`+`remark`, `highlight.js` | `index-*.js` por debajo de 400 kB; la carga de arranque de Pi baja (medir gzip) |
 | E5c | Volver `noUnusedLocals`/`noUnusedParameters` a `true`, o linter (F5) | Los imports sin usar se detectan; se acabó el truco de commitear por partes |
 
@@ -226,6 +290,12 @@ incompatible. Es duplicación legítima.
 6. **E6** al final: solo cuando E0 esté en pie.
 
 E1 y E4 se pueden alternar sin conflicto: E4 toca estructura, E1 toca render.
+
+Dos lecturas de `pendientes.md` que conviene tener claras:
+- **F20 = E1** (filas memorizadas). F17 es el caso del hilo largo y enlaza E1–E3: no es trabajo
+  doble, E1 se hace una vez, cierra F20 y su medición decide si E2 hace falta.
+- F17 dice «**E3 antes de virtualizar**»: el orden de esta lista se mantiene, y dentro de F17 el CSS
+  se prueba antes de meter una librería de virtualización.
 
 ## 6. Fuera de alcance
 
