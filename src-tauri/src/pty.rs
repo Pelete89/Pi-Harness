@@ -542,18 +542,10 @@ mod imp {
 }
 
 /// Estado del terminal, visible para `lib.rs`. En Unix envuelve la implementación real.
+#[derive(Default)]
 pub struct PtyState {
     #[cfg(unix)]
     pub(crate) inner: imp::PtyState,
-}
-
-impl Default for PtyState {
-    fn default() -> Self {
-        Self {
-            #[cfg(unix)]
-            inner: imp::PtyState::default(),
-        }
-    }
 }
 
 impl PtyState {

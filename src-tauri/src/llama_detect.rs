@@ -103,7 +103,7 @@ pub fn load_config() -> LlConfig {
 
 pub fn save_config(config: &LlConfig) -> Result<PathBuf, String> {
     let path = config_path();
-    fs::create_dir_all(&path.parent().unwrap_or_else(|| Path::new(".")))
+    fs::create_dir_all(path.parent().unwrap_or_else(|| Path::new(".")))
         .map_err(|e| format!("no se pudo crear {}: {e}", path.display()))?;
     fs::write(&path, serde_json::to_string_pretty(config).unwrap_or_default())
         .map_err(|e| format!("no se pudo escribir {}: {e}", path.display()))?;

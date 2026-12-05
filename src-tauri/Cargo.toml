@@ -4,6 +4,8 @@ version = "0.3.5"
 description = "Native desktop harness for the Pi coding agent"
 authors = ["pi-harness"]
 edition = "2021"
+# MSRV exigible por cargo (antes vivía solo en AGENTS.md/README; toolchain 1.99.1 en las dos máquinas).
+rust-version = "1.99"
 
 [lib]
 name = "pi_harness_lib"

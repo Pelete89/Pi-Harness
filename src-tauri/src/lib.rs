@@ -80,6 +80,12 @@ pub struct Bridge {
     pending_auth: Option<oneshot::Sender<Result<Value, String>>>,
 }
 
+impl Default for Bridge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Bridge {
     pub fn new() -> Self {
         Self {

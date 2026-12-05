@@ -131,8 +131,9 @@ async fn ensure_uv(rep: &mut mlx::ProgressReporter<'_>) -> Result<(bool, String)
     let uv = mlx::uv_path();
     let pinned = pinned_uv_digest(&tr);
 
-    if uv.is_file() && pinned.is_some() {
-        let want = uv_stamp(&tr, pinned.unwrap());
+    // Una sola guarda (`filter`) en vez de `is_some()` + `unwrap()` dos veces.
+    if let Some(pinned) = pinned.filter(|_| uv.is_file()) {
+        let want = uv_stamp(&tr, pinned);
         if mlx::read_stamp(&bin).as_deref() == Some(want.as_str()) {
             let msg = format!("uv {} ya instalado (el sello coincide)", mlx::UV_VERSION);
             rep.report(
@@ -141,7 +142,7 @@ async fn ensure_uv(rep: &mut mlx::ProgressReporter<'_>) -> Result<(bool, String)
                 &msg,
                 Some(json!({ "path": uv.display().to_string(), "skipped": true })),
             );
-            return Ok((false, pinned.unwrap().to_string()));
+            return Ok((false, pinned.to_string()));
         }
     }
 

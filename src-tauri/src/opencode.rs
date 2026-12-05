@@ -455,7 +455,7 @@ fn home_dir() -> PathBuf {
         .ok()
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
-        .unwrap_or_else(|| std::env::temp_dir())
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 /// 32 bytes de `/dev/urandom` en base64url (sin dependencias nuevas).

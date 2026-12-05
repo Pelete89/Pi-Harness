@@ -20,7 +20,7 @@
 use pi_harness_lib::{mlx, mlx_install};
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 fn print_step(p: &Value) {
@@ -38,7 +38,7 @@ fn fail(msg: &str) -> ! {
 }
 
 /// Caché compartido que la prueba puede reutilizar sin perder la aceptación.
-fn reuse(real_home: &PathBuf, rel: &str, label: &str, var: &str) {
+fn reuse(real_home: &Path, rel: &str, label: &str, var: &str) {
     if std::env::var("QA_KEEP_CACHES").is_ok_and(|v| v == "0") {
         println!("[qa] {label}: no se reutiliza (QA_KEEP_CACHES=0) → se descargará");
         return;

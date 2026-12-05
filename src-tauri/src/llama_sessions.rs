@@ -117,11 +117,11 @@ pub fn iso_to_ms(text: &str) -> Option<u64> {
     let millis = if bytes.len() > 20 && bytes[19] == b'.' {
         let mut value = 0u64;
         let mut taken = 0usize;
-        for slot in 20..bytes.len().min(23) {
-            if !bytes[slot].is_ascii_digit() {
+        for &b in bytes[20..bytes.len().min(23)].iter() {
+            if !b.is_ascii_digit() {
                 break;
             }
-            value = value * 10 + (bytes[slot] - b'0') as u64;
+            value = value * 10 + (b - b'0') as u64;
             taken += 1;
         }
         while taken < 3 {
@@ -168,7 +168,7 @@ pub fn short_id(ms: u64, salt: u64) -> String {
 
 /// Nombre del fichero: `<fecha>_<id>.jsonl` (como Pi).
 pub fn file_name_for(id: &str, ms: u64) -> String {
-    let stamp = iso_from_ms(ms).replace(':', "-").replace('.', "-");
+    let stamp = iso_from_ms(ms).replace([':', '.'], "-");
     // "2026-11-19T01-02-03-456Z" → se mantiene legible y ordenable
     format!("{}Z_{}.jsonl", stamp.trim_end_matches('Z'), id)
 }
@@ -246,18 +246,11 @@ pub fn message_from_entry(entry: &Map<String, Value>) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+/// Lo que devuelve `read_session`: `(cabecera, mensajes, último id, modelo)`.
+pub type SessionData = (Map<String, Value>, Vec<Value>, Option<String>, Option<String>);
+
 /// Lee un JSONL completo y devuelve `(cabecera, mensajes, último id, modelo)`.
-pub fn read_session(
-    path: &Path,
-) -> Result<
-    (
-        Map<String, Value>,
-        Vec<Value>,
-        Option<String>,
-        Option<String>,
-    ),
-    String,
-> {
+pub fn read_session(path: &Path) -> Result<SessionData, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("no se pudo leer {}: {e}", path.display()))?;
     let mut header = Map::new();

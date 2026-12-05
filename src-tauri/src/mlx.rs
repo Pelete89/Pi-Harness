@@ -262,10 +262,7 @@ pub fn load_verified_from(path: &Path) -> BTreeMap<String, String> {
         Ok(t) => t,
         Err(_) => return BTreeMap::new(),
     };
-    match serde_json::from_str::<BTreeMap<String, String>>(&text) {
-        Ok(map) => map,
-        Err(_) => BTreeMap::new(),
-    }
+    serde_json::from_str::<BTreeMap<String, String>>(&text).unwrap_or_default()
 }
 
 pub fn verified_key(repo: &str, revision: &str) -> String {
@@ -399,7 +396,6 @@ impl<'a> ProgressReporter<'a> {
 /// Ayudas de IO compartidas con M2 (`mlx_install.rs` y `mlx_download.rs`).
 /// El patrón es el de `llama_download.rs`: digest, `.stamp`, espacio libre y
 /// consentimiento. Aquí se comparten para no duplicarlas tres veces.
-
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -1355,7 +1351,7 @@ mod tests {
         fs::create_dir_all(&dir).expect("optiq");
         // Como escribe `huggingface_hub` desde un subdirectorio del snapshot: tres niveles
         // hasta `blobs/`.
-        std::os::unix::fs::symlink("../../../blobs/no-existe", &dir.join("mtp.safetensors"))
+        std::os::unix::fs::symlink("../../../blobs/no-existe", dir.join("mtp.safetensors"))
             .expect("symlink");
 
         let s = model_status(&e, &cache, &BTreeMap::new());
@@ -1379,13 +1375,13 @@ mod tests {
         let dir = hf_cache_dir();
         assert!(dir.display().to_string().contains("huggingface"), "{dir:?}");
         assert_eq!(
-            repo_cache_dir("u/model", &Path::new("/hub"))
+            repo_cache_dir("u/model", Path::new("/hub"))
                 .display()
                 .to_string(),
             "/hub/models--u--model"
         );
         let e = entry(&[("config.json", 1, false)]);
-        assert!(snapshot_dir(&e, &Path::new("/hub"))
+        assert!(snapshot_dir(&e, Path::new("/hub"))
             .display()
             .to_string()
             .ends_with("snapshots/abcdef1234567890"));

@@ -483,7 +483,7 @@ async fn download_blob(
 
     let got = format!("{:x}", hasher.finalize());
     if let Some(expected) = expected_digest {
-        if &got != expected {
+        if got != expected {
             // Es nuestro `.incomplete`: no se conserva un blob corrupto.
             let _ = fs::remove_file(&incomplete);
             return Err(rep.error(
@@ -654,7 +654,7 @@ pub async fn download_model(
         .map(|(plan, _)| {
             remote
                 .iter()
-                .find(|r| &r.path == &plan.path)
+                .find(|r| r.path == plan.path)
                 .map(|r| r.size)
                 .unwrap_or(0)
         })
@@ -699,7 +699,7 @@ pub async fn download_model(
 
     let mut outcomes: Vec<FileOutcome> = Vec::new();
     for (plan, optional) in &decisions {
-        let remote_file = match remote.iter().find(|r| &r.path == &plan.path) {
+        let remote_file = match remote.iter().find(|r| r.path == plan.path) {
             Some(r) => r,
             None => {
                 outcomes.push(FileOutcome {

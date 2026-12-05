@@ -734,7 +734,7 @@ pub async fn mlx_stop(state: State<'_, MlxState>) -> Result<Value, String> {
 pub async fn mlx_status(state: State<'_, MlxState>) -> Result<Value, String> {
     let running = {
         let guard = state.0.lock().await;
-        guard.process.as_ref().map(|p| view(p))
+        guard.process.as_ref().map(view)
     };
     let runtime = mlx::runtime_status(&mlx::data_dir());
     Ok(json!({

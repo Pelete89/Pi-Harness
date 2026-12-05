@@ -94,7 +94,7 @@ impl LlFlags {
                     let valor: i64 = normalizado
                         .parse()
                         .map_err(|_| format!("capas GPU «{raw}» no es número, `all` ni `auto`"))?;
-                    if valor < -1 || valor > 1000 {
+                    if !(-1..=1000).contains(&valor) {
                         return Err(format!("capas GPU «{valor}» está fuera de -1..=1000"));
                     }
                 }
@@ -1133,6 +1133,14 @@ fn list_devices_ok(backend: &str, output: &str) -> bool {
     }
 }
 
+fn random_api_key() -> String {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    SystemTime::now().hash(&mut hasher);
+    std::process::id().hash(&mut hasher);
+    hasher.write_u64(0x5f3759df);
+    format!("{:016x}", hasher.finish())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1289,9 +1297,11 @@ mod tests {
 
     #[test]
     fn preferencia_global_antigua_no_rompe_el_orden() {
-        let mut config = llama_detect::LlConfig::default();
         // `cpu` no está en BACKEND_ORDER (ahí solo entran GPU): la global se ignora.
-        config.preferred_backend = Some("cpu".to_string());
+        let config = llama_detect::LlConfig {
+            preferred_backend: Some("cpu".to_string()),
+            ..Default::default()
+        };
 
         // Vulkan no soportado en esta GPU y Metal sí: la elección tiene que ser Metal,
         // sin fiarse del global. (Determinista: no depende de si hay plugin Vulkan
@@ -1391,12 +1401,4 @@ mod tests {
         assert!(list_devices_ok("cpu", "Available devices:\n  CPU"));
         assert!(!list_devices_ok("vulkan", "Available devices:\n  CPU"));
     }
-}
-
-fn random_api_key() -> String {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    SystemTime::now().hash(&mut hasher);
-    std::process::id().hash(&mut hasher);
-    hasher.write_u64(0x5f3759df);
-    format!("{:016x}", hasher.finish())
 }
