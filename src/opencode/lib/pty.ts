@@ -135,13 +135,17 @@ export async function openPtySocket(
   });
 
   socket.addEventListener("close", (event) => handlers.onClose?.(event.code, event.reason));
-  socket.addEventListener("error", () => handlers.onError?.("conexión con el terminal perdida"));
 
-  // Espera al `open` para que el primer `send` no se pierda.
+  // Espera al `open` para que el primer `send` no se pierda. El listener
+  // persistente de `error` se registra SOLO cuando la conexión ya está
+  // establecida: registrado antes, un fallo de apertura dispararía los dos
+  // (el `reject` de aquí y el `onError` de fuera) y el consumidor informaría
+  // dos veces del mismo error.
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("tiempo de espera al conectar el terminal")), 15000);
     socket.addEventListener("open", () => {
       clearTimeout(timer);
+      socket.addEventListener("error", () => handlers.onError?.("conexión con el terminal perdida"));
       resolve();
     });
     socket.addEventListener("error", () => {

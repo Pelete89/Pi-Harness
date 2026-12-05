@@ -239,14 +239,20 @@ export default function LlamaApp() {
     if (!inTauri()) return;
 
     let unlisten: (() => void) | undefined;
+    let closed = false;
     void listen<{ stream: string; line: string }>("llama://log", (event) => {
       const payload = event.payload;
       setLastLog(`${payload.stream}: ${payload.line}`);
     }).then((fn) => {
-      unlisten = fn;
+      // Si el shell se desmontó mientras se suscribía, cerrar ya la escucha
+      // (mismo patrón que `useDragDropAttachments`; `listen` es asíncrono y el
+      // cleanup podía correr antes de que la promesa resolviera).
+      if (closed) fn();
+      else unlisten = fn;
     });
 
     return () => {
+      closed = true;
       unlisten?.();
     };
   }, []);
