@@ -168,6 +168,19 @@ const out = (evt: Record<string, unknown>): void => {
   process.stdout.write(JSON.stringify(evt) + "\n");
 };
 
+/**
+ * Emite un evento-respuesta correlacionado con su comando (P5a de la auditoría):
+ * Rust añade `reqId` a cada comando y este helper lo devuelve en el evento que
+ * responde (`ready`, `models`, `model_changed`, `thinking_state`, `projects`,
+ * `sessions`, `auth_providers`) y en los `error`. Así Rust enruta cada respuesta
+ * por su canal y desaparece la regla «un solo comando de cada tipo a la vez» ni
+ * el riesgo de que un `error` resuelva el oneshot de otro comando.
+ * Los eventos de streaming (deltas, `stats`, `auth_*`) no llevan `reqId`.
+ */
+function reqOut(reqId: number | undefined, evt: Record<string, unknown>): void {
+  out(reqId === undefined ? evt : { ...evt, reqId });
+}
+
 const log = (...args: unknown[]): void => {
   const text = args
     .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
@@ -638,7 +651,7 @@ function disposeSession(): void {
   busy = false;
 }
 
-async function makeSession(workspace: string, mode: SessionMode): Promise<void> {
+async function makeSession(workspace: string, mode: SessionMode, reqId?: number): Promise<void> {
   const ws = expandHome(workspace);
   const sessionManager =
     mode.kind === "open"
@@ -668,7 +681,7 @@ async function makeSession(workspace: string, mode: SessionMode): Promise<void> 
     log(`skill ${d.type}: ${d.message}${d.path ? ` · ${d.path}` : ""}`);
   }
 
-  out({
+  reqOut(reqId, {
     type: "ready",
     sessionId: s.sessionId,
     sessionFile: s.sessionFile ?? null,
@@ -713,9 +726,10 @@ async function handlePrompt(
   behavior?: "steer" | "followUp",
   images?: { data: string; mimeType: string }[],
   files?: string[],
+  reqId?: number,
 ): Promise<void> {
   if (!session) {
-    out({ type: "error", message: "No active session. Call init first." });
+    reqOut(reqId, { type: "error", message: "No active session. Call init first." });
     return;
   }
   // Si ya hay una ejecución en curso, el SDK exige declarar la intención.
@@ -727,7 +741,7 @@ async function handlePrompt(
   try {
     await session.prompt(text, Object.keys(options).length ? options : undefined);
   } catch (err) {
-    out({ type: "error", message: String((err as Error)?.message ?? err) });
+    reqOut(reqId, { type: "error", message: String((err as Error)?.message ?? err) });
   }
 }
 
@@ -737,9 +751,15 @@ async function handlePrompt(
  * salida en el transcript (`recordBashResult`) para que entre en el contexto.
  * La UI detecta el prefijo `!` y lo envía por `pi_run_command` en vez de `prompt`.
  */
-async function handleRunCommand(text: string): Promise<void> {
+async function handleRunCommand(text: string, reqId?: number): Promise<void> {
+  // Contrato de truncado (P5b de la auditoría, verificado en el SDK 1.6.0):
+  // `executeBash` NO expone `maxBytes` (sus options solo son `excludeFromContext`,
+  // `id` y `operations`); el core trunca a 50 KB por dentro (`DEFAULT_MAX_BYTES`
+  // en `dist/core/tools/truncate.js`, con `fullOutputPath` para el resto). Nada
+  // que fijar desde aquí: al subir el core, comprobar esa constante (paso 4 del
+  // proceso de actualización de AGENTS.md).
   if (!session) {
-    out({ type: "error", message: "No active session. Call init first." });
+    reqOut(reqId, { type: "error", message: "No active session. Call init first." });
     return;
   }
   const command = text.trim();
@@ -782,6 +802,10 @@ rl.on("line", (line: string) => {
   }
 
   inFlight++;
+  // `reqId` de correlación (P5a): Rust lo añade a cada comando y las respuestas
+  // lo devuelven con `reqOut`. Si no viene (drivers viejos), todo funciona como
+  // antes: los eventos simplemente no llevan `reqId`.
+  const reqId = typeof cmd.reqId === "number" ? cmd.reqId : undefined;
   (async () => {
     try {
       switch (cmd.cmd) {
@@ -790,16 +814,20 @@ rl.on("line", (line: string) => {
           // D-L14: con un login activo el runtime y el modelo capturados deben seguir siendo válidos.
           if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
           disposeSession();
-          await makeSession(String(cmd.workspace ?? "~"), { kind: "new" });
+          await makeSession(String(cmd.workspace ?? "~"), { kind: "new" }, reqId);
           break;
         }
         case "open_session": {
           if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
           disposeSession();
-          await makeSession(String(cmd.cwd || cmd.workspace || "~"), {
-            kind: "open",
-            path: String(cmd.path),
-          });
+          await makeSession(
+            String(cmd.cwd || cmd.workspace || "~"),
+            {
+              kind: "open",
+              path: String(cmd.path),
+            },
+            reqId,
+          );
           break;
         }
         case "prompt":
@@ -809,11 +837,12 @@ rl.on("line", (line: string) => {
             cmd.behavior,
             Array.isArray(cmd.images) ? cmd.images : undefined,
             Array.isArray(cmd.files) ? cmd.files : undefined,
+            reqId,
           );
           break;
         case "run_command":
           if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
-          await handleRunCommand(String(cmd.text ?? ""));
+          await handleRunCommand(String(cmd.text ?? ""), reqId);
           break;
         case "abort":
           if (session) {
@@ -827,7 +856,7 @@ rl.on("line", (line: string) => {
           break;
         case "list_sessions": {
           const sessions = await SessionManager.list(expandHome(String(cmd.workspace ?? "~")));
-          out({
+          reqOut(reqId, {
             type: "sessions",
             sessions: sessions.map((s) => ({
               path: s.path,
@@ -845,13 +874,19 @@ rl.on("line", (line: string) => {
         case "list_models": {
           if (!session) throw new Error("No active session.");
           const available = await session.modelRuntime.getAvailable();
-          out(modelsEventOf(session, available));
+          reqOut(reqId, modelsEventOf(session, available));
           break;
         }
         case "refresh_models": {
           if (!session) throw new Error("No active session.");
           // D-R5: el login en curso ya ocupa la cola de credenciales del proveedor.
           if (activeLogin) throw new Error("Hay un inicio de sesión en curso.");
+          // Un solo refresco a la vez (P5a): `activeRefresh` guarda UNA referencia;
+          // un segundo refresco la sobrescribiría y el primer controlador quedaría
+          // huérfano (`shutdown` no podría abortarlo e `inFlight` no llegaría a 0).
+          // La guarda vivía en Rust (`any_pending`); ahora que las respuestas se
+          // correlacionan por `reqId`, está aquí, donde vive el estado.
+          if (activeRefresh) throw new Error("Ya hay un refresco del catálogo en curso.");
           const runtime = session.modelRuntime;
           const providers = Array.isArray(cmd.providers)
             ? cmd.providers.map((p: unknown) => String(p)).filter((p: string) => p.length > 0)
@@ -888,7 +923,7 @@ rl.on("line", (line: string) => {
           log(
             `refresh_models: modelos=${available.length} errores=${info.errors.length} aborted=${info.aborted} ${info.elapsedMs}ms`,
           );
-          out(modelsEventOf(session, available, info));
+          reqOut(reqId, modelsEventOf(session, available, info));
           break;
         }
         case "set_model": {
@@ -898,7 +933,7 @@ rl.on("line", (line: string) => {
           const m = session.modelRuntime.getModel(String(cmd.provider), String(cmd.id));
           if (!m) throw new Error(`Modelo no encontrado: ${cmd.provider}/${cmd.id}`);
           await session.setModel(m);
-          out({
+          reqOut(reqId, {
             type: "model_changed",
             provider: m.provider,
             id: m.id,
@@ -914,7 +949,7 @@ rl.on("line", (line: string) => {
             if (busy) throw new Error("No se puede cambiar el nivel de thinking mientras el agente está ocupado.");
             session.setThinkingLevel(cmd.level);
           }
-          out({
+          reqOut(reqId, {
             type: "thinking_state",
             level: session.thinkingLevel,
             available: session.getAvailableThinkingLevels(),
@@ -922,10 +957,12 @@ rl.on("line", (line: string) => {
           break;
         }
         case "auth_list": {
-          // Nunca emite `error` (robaría el oneshot de otro comando): el fallo
-          // viaja en el propio `auth_providers`.
+          // Siempre responde con `auth_providers` (también cuando falla, con
+          // `error` dentro del payload): es el evento que consume la UI del panel.
+          // Con `reqId` (P5a) un `error` suelto ya no robaría el canal de otro
+          // comando, pero el contrato de la UI no cambia.
           if (!session) {
-            out({
+            reqOut(reqId, {
               type: "auth_providers",
               providers: [],
               error: "La sesión todavía no está lista.",
@@ -945,7 +982,7 @@ rl.on("line", (line: string) => {
             const creds = new Map(
               (await rt.listCredentials()).map((c) => [c.providerId, c.type]),
             );
-            out({
+            reqOut(reqId, {
               type: "auth_providers",
               providers: rt.getProviders().map((p) => ({
                 id: p.id,
@@ -964,7 +1001,7 @@ rl.on("line", (line: string) => {
               })),
             });
           } catch (err) {
-            out({
+            reqOut(reqId, {
               type: "auth_providers",
               providers: [],
               error: String((err as Error)?.message ?? err),
@@ -1220,7 +1257,7 @@ rl.on("line", (line: string) => {
             }
           }
           const projects = [...byCwd.values()].sort((a, b) => b.modified.localeCompare(a.modified));
-          out({ type: "projects", home: homedir(), projects });
+          reqOut(reqId, { type: "projects", home: homedir(), projects });
           break;
         }
         case "shutdown":
@@ -1232,10 +1269,10 @@ rl.on("line", (line: string) => {
           maybeExit();
           break;
         default:
-          out({ type: "error", message: `comando desconocido: ${String(cmd.cmd)}` });
+          reqOut(reqId, { type: "error", message: `comando desconocido: ${String(cmd.cmd)}` });
       }
     } catch (err) {
-      out({ type: "error", message: String((err as Error)?.message ?? err) });
+      reqOut(reqId, { type: "error", message: String((err as Error)?.message ?? err) });
     } finally {
       inFlight--;
       maybeExit();

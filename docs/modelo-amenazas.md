@@ -71,7 +71,7 @@ Con `"csp": null` (`src-tauri/tauri.conf.json`, `app.security.csp`) y sin gate d
 
 1. **CSP estricta en producción** (sin tocar código): en `tauri.conf.json`, `app.security.csp` con `default-src 'self'`, `script-src 'self'` (los chunks lazy son mismos-origen), más los orígenes que exija el IPC de Tauri v2 y `img-src 'self' data:` (los adjuntos inline). **Ojo con dev**: el dev-server de Vite necesita `connect-src`/`WebSocket` a `http://localhost:1421`; la CSP de producción no debe aplicar en dev (config por plataforma o prueba manual con `tauri build` + `tauri dev`).
 2. **Inventario de la superficie `invoke()`**: los comandos propios son ~60 repartidos en 8 módulos; un listados generado (p. ej. un test Rust que reflexione sobre los `#[tauri::command]` registrados en `lib.rs`) haría visible cualquier comando nuevo que se olvide auditar.
-3. **Tope de línea del reader** (P5c de la auditoría): no es una amenaza activa (el proceso lo compilamos nosotros), pero cierra la clase «sidecar roto → OOM de la app».
+3. **Tope de línea del reader** (P5c de la auditoría): no es una amenaza activa (el proceso lo compilamos nosotros), pero cierra la clase «sidecar roto → OOM de la app». — **Aplicado el 2026-12-05**: `read_line_bounded` en `src-tauri/src/lib.rs`, tope de 32 MiB y 5 tests unitarios con `duplex`.
 
 ## 8. Cómo re-verificar este documento
 

@@ -16,6 +16,7 @@
 //! eventos se usa solo para el streaming en vivo).
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
@@ -24,7 +25,7 @@ use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{oneshot, Mutex, OnceCell};
 
@@ -62,22 +63,15 @@ mod pty;
 pub struct Bridge {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
-    /// Canal para entregar el próximo `ready` (o `error`) al comando que lo espera.
-    pending_ready: Option<oneshot::Sender<Result<Value, String>>>,
     /// Tarea lectora del stdout del sidecar vigente (para abortarla al re-iniciar).
     reader: Option<JoinHandle<()>>,
-    /// Respuesta pendiente de `list_models` (evento `models`).
-    pending_models: Option<oneshot::Sender<Result<Value, String>>>,
-    /// Respuesta pendiente de `set_model` (evento `model_changed`).
-    pending_model_change: Option<oneshot::Sender<Result<Value, String>>>,
-    /// Respuesta pendiente de `get_thinking` / `set_thinking` (evento `thinking_state`).
-    pending_thinking: Option<oneshot::Sender<Result<Value, String>>>,
-    /// Respuesta pendiente de `list_projects` (evento `projects`).
-    pending_projects: Option<oneshot::Sender<Result<Value, String>>>,
-    /// Respuesta pendiente de `list_sessions` (evento `sessions`).
-    pending_sessions: Option<oneshot::Sender<Result<Value, String>>>,
-    /// Respuesta pendiente de `auth_list` (evento `auth_providers`).
-    pending_auth: Option<oneshot::Sender<Result<Value, String>>>,
+    /// Último `reqId` repartido a un comando (monótono; P5a de la auditoría).
+    next_req_id: u64,
+    /// Canales de respuesta por `reqId`. El sidecar devuelve el `reqId` de cada
+    /// comando en el evento que lo responde (y en `error`), así que las respuestas
+    /// dejan de depender del tipo y del orden: dos comandos del mismo tipo pueden
+    /// estar en vuelo a la vez y un `error` solo resuelve su propio comando.
+    pending: HashMap<u64, oneshot::Sender<Result<Value, String>>>,
 }
 
 impl Default for Bridge {
@@ -91,29 +85,27 @@ impl Bridge {
         Self {
             child: None,
             stdin: None,
-            pending_ready: None,
             reader: None,
-            pending_models: None,
-            pending_model_change: None,
-            pending_thinking: None,
-            pending_projects: None,
-            pending_sessions: None,
-            pending_auth: None,
+            next_req_id: 0,
+            pending: HashMap::new(),
         }
     }
 
-    /// ¿Hay alguna respuesta del sidecar en vuelo? `take_pending` entrega un
-    /// `error` al comando pendiente **más antiguo**, así que con otro comando
-    /// esperando no se puede lanzar `refresh_models`: su rechazo robaría su
-    /// oneshot (D-R4, regla de la fase R1).
-    pub fn any_pending(&self) -> bool {
-        self.pending_ready.is_some()
-            || self.pending_model_change.is_some()
-            || self.pending_models.is_some()
-            || self.pending_thinking.is_some()
-            || self.pending_projects.is_some()
-            || self.pending_sessions.is_some()
-            || self.pending_auth.is_some()
+    /// Reserva el próximo `reqId` y registra el canal que resolverá la respuesta
+    /// del sidecar (evento correlacionado o `error`).
+    pub fn register_pending(&mut self) -> (u64, oneshot::Receiver<Result<Value, String>>) {
+        self.next_req_id += 1;
+        let (tx, rx) = oneshot::channel();
+        self.pending.insert(self.next_req_id, tx);
+        (self.next_req_id, rx)
+    }
+
+    /// Resuelve TODAS las respuestas pendientes con error (sidecar muerto o
+    /// re-iniciado): ningún comando debe esperar 90 s a un proceso que ya no está.
+    pub fn fail_all_pending(&mut self, message: &str) {
+        for (_, tx) in self.pending.drain() {
+            let _ = tx.send(Err(message.to_string()));
+        }
     }
 }
 
@@ -319,95 +311,197 @@ async fn send_line(stdin: &mut ChildStdin, value: &Value) -> Result<(), String> 
     stdin.flush().await.map_err(|e| e.to_string())
 }
 
-/// Tarea lectora: cada línea JSON del sidecar se re-emite al frontend y, si hay
-/// un comando esperando `ready`, se le entrega el payload.
-///
-/// Devuelve el `JoinHandle` para poder abortar la lectora del sidecar anterior
-/// al re-iniciar el puente (evita que un stdout viejo en EOF robe el
-/// `pending_ready` del sidecar nuevo o emita un `bridge_exited` espurio).
-fn spawn_reader(bridge: Arc<Mutex<Bridge>>, stdout: ChildStdout, app: AppHandle) -> JoinHandle<()> {
-    tauri::async_runtime::spawn(async move {
-        let mut lines = BufReader::new(stdout).lines();
-        loop {
-            match lines.next_line().await {
-                Ok(Some(line)) => match serde_json::from_str::<Value>(&line) {
-                    Ok(v) => {
-                        let t = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                        if matches!(
-                            t,
-                            "ready"
-                                | "error"
-                                | "models"
-                                | "model_changed"
-                                | "thinking_state"
-                                | "projects"
-                                | "sessions"
-                                | "auth_providers"
-                        ) {
-                            let tx = take_pending(&bridge, t).await;
-                            if let Some(tx) = tx {
-                                let payload = if t != "error" {
-                                    Ok(v.clone())
-                                } else {
-                                    Err(v
-                                        .get("message")
-                                        .and_then(|m| m.as_str())
-                                        .unwrap_or("error del sidecar")
-                                        .to_string())
-                                };
-                                let _ = tx.send(payload);
-                            }
-                        }
-                        eprintln!("[bridge] <- {}", line.chars().take(300).collect::<String>());
-                        let _ = app.emit("pi://event", v);
-                    }
-                    Err(_) => eprintln!("[bridge] línea no-JSON: {line}"),
-                },
-                _ => {
-                    let tx = bridge.lock().await.pending_ready.take();
-                    if let Some(tx) = tx {
-                        let _ = tx.send(Err("sidecar terminó antes de emitir ready".into()));
-                    }
-                    let _ = app.emit("pi://event", json!({ "type": "bridge_exited" }));
-                    break;
-                }
-            }
-        }
-    })
+/// Escribe una línea en el stdin del sidecar.
+async fn send_command_line(g: &mut Bridge, cmd: Value) -> Result<(), String> {
+    let stdin = g
+        .stdin
+        .as_mut()
+        .ok_or("bridge no inicializado (llama pi_init primero)")?;
+    send_line(stdin, &cmd).await
 }
 
-/// Saca del estado el canal que espera la respuesta de `t`. Un `error` se entrega
-/// al comando pendiente más antiguo (ready > cambio de modelo > lista de modelos).
-async fn take_pending(
-    bridge: &Arc<Mutex<Bridge>>,
-    t: &str,
-) -> Option<oneshot::Sender<Result<Value, String>>> {
-    let mut g = bridge.lock().await;
-    match t {
-        "models" => g.pending_models.take(),
-        "model_changed" => g.pending_model_change.take(),
-        "thinking_state" => g.pending_thinking.take(),
-        "projects" => g.pending_projects.take(),
-        "sessions" => g.pending_sessions.take(),
-        "auth_providers" => g.pending_auth.take(),
-        "error" => g
-            .pending_ready
-            .take()
-            .or_else(|| g.pending_model_change.take())
-            .or_else(|| g.pending_models.take())
-            .or_else(|| g.pending_thinking.take())
-            .or_else(|| g.pending_projects.take())
-            .or_else(|| g.pending_sessions.take())
-            .or_else(|| g.pending_auth.take()),
-        _ => g.pending_ready.take(),
+/// Envía un comando que espera respuesta correlacionada (P5a): reserva `reqId`,
+/// registra su canal y escribe la línea. Si la escritura falla, el canal se retira
+/// (nadie espera una respuesta que nunca se pidió).
+async fn request_with_response(
+    g: &mut Bridge,
+    cmd: Value,
+) -> Result<oneshot::Receiver<Result<Value, String>>, String> {
+    let (req_id, rx) = g.register_pending();
+    let mut cmd = cmd;
+    cmd["reqId"] = json!(req_id);
+    if let Err(e) = send_command_line(g, cmd).await {
+        g.pending.remove(&req_id);
+        return Err(e);
+    }
+    Ok(rx)
+}
+
+/// Envía un comando que NO espera respuesta (sus eventos llegan por `pi://event`).
+/// Lleva `reqId` igualmente, para que un `error` del sidecar quede correlacionado
+/// y no termine resolviendo el canal de otro comando (P5a).
+async fn send_fire_and_forget(g: &mut Bridge, mut cmd: Value) -> Result<(), String> {
+    g.next_req_id += 1;
+    cmd["reqId"] = json!(g.next_req_id);
+    send_command_line(g, cmd).await
+}
+
+/// Tope de UNA línea del protocolo (P5c de la auditoría): el presupuesto D-A6
+/// permite 10 MiB de base64 en la línea `ready`, así que 32 MiB deja margen para
+/// el JSON. `BufReader::lines()` no tiene tope: un sidecar roto podría acumular
+/// memoria sin límite. Una línea sin `\n` dentro del tope = protocolo roto.
+const MAX_LINE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Resultado de leer una línea del protocolo con tope.
+#[derive(Debug, PartialEq, Eq)]
+enum LineRead {
+    /// Línea completa (sin `\n` ni `\r\n` finales).
+    Line(Vec<u8>),
+    /// EOF: el sidecar terminó (una línea parcial se descarta: nunca era JSON
+    /// válido completo).
+    Eof,
+    /// Se alcanzaron `max` bytes sin encontrar `\n`: protocolo roto.
+    TooLong,
+}
+
+/// Lee UNA línea del protocolo JSON con tope de `max` bytes.
+///
+/// `buf` es estado **persistente entre llamadas** (el llamante reutiliza el mismo
+/// `Vec`): una `read()` puede devolver varias líneas de golpe (pipe con backlog)
+/// y el sobrante tras el `\n` se conserva para la siguiente llamada. El tope se
+/// mide sobre la línea incompleta acumulada en `buf`. Función pura sobre
+/// `AsyncRead` para poder testearla con `tokio::io::duplex` sin sidecar ni ventana.
+async fn read_line_bounded<R>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+    max: u64,
+) -> std::io::Result<LineRead>
+where
+    R: AsyncReadExt + Unpin,
+{
+    let mut tmp = [0u8; 8192];
+    loop {
+        // ¿Ya hay una línea completa en el buffer (sobrante de una lectura previa)?
+        if let Some(p) = buf.iter().position(|&b| b == b'\n') {
+            let mut line: Vec<u8> = buf.drain(..=p).collect();
+            line.pop(); // quita el `\n` que incluye `..=p`
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            return Ok(LineRead::Line(line));
+        }
+        if buf.len() as u64 >= max {
+            buf.clear(); // no conservar 32 MiB de basura
+            return Ok(LineRead::TooLong);
+        }
+        let n = r.read(&mut tmp).await?;
+        if n == 0 {
+            // EOF: la línea parcial que hubiera se descarta (nunca era JSON válido).
+            buf.clear();
+            return Ok(LineRead::Eof);
+        }
+        buf.extend_from_slice(&tmp[..n]);
     }
 }
 
-async fn wait_ready(rx: oneshot::Receiver<Result<Value, String>>) -> Result<Value, String> {
+/// Tarea lectora: cada línea JSON del sidecar se re-emite al frontend y, si lleva
+/// un `reqId` cuyo canal sigue registrado (P5a), resuelve la respuesta del comando
+/// que la pidió. El clone del payload solo ocurre cuando hay receptor: el caso
+/// común son eventos de streaming, sin canal pendiente.
+///
+/// Devuelve el `JoinHandle` para poder abortar la lectora del sidecar anterior
+/// al re-iniciar el puente (evita que un stdout viejo en EOF robe respuestas
+/// nuevas o emita un `bridge_exited` espurio).
+fn spawn_reader(
+    bridge: Arc<Mutex<Bridge>>,
+    stdout: ChildStdout,
+    child_pid: u32,
+    app: AppHandle,
+) -> JoinHandle<()> {
+    tauri::async_runtime::spawn(async move {
+        let mut reader = stdout;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut too_long = false;
+        loop {
+            match read_line_bounded(&mut reader, &mut buf, MAX_LINE_BYTES).await {
+                Ok(LineRead::Line(line)) => {
+                    let text = String::from_utf8_lossy(&line).into_owned();
+                    match serde_json::from_str::<Value>(&text) {
+                        Ok(v) => {
+                            if let Some(req_id) = v.get("reqId").and_then(Value::as_u64) {
+                                let tx = bridge.lock().await.pending.remove(&req_id);
+                                if let Some(tx) = tx {
+                                    let payload =
+                                        if v.get("type").and_then(Value::as_str) == Some("error") {
+                                            Err(v.get("message")
+                                                .and_then(|m| m.as_str())
+                                                .unwrap_or("error del sidecar")
+                                                .to_string())
+                                        } else {
+                                            Ok(v.clone())
+                                        };
+                                    let _ = tx.send(payload);
+                                }
+                            }
+                            eprintln!("[bridge] <- {}", text.chars().take(300).collect::<String>());
+                            let _ = app.emit("pi://event", v);
+                        }
+                        Err(_) => eprintln!("[bridge] línea no-JSON: {text}"),
+                    }
+                }
+                Ok(LineRead::TooLong) => {
+                    too_long = true;
+                    eprintln!(
+                        "[bridge] línea del sidecar > {} bytes: protocolo roto",
+                        MAX_LINE_BYTES
+                    );
+                    let _ = app.emit(
+                        "pi://event",
+                        json!({ "type": "error", "message": format!("sidecar: línea de protocolo de más de {} bytes", MAX_LINE_BYTES) }),
+                    );
+                    break;
+                }
+                Ok(LineRead::Eof) | Err(_) => break,
+            }
+        }
+        // El sidecar terminó (o rompió el protocolo): ningún comando debe quedarse
+        // esperando una respuesta que ya no va a llegar.
+        let message = if too_long {
+            "el sidecar terminó: línea de protocolo fuera de límites"
+        } else {
+            "el sidecar terminó antes de responder"
+        };
+        {
+            let mut g = bridge.lock().await;
+            g.fail_all_pending(message);
+            if too_long {
+                // El sidecar sigue vivo con el pipe de lectura cerrado. Se mata,
+                // pero SOLO si sigue siendo el hijo actual del `Bridge`: tras un
+                // `pi_init` el `child` puede ser ya otro proceso (el pid se compara
+                // para no matar al hijo nuevo por error).
+                let kill = g
+                    .child
+                    .as_mut()
+                    .is_some_and(|c| c.id() == Some(child_pid));
+                if kill {
+                    if let Some(mut child) = g.child.take() {
+                        let _ = child.start_kill();
+                    }
+                }
+            }
+        }
+        let _ = app.emit("pi://event", json!({ "type": "bridge_exited" }));
+    })
+}
+
+/// Espera la respuesta correlacionada de un comando (cualquier tipo: el canal se
+/// resuelve por `reqId`, no por evento). Tope de 90 s, el mismo de antes para
+/// `ready`: el lado lento conocido es el primer arranque del sidecar.
+async fn await_response(rx: oneshot::Receiver<Result<Value, String>>) -> Result<Value, String> {
     match tokio::time::timeout(Duration::from_secs(90), rx).await {
         Ok(Ok(v)) => v,
-        Ok(Err(_)) => Err("canal de ready cerrado (sidecar caído)".into()),
-        Err(_) => Err("timeout (90 s) esperando ready del sidecar".into()),
+        Ok(Err(_)) => Err("canal de respuesta cerrado (sidecar caído)".into()),
+        Err(_) => Err("timeout (90 s) esperando la respuesta del sidecar".into()),
     }
 }
 
@@ -435,13 +529,15 @@ async fn pi_init(
         let _ = old.kill().await;
     }
     // Cancela la lectora del sidecar anterior: si siguiera viva, su stdout en
-    // EOF robaría el `pending_ready` del sidecar nuevo y emitiría un
-    // `bridge_exited` espurio.
+    // EOF emitiría un `bridge_exited` espurio y podría resolver respuestas del
+    // sidecar nuevo.
     if let Some(old_reader) = g.reader.take() {
         old_reader.abort();
     }
     g.stdin = None;
-    g.pending_ready = None;
+    // P5a: los canales del sidecar viejo no los resolverá el nuevo; se fallan ya
+    // en vez de dejar a los comandos esperando 90 s.
+    g.fail_all_pending("el sidecar se re-inició (pi_init)");
 
     let mut child = Command::new(&node)
         .arg(&script)
@@ -460,32 +556,36 @@ async fn pi_init(
 
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
+    // P5c: la lectora solo mata al hijo si el pid sigue casando tras un re-init.
+    let child_pid = child.id().unwrap_or(0);
     g.child = Some(child);
     g.stdin = stdin;
     drop(g);
 
-    let (tx, rx) = oneshot::channel();
-    {
+    let (req_id, rx) = {
         let mut g = bridge.lock().await;
-        g.pending_ready = Some(tx);
-    }
+        g.register_pending()
+    };
     let reader = spawn_reader(
         Arc::clone(bridge.inner()),
         stdout.expect("stdout del sidecar"),
+        child_pid,
         app.clone(),
     );
     {
         let mut g = bridge.lock().await;
         g.reader = Some(reader);
+        let mut cmd = json!({ "cmd": "init", "workspace": workspace });
+        cmd["reqId"] = json!(req_id);
+        let stdin = g.stdin.as_mut().ok_or("stdin del bridge perdido")?;
+        if let Err(e) = send_line(stdin, &cmd).await {
+            g.pending.remove(&req_id);
+            return Err(e);
+        }
     }
+    eprintln!("[bridge] init enviado (reqId={req_id}), esperando ready…");
 
-    let mut g = bridge.lock().await;
-    let stdin = g.stdin.as_mut().ok_or("stdin del bridge perdido")?;
-    send_line(stdin, &json!({ "cmd": "init", "workspace": workspace })).await?;
-    drop(g);
-    eprintln!("[bridge] init enviado, esperando ready…");
-
-    wait_ready(rx).await
+    await_response(rx).await
 }
 
 /// Envía un prompt a `session.prompt()`. Si la sesión está ocupada,
@@ -520,11 +620,7 @@ async fn pi_send_prompt(
         file_count
     );
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(stdin, &cmd).await
+    send_fire_and_forget(&mut g, cmd).await
 }
 
 /// Ejecución directa de un comando de shell (`! comando`), como en el CLI de Pi.
@@ -534,11 +630,7 @@ async fn pi_run_command(bridge: State<'_, Arc<Mutex<Bridge>>>, text: String) -> 
     let cmd = json!({ "cmd": "run_command", "text": text });
     eprintln!("[bridge] run_command enviado ({} chars)", text.len());
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(stdin, &cmd).await
+    send_fire_and_forget(&mut g, cmd).await
 }
 
 /// `session.abort()` — detiene la ejecución activa.
@@ -546,11 +638,7 @@ async fn pi_run_command(bridge: State<'_, Arc<Mutex<Bridge>>>, text: String) -> 
 async fn pi_abort(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String> {
     eprintln!("[bridge] abort enviado");
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(stdin, &json!({ "cmd": "abort" })).await
+    send_fire_and_forget(&mut g, json!({ "cmd": "abort" })).await
 }
 
 /// `SessionManager.list(workspace)` — devuelve la lista de sesiones del workspace.
@@ -559,79 +647,54 @@ async fn pi_list_sessions(
     bridge: State<'_, Arc<Mutex<Bridge>>>,
     workspace: String,
 ) -> Result<Value, String> {
-    let (tx, rx) = oneshot::channel();
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        g.pending_sessions = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(
-            stdin,
-            &json!({ "cmd": "list_sessions", "workspace": workspace }),
+        request_with_response(
+            &mut g,
+            json!({ "cmd": "list_sessions", "workspace": workspace }),
         )
-        .await?;
-    }
-    wait_ready(rx).await
+        .await?
+    };
+    await_response(rx).await
 }
 
 /// Pide la lista de modelos disponibles y espera la respuesta `models`.
 #[tauri::command]
 async fn pi_list_models(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<Value, String> {
-    let (tx, rx) = oneshot::channel();
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        g.pending_models = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(stdin, &json!({ "cmd": "list_models" })).await?;
-    }
-    wait_ready(rx).await
+        request_with_response(&mut g, json!({ "cmd": "list_models" })).await?
+    };
+    await_response(rx).await
 }
 
 /// Refresca el catálogo dinámico del runtime (D-R1) y espera la misma respuesta
 /// `models` (`list_models` es la lectura barata de la última lista conocida).
-/// Comparte `pending_models`: un solo comando de catálogo a la vez (D-R3).
+/// La guarda «un solo refresco a la vez» vive en el sidecar (donde está
+/// `activeRefresh`): con la correlación por `reqId` (P5a) Rust ya no serializa.
 #[tauri::command]
 async fn pi_refresh_models(
     bridge: State<'_, Arc<Mutex<Bridge>>>,
     providers: Option<Vec<String>>,
     timeout_ms: Option<u64>,
 ) -> Result<Value, String> {
-    let (tx, rx) = oneshot::channel();
     // Solo conteos: nunca el nombre de un proveedor con credencial (D-A4).
     let count = providers.as_ref().map(|p| p.len()).unwrap_or(0);
     let timeout = timeout_ms.unwrap_or(15_000);
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        if g.pending_models.is_some() {
-            return Err("ya hay una petición de modelos en curso".into());
-        }
-        // Con otro comando pendiente el `error` del refresco se entregaría al
-        // comando más antiguo (regla de `take_pending`, D-R4): no se lanza.
-        if g.any_pending() {
-            return Err("ya hay otra petición del sidecar en curso".into());
-        }
-        g.pending_models = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(
-            stdin,
-            &json!({
+        request_with_response(
+            &mut g,
+            json!({
                 "cmd": "refresh_models",
                 "providers": providers,
                 "timeoutMs": timeout,
             }),
         )
-        .await?;
-    }
+        .await?
+    };
     eprintln!("[bridge] refresh_models: proveedores={count} timeout={timeout}");
-    wait_ready(rx).await
+    await_response(rx).await
 }
 
 /// Cambia el modelo de la sesión activa y espera la confirmación `model_changed`.
@@ -642,37 +705,25 @@ async fn pi_set_model(
     id: String,
 ) -> Result<Value, String> {
     eprintln!("[bridge] set_model: {provider}/{id}");
-    let (tx, rx) = oneshot::channel();
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        g.pending_model_change = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(
-            stdin,
-            &json!({ "cmd": "set_model", "provider": provider, "id": id }),
+        request_with_response(
+            &mut g,
+            json!({ "cmd": "set_model", "provider": provider, "id": id }),
         )
-        .await?;
-    }
-    wait_ready(rx).await
+        .await?
+    };
+    await_response(rx).await
 }
 
 /// Lista los proyectos (cwd) con sesiones guardadas y su número de sesiones.
 #[tauri::command]
 async fn pi_list_projects(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<Value, String> {
-    let (tx, rx) = oneshot::channel();
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        g.pending_projects = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(stdin, &json!({ "cmd": "list_projects" })).await?;
-    }
-    wait_ready(rx).await
+        request_with_response(&mut g, json!({ "cmd": "list_projects" })).await?
+    };
+    await_response(rx).await
 }
 
 /// Lee el nivel de thinking activo y los niveles que admite el modelo.
@@ -696,17 +747,11 @@ async fn pi_set_thinking(
 }
 
 async fn request_thinking(bridge: &Arc<Mutex<Bridge>>, cmd: Value) -> Result<Value, String> {
-    let (tx, rx) = oneshot::channel();
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        g.pending_thinking = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(stdin, &cmd).await?;
-    }
-    wait_ready(rx).await
+        request_with_response(&mut g, cmd).await?
+    };
+    await_response(rx).await
 }
 
 /// Abre una sesión existente (archivo JSONL) desde el sidebar y espera el ready.
@@ -717,21 +762,15 @@ async fn pi_open_session(
     cwd: String,
 ) -> Result<Value, String> {
     eprintln!("[bridge] open_session: {path}");
-    let (tx, rx) = oneshot::channel();
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        g.pending_ready = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(
-            stdin,
-            &json!({ "cmd": "open_session", "path": path, "cwd": cwd }),
+        request_with_response(
+            &mut g,
+            json!({ "cmd": "open_session", "path": path, "cwd": cwd }),
         )
-        .await?;
-    }
-    wait_ready(rx).await
+        .await?
+    };
+    await_response(rx).await
 }
 
 /// Crea una sesión nueva (descarta la actual) y espera el ready.
@@ -741,40 +780,29 @@ async fn pi_new_session(
     workspace: String,
 ) -> Result<Value, String> {
     eprintln!("[bridge] new_session: workspace={workspace}");
-    let (tx, rx) = oneshot::channel();
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        g.pending_ready = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(
-            stdin,
-            &json!({ "cmd": "new_session", "workspace": workspace }),
+        request_with_response(
+            &mut g,
+            json!({ "cmd": "new_session", "workspace": workspace }),
         )
-        .await?;
-    }
-    wait_ready(rx).await
+        .await?
+    };
+    await_response(rx).await
 }
 
 /// Lista los proveedores de modelos con su estado de autenticación (`auth_list`).
 ///
 /// El sidecar responde siempre con `auth_providers` (también cuando falla, con
-/// `error` dentro del payload): un `error` suelto robaría el `oneshot` de otro comando.
+/// `error` dentro del payload). Con la correlación por `reqId` (P5a) un `error`
+/// suelto ya no podría resolver el canal de otro comando.
 #[tauri::command]
 async fn pi_auth_list(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<Value, String> {
-    let (tx, rx) = oneshot::channel();
-    {
+    let rx = {
         let mut g = bridge.lock().await;
-        g.pending_auth = Some(tx);
-        let stdin = g
-            .stdin
-            .as_mut()
-            .ok_or("bridge no inicializado (llama pi_init primero)")?;
-        send_line(stdin, &json!({ "cmd": "auth_list" })).await?;
-    }
-    wait_ready(rx).await
+        request_with_response(&mut g, json!({ "cmd": "auth_list" })).await?
+    };
+    await_response(rx).await
 }
 
 /// Inicia sesión en un proveedor (`/login`). Es una conversación larga: la
@@ -792,13 +820,9 @@ async fn pi_auth_login(
     };
     eprintln!("[bridge] auth_login: {provider} ({kind})");
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(
-        stdin,
-        &json!({ "cmd": "auth_login", "provider": provider, "authType": kind }),
+    send_fire_and_forget(
+        &mut g,
+        json!({ "cmd": "auth_login", "provider": provider, "authType": kind }),
     )
     .await
 }
@@ -817,13 +841,9 @@ async fn pi_auth_answer(
         value.len()
     );
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(
-        stdin,
-        &json!({ "cmd": "auth_answer", "authId": auth_id, "promptId": prompt_id, "value": value }),
+    send_fire_and_forget(
+        &mut g,
+        json!({ "cmd": "auth_answer", "authId": auth_id, "promptId": prompt_id, "value": value }),
     )
     .await
 }
@@ -840,11 +860,7 @@ async fn pi_auth_cancel(
         cmd["authId"] = json!(id);
     }
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(stdin, &cmd).await
+    send_fire_and_forget(&mut g, cmd).await
 }
 
 /// Borra la credencial guardada de un proveedor (`/logout`). La respuesta llega
@@ -856,13 +872,9 @@ async fn pi_auth_logout(
 ) -> Result<(), String> {
     eprintln!("[bridge] auth_logout: {provider}");
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(
-        stdin,
-        &json!({ "cmd": "auth_logout", "provider": provider }),
+    send_fire_and_forget(
+        &mut g,
+        json!({ "cmd": "auth_logout", "provider": provider }),
     )
     .await
 }
@@ -881,13 +893,9 @@ async fn pi_auth_check_key(
 ) -> Result<(), String> {
     eprintln!("[bridge] auth_check_key: {provider} ({} chars)", key.len());
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(
-        stdin,
-        &json!({ "cmd": "auth_check_key", "authId": auth_id, "promptId": prompt_id, "provider": provider, "key": key }),
+    send_fire_and_forget(
+        &mut g,
+        json!({ "cmd": "auth_check_key", "authId": auth_id, "promptId": prompt_id, "provider": provider, "key": key }),
     )
     .await
 }
@@ -897,11 +905,7 @@ async fn pi_auth_check_key(
 async fn pi_shutdown(bridge: State<'_, Arc<Mutex<Bridge>>>) -> Result<(), String> {
     eprintln!("[bridge] shutdown enviado");
     let mut g = bridge.lock().await;
-    let stdin = g
-        .stdin
-        .as_mut()
-        .ok_or("bridge no inicializado (llama pi_init primero)")?;
-    send_line(stdin, &json!({ "cmd": "shutdown" })).await
+    send_fire_and_forget(&mut g, json!({ "cmd": "shutdown" })).await
 }
 
 /// Abre el diálogo nativo de carpetas (plugin `dialog`: NSOpenPanel en macOS, GTK en Linux)
@@ -1164,4 +1168,91 @@ pub fn run() {
             tauri::async_runtime::block_on(mlx_process::stop(&mlx_slot, "exit"));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{read_line_bounded, LineRead};
+    use tokio::io::AsyncWriteExt;
+
+    /// Escribe `data` en el lado del escritor y lo cierra (EOF posterior).
+    /// Devuelve el lado del lector.
+    fn feed(data: &[u8]) -> tokio::io::DuplexStream {
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        let data = data.to_vec();
+        tokio::spawn(async move {
+            let mut a = a;
+            let _ = a.write_all(&data).await;
+            let _ = a.shutdown().await;
+        });
+        b
+    }
+
+    #[tokio::test]
+    async fn lee_lineas_completas_y_eof() {
+        let mut reader = feed(b"primera\nsegunda\r\n");
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, 1024).await.unwrap(),
+            LineRead::Line(b"primera".to_vec())
+        );
+        // `\r\n` también se recorta.
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, 1024).await.unwrap(),
+            LineRead::Line(b"segunda".to_vec())
+        );
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, 1024).await.unwrap(),
+            LineRead::Eof
+        );
+    }
+
+    #[tokio::test]
+    async fn eof_inmediato() {
+        let (a, mut reader) = tokio::io::duplex(64);
+        drop(a);
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, 64).await.unwrap(),
+            LineRead::Eof
+        );
+    }
+
+    #[tokio::test]
+    async fn linea_partida_en_eof_se_descarta() {
+        // El sidecar murió a media escritura: la parcial nunca era JSON válido.
+        let mut reader = feed(b"parcial");
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, 1024).await.unwrap(),
+            LineRead::Eof
+        );
+    }
+
+    #[tokio::test]
+    async fn sin_salto_antes_del_tope_es_protocolo_roto() {
+        let (mut a, mut reader) = tokio::io::duplex(64);
+        let writer = tokio::spawn(async move {
+            let _ = a.write_all(b"123456789012").await;
+            // Se mantiene vivo un poco: el lector debe fallar por TOPE, no por EOF.
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        });
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, 8).await.unwrap(),
+            LineRead::TooLong
+        );
+        writer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn salto_exactamente_en_el_tope_es_linea_valida() {
+        // 7 bytes + `\n` = 8 = `max`: la línea cabe exacta y es válida.
+        let mut reader = feed(b"1234567\n");
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, 8).await.unwrap(),
+            LineRead::Line(b"1234567".to_vec())
+        );
+    }
 }

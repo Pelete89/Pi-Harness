@@ -272,6 +272,15 @@ loop {
 
 5a: `cargo test` + `npm run qa-bridge-refresh` (el driver debe pasar el `id`). 5c: test con un sidecar falso (script Node que emite una línea de 40 MiB sin `\n`) — la app debe emitir error y matar el hijo, no crecer en memoria.
 
+### Estado de P5 (aplicada el 2026-12-05)
+
+Desviaciones respecto al plan de arriba (todas verificadas en código):
+
+- **5a — el campo se llamó `reqId`, no `id`**: `pi_set_model` ya usaba `cmd.id` como id del **modelo**, así que reutilizar el nombre lo rompía. Implementación: Rust añade `reqId` monótono a **todos** los comandos (helpers `request_with_response` / `send_fire_and_forget`) y el sidecar lo devuelve con `reqOut()` en `ready`, `models`, `model_changed`, `thinking_state`, `projects`, `sessions`, `auth_providers` y `error`. `Bridge` pasa a `HashMap<u64, oneshot::Sender<...>>` + `next_req_id`; `take_pending` (con su ordering hardcoded), `any_pending()` y los siete `Option<oneshot>` **desaparecieron**. La guarda «un solo refresco a la vez» se mudó al sidecar (donde vive `activeRefresh`; un segundo refresco se rechaza con `error` correlacionado) — si no, un controlador huérfano podía dejar `inFlight > 0` y colgar `shutdown`. Extra: `fail_all_pending` hace que si el sidecar muere **todos** los comandos en espera fallen enseguida (antes solo se resolvía `ready` y el resto esperaba 90 s).
+- **5b — no es posible por API**: verificado en el SDK 1.6.0 (`agent-session.d.ts:856`): las `options` de `executeBash` solo aceptan `excludeFromContext`, `id` y `operations`; el tope de 50 KB es interno del core (`DEFAULT_MAX_BYTES` en `dist/core/tools/truncate.js`). Fallback aplicado: comentario de contrato en `handleRunCommand` (`piBridge.ts`) + el paso 4 del checklist de actualización del core (AGENTS.md).
+- **5c — implementado, y los tests cazaron un bug real**: `read_line_bounded` (función pura sobre `AsyncRead`, testeable con `tokio::io::duplex`) con `MAX_LINE_BYTES = 32 MiB`. Al romperse el protocolo: `error` correlacionado + matar el hijo **solo si el pid sigue casando** (para no matar al hijo nuevo tras un `pi_init`) + `fail_all_pending` + `bridge_exited`. El test «dos líneas en una lectura» descubrió que una `read()` puede devolver **varias líneas de golpe** (pipe con backlog) y la primera versión descartaba el sobrante: `buf` es ahora estado persistente entre llamadas.
+- **Verificación ejecutada**: **155 tests Rust** (150 + 5 de `read_line_bounded`), clippy limpio con `-D warnings`, typecheck estricto de `piBridge.ts` limpio (está excluido del tsconfig; se comprueba aparte), y `qa-bridge-refresh` en **11 PASS · 0 FAIL · 1 SKIP** — con el caso **4b** (dos `list_models` concurrentes, imposible con el protocolo viejo) y el **5b** (el `error` del refresco se correlaciona al refresco y `auth_list` recibe su propia respuesta).
+
 ---
 
 ## Orden sugerido de aplicación
