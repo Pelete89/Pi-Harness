@@ -1,7 +1,7 @@
 # Índice único de pendientes
 
 **Propósito:** un solo sitio para consultar **qué queda** en el proyecto, con prioridad, motor afectado y la prueba que lo cierra. Los planes (`docs/plan-*.md`) siguen siendo la referencia de detalle; este índice **enlaza**, no duplica la explicación.
-**Actualizado:** 2026-11-23 — extraído de los 18 planes, de `AGENTS.md` y de la verificación: `npx tsc --noEmit` **limpio**, `cargo test` **150 passed · 0 failed**, `npm run qa-llama-client` **15 PASS**. **Fase 1 aplicada el 2026-11-22**: C1–C6 corregidos, F2 resultó **ya implementado** (`c676c42`) y se añadió **V15** (la prueba visual que falta). **Fase 2 aplicada el 2026-11-23**: cerradas **F8** (flags de arranque), **F10** (ficha en llama) y **F11** (borrado de modelos). **El mismo 23** se añadió **`plan-estructura-y-optimizacion.md`** (diagnóstico medido de los cuatro motores: **F19–F23**) y la decisión **D-E1**: **los shells siguen separados a propósito**; se comparten primitivas, cajón y librerías puras, nunca la identidad de cada motor. **Revisado el mismo 23**: las medidas se volvieron a correr (`npm run bench-chat`) y se ajustó lo que no cuadraba — el proxy SSR es el **techo sin memo** (`Markdown` ya está memorizado en la app), las cifras de `sampling.ts`/`sessions.ts` y de `@tauri-apps/api/core`, y que los mensajes **ya** keyean por id. **2026-12-05**: añadido el **§10** — auditoría Rust + Vite (`docs/auditoria-rust-vite.md`) con sus 5 prioridades; **las cinco (P1–P5) aplicadas el mismo día** (modelo de amenazas en `docs/modelo-amenazas.md`; clippy en 0 con `-D warnings`; protocolo del sidecar correlacionado por `reqId`).
+**Actualizado:** 2026-11-23 — extraído de los 18 planes, de `AGENTS.md` y de la verificación: `npx tsc --noEmit` **limpio**, `cargo test` **150 passed · 0 failed**, `npm run qa-llama-client` **15 PASS**. **Fase 1 aplicada el 2026-11-22**: C1–C6 corregidos, F2 resultó **ya implementado** (`c676c42`) y se añadió **V15** (la prueba visual que falta). **Fase 2 aplicada el 2026-11-23**: cerradas **F8** (flags de arranque), **F10** (ficha en llama) y **F11** (borrado de modelos). **El mismo 23** se añadió **`plan-estructura-y-optimizacion.md`** (diagnóstico medido de los cuatro motores: **F19–F23**) y la decisión **D-E1**: **los shells siguen separados a propósito**; se comparten primitivas, cajón y librerías puras, nunca la identidad de cada motor. **Revisado el mismo 23**: las medidas se volvieron a correr (`npm run bench-chat`) y se ajustó lo que no cuadraba — el proxy SSR es el **techo sin memo** (`Markdown` ya está memorizado en la app), las cifras de `sampling.ts`/`sessions.ts` y de `@tauri-apps/api/core`, y que los mensajes **ya** keyean por id. **2026-12-05**: añadido el **§10** — auditoría Rust + Vite (`docs/auditoria-rust-vite.md`) con sus 5 prioridades; **las cinco (P1–P5) aplicadas el mismo día** (modelo de amenazas en `docs/modelo-amenazas.md`; clippy en 0 con `-D warnings`; protocolo del sidecar correlacionado por `reqId`). **Re-análisis del mismo día**: cifras al día contra el repo (155 tests, DU1 llama 1594, rango §9 1166–2034, `bench-chat` en atajos, F7/F21/V4/DU2 anotados).
 **Máquinas:** Linux (Ubuntu 26.10 x86_64, `~/Pi-Harness`) y macOS (Apple Silicon). Hay pendientes que **solo** se pueden cerrar en una de las dos.
 
 ---
@@ -22,10 +22,11 @@ Atajos de verificación que casi siempre bastan:
 
 ```text
 npx tsc --noEmit            # frontend
-cargo test                  # src-tauri (150)
+cargo test                  # src-tauri (155)
 npm run build               # tsc + vite
+npm run bench-chat          # techo sin memo del render del chat (plan-estructura, E1)
 npm run qa-opencode         # contra un `opencode serve` desechable
-npm run qa-bridge-refresh   # driver del sidecar, HOME temporal, sin red
+npm run qa-bridge-refresh   # driver del sidecar (reqId), HOME temporal, sin red: 11 PASS · 1 SKIP
 npm run qa-attachments      # 10 casos puros
 npm run qa-llama-client     # cliente SSE + adaptador, sin servidor
 npm run qa-mlx-client       # 17 casos, sin servidor
@@ -41,7 +42,7 @@ cargo run --example {sessions,tools,detect,catalog,mlx_*}_check
 | V1 | Gate del **arrastrar-y-soltar** en WebKitGTK: comprobar que `onDragDropEvent` entrega los ficheros en Ubuntu | Pi + opencode | `plan-adjuntos.md` (estado) | **Linux** | **P2** |
 | V2 | Adjuntos **con modelo real**: imagen inline en Pi, `files` en opencode y **STEER** con imagen | Pi + opencode | `plan-adjuntos.md` | la máquina de builds, con sesión de prueba | **P2** |
 | V3 | Capturas del rediseño del chat: **oscuro y claro**, a 1280 px y a pantalla completa, y el salto de búsqueda dentro de un grupo plegado (no se puede comprobar con render estático) | compartido | `plan-chat-visual.md` §9 y §10 | portal `org.freedesktop.portal.Screenshot`, **captura de la ventana** | **P2** |
-| V4 | Tope de 15 s del refresco con proveedor lento (`aborted: true`) — único SKIP del driver; y las capturas del botón REFRESCAR (criterio de R2) | Pi + opencode | `plan-refresco-modelos.md` (limitaciones 1 y 4) | **Linux**, con red | **P2** |
+| V4 | Tope de 15 s del refresco con proveedor lento (`aborted: true`) — único SKIP del driver; y las capturas del botón REFRESCAR (criterio de R2). La **ruta feliz ya quedó probada en vivo el 2026-12-05** (dos pulsaciones, 48 modelos, 0 errores); lo que queda es el tope y las capturas | Pi + opencode | `plan-refresco-modelos.md` (limitaciones 1 y 4) | **Linux**, con red | **P2** |
 | V5 | Guion manual de §13 de login con la UI y capturas (modal `LoginDialog`, `Esc`, bloqueo del compositor) | Pi | `plan-login.md` §13 | **Linux** | **P2** |
 | V6 | Los **4 proveedores conversacionales** de punta a punta con cuenta real (bedrock, vertex y los dos de Cloudflare) | Pi | `plan-login.md` §13 | con cuentas; hoy marcados «pendiente de prueba» | **P2** |
 | V7 | OAuth H2 (L3 y L4) con cuentas reales: `auth_url`, device code, pegar URL final | Pi | `plan-login.md` §L3 | con cuentas | **P2** |
@@ -80,7 +81,7 @@ Con plan escrito, sin código:
 | F4 | **Armonizar README ↔ AGENTS.md** | `plan-mejoras-proyecto.md` M2 | 2 fases | S | **P1** |
 | F5 | **Linter + formatter** (ESLint + Prettier con reglas existentes) | `plan-mejoras-proyecto.md` M3 | 3 fases | M | **P1** |
 | F6 | **Check ligero en PR** (tsc + cargo test + build, solo manual hoy) | `plan-mejoras-proyecto.md` M4 | 3 fases | M | **P2** (paga cómputo) |
-| F7 | **Refresco del catálogo por proveedor** desde la UI (el botón REFRESCAR hoy manda `providers: []` = los 42) | `plan-refresco-modelos.md` (limitaciones 2 y 3) | — | S | **P1** |
+| F7 | **Refresco del catálogo por proveedor** desde la UI (el botón REFRESCAR hoy manda `providers: []` = todos los configurados; «los 42» es el conteo de proveedores del 2026-11-22 — re-medir al atacarlo: el refresco en vivo del 2026-12-05 devolvió 48 modelos) | `plan-refresco-modelos.md` (limitaciones 2 y 3) | — | S | **P1** |
 | [x] F8 | **Campos de flags de arranque** en el panel de llama (`-c`, `-np`, `-ngl`, `-fa`, `--sleep-idle-seconds`): sección **arranque**, con «vacío = lo decide el server» y **APLICAR (REINICIAR)**. Los valida Rust (`LlFlags::to_args`) y `llama_start` los devuelve aplicados | `plan-llama-cpp.md` §17 | — | M | **[x] 2026-11-23** |
 | F9 | **Reparto explícito entre dos GPU** (`--tensor-split`, `--main-gpu`): hoy solo se elige **una** GPU por preferencia de `pciId` y GGML reparte | `plan-llama-cpp.md` §13 punto 27 + §14.1 | — | M | **P3** (el hueco de la carpeta `prueba-Dual-gpu`) |
 | [x] F10 | **Ficha de sesión** (drawer) para **llama**: botón FICHA en el compositor y `SessionInfoPanel` compartido. **MLX sigue pendiente** | `plan-llama-cpp.md` §17 | — | S | **[x] 2026-11-23** (llama; MLX sigue en F10) |
@@ -94,7 +95,7 @@ Con plan escrito, sin código:
 | F18 | **Windows** como plataforma (fuera de v1) | `plan-llama-cpp.md` §3 | — | L | **P3** |
 | F19 | **Primitivas y cajón compartidos**: `ui.tsx` (`Row`/`Section`/`Field`/`Chip`), `lib/stream.ts` (único `STREAM_FLUSH_MS`), `Drawer.tsx` (cajón + asa + cabecera). Las copias están en `SessionInfoPanel`, `SessionStats`, `Sidebar`, `utils.ts` y los `EnginePanel` de llama y MLX | `plan-estructura-y-optimizacion.md` E0 | E0a–E0c | S | **P1** |
 | F20 | **Filas memorizadas del chat**: `React.memo` en `ToolCard`/`RunRow`/`CommandBlock`/`ThinkingBlock`/`AttachmentChips` + memorizar el handler que llega a `Chat` en Pi y opencode (`openInFiles`, hoy sin `useCallback`) + `key` por id en `AttachmentChips` (los mensajes **ya** keyean por id) | `plan-estructura-y-optimizacion.md` E1 | E1a–E1c | M | **P1** (el mayor salto de rendimiento; el ≈1 ms por mensaje es el techo sin memo, y en la app `Markdown` ya está memorizado) |
-| F21 | **División de los monolitos**: los cuatro `App.tsx` en hooks por preocupación, `EnginePanel` de llama en secciones, `FilesPanel` en `TabBar`/`EditorPane`, `mlx.rs` en `mlx_server.rs`/`mlx_catalog.rs`, `lib.rs` en `commands.rs`. Criterio: nada de `src/` por encima de 600 líneas (entra `Chat.tsx` 651, `opencode/lib/adapters.ts` 766, `llama/lib/api.ts` 730 y `ConnectionDialog.tsx` 696) | `plan-estructura-y-optimizacion.md` E4 | 12 ficheros | M–L | **P1** |
+| F21 | **División de los monolitos**: los cuatro `App.tsx` en hooks por preocupación, `EnginePanel` de llama en secciones, `FilesPanel` en `TabBar`/`EditorPane`, `mlx.rs` en `mlx_server.rs`/`mlx_catalog.rs`, `lib.rs` en `commands.rs`. Criterio: nada de `src/` por encima de 600 líneas —**excepto `src/backend/`** (sidecar, build propio con esbuild; `piBridge.ts` mide 1292)— (entra `Chat.tsx` 651, `opencode/lib/adapters.ts` 766, `llama/lib/api.ts` 730 y `ConnectionDialog.tsx` 696) | `plan-estructura-y-optimizacion.md` E4 | 12 ficheros | M–L | **P1** |
 | F22 | **Build limpio**: `@tauri-apps/api/core` por **una sola vía** (hoy 1 dinámico + 14 estáticos; el aviso de Vite desaparece), `manualChunks` (chunk de arranque por debajo de 400 kB), `noUnusedLocals`/`noUnusedParameters` de vuelta a `true` | `plan-estructura-y-optimizacion.md` E5 | E5a–E5c | S | **P1** |
 | F23 | **Unificar lo que sí es lo mismo**: `sampling.ts` (llama/MLX) con núcleo en `src/lib`, `SessionInfoPanel` de opencode sobre el compartido, chrome de pestañas de `SettingsDialog` compartido. **`ProvidersPanel` NO** (15 % idéntico, datos incompatibles) | `plan-estructura-y-optimizacion.md` E6 | E6a–E6c | M | **P2** (exige E0) |
 
@@ -130,14 +131,14 @@ Verificado por grep en `src/App.tsx`, `src/opencode`, `src/llama`, `src/mlx`.
 
 | # | Deuda | Dónde | Coste real | Prioridad |
 |---|---|---|---|---|
-| DU1 | **Duplicación entre motores**: `App` de Pi 1219 líneas + opencode 2034 + llama 1429 + MLX 1166; `shortPath()` existe en `utils.ts` y su copia en `opencode/lib/format.ts` | 4 shells | Cada cambio de UI compartida se aplica en dos o cuatro sitios | **D** (M5) |
-| DU2 | **`"csp": null`** con `shell` ejecutado por `llama_tools.rs` (`sh -lc`): un XSS tendría un shell | `tauri.conf.json`, `llama_tools.rs` | Mitigado por conjunto cerrado + validación de `cwd`; el punto más delicado del proyecto | **D** |
+| DU1 | **Duplicación entre motores**: `App` de Pi 1219 líneas + opencode 2034 + llama 1594 + MLX 1166; `shortPath()` existe en `utils.ts` y su copia en `opencode/lib/format.ts` | 4 shells | Cada cambio de UI compartida se aplica en dos o cuatro sitios | **D** (M5) |
+| DU2 | **`"csp": null`** con `shell` ejecutado por `llama_tools.rs` (`sh -lc`): un XSS tendría un shell | `tauri.conf.json`, `llama_tools.rs`; **formalizado en `docs/modelo-amenazas.md`** (2026-12-05: cadena, 13 mitigaciones y 7 riesgos con disparador de revisión) | Mitigado por conjunto cerrado + validación de `cwd`; el punto más delicado del proyecto | **D** |
 | DU3 | **Tarjetas de herramientas no persistidas** en el JSONL de llama y MLX: al reabrir se ve texto y razonamiento, no las tools | `llama_sessions.rs`, `mlx_sessions.rs` | Dato perdido, no bug | **D** |
 | DU4 | **El resumen de compactación de MLX añade detalles inventados**: es una ayuda, no una fuente fiable (medido con el 4B) | `mlx/lib/context.ts` | Riesgo de contexto engañoso en sesiones largas | **D** |
 | DU5 | **Estimación del presupuesto de contexto de MLX** (1 token / 3 caracteres) sobrestima ~33 %; `mlx_lm.server` no tiene `--max-kv-size` | `mlx/lib/context.ts` | Solo UI: el dato exacto es `usage.prompt_tokens` | **D** |
 | DU6 | **Copia de `DEFAULT_MODEL`** en `piBridge.ts` hay que compararla con `dist/core/model-resolver.js` en cada subida del SDK (en 1.5.2 faltaba un proveedor y 19 defaults viejos) | `src/backend/piBridge.ts` | Tarea manual en cada bump | **D** |
 | DU7 | **Firma ad hoc sin notarización**: distribuir a terceros exige Developer ID + notarización | `plan-macos.md` D-M11, M4 | Diferido a propósito (uso propio) | **X** |
-| DU8 | **CI solo manual** (`workflow_dispatch`) y **0 tests de frontend** (sí hay 150 Rust y 7 QA) | `.github/workflows/build.yml` | Una rotura puede pasar meses sin detectarse | **D** (M1, M4) |
+| DU8 | **CI solo manual** (`workflow_dispatch`) y **0 tests de frontend** (sí hay 155 Rust y 7 QA) | `.github/workflows/build.yml` | Una rotura puede pasar meses sin detectarse | **D** (M1, M4) |
 
 ---
 
@@ -177,18 +178,18 @@ Verificado por grep en `src/App.tsx`, `src/opencode`, `src/llama`, `src/mlx`.
 4. **F9** (reparto entre dos GPU) — el motivo de la carpeta `prueba-Dual-gpu`; exige **V12** primero, para saber qué ven `--list-devices` en la máquina con dos tarjetas.
 5. **F1** (N3, editar/reenviar), la única función de producto que quedó sin empezar.
 6. **F3** (tests de frontend), que es lo que protege todo lo demás.
-7. **F19 → F20** (primitivas compartidas y filas memorizadas) y **F22** (build limpio): son el diagnóstico de `plan-estructura-y-optimizacion.md`. **F21** (división de los `App.tsx` de 1219–2034 líneas) se hace motor por motor. La unificación de shells **no** está en la lista: **D-E1** la cierra.
+7. **F19 → F20** (primitivas compartidas y filas memorizadas) y **F22** (build limpio): son el diagnóstico de `plan-estructura-y-optimizacion.md`. **F21** (división de los `App.tsx` de 1166–2034 líneas) se hace motor por motor. La unificación de shells **no** está en la lista: **D-E1** la cierra.
 
 ---
 
 ## 10. Auditoría Rust + Vite (2026-12-05) — `docs/auditoria-rust-vite.md`
 
-Auditoría de segunda pasada con **verificación ejecutada**: `cargo test` **150/150**, `npx tsc --noEmit` limpio, `cargo clippy --all-targets` **0 errores / 24 warnings** (lista completa con `fichero:línea` en el documento), `npm audit` **4 CVEs** (3 critical + 1 high). El documento lleva la evidencia, el arreglo propuesto y la verificación de cada punto. **Ojo**: sus «P1…P5» son números de ítem, **no** las marcas de prioridad de §1.
+Auditoría de segunda pasada con **verificación ejecutada**: `cargo test` **150/150** (línea base de la auditoría; **155** tras aplicar P5), `npx tsc --noEmit` limpio, `cargo clippy --all-targets` **0 errores / 24 warnings** (lista completa con `fichero:línea` en el documento), `npm audit` **4 CVEs** (3 critical + 1 high). El documento lleva la evidencia, el arreglo propuesto y la verificación de cada punto. **Ojo**: sus «P1…P5» son números de ítem, **no** las marcas de prioridad de §1.
 
 | # | Qué es | Esfuerzo | Relación con este índice |
 |---|---|---|---|
 | P1 | Corregir la afirmación «`npm audit` = 0» de `AGENTS.md:316` y anotar los 4 CVEs (transitivas del core pineado 1.6.0: `cross-spawn` —injercción **solo Windows**— y `minimatch` —clase DoS—). **No** usar `audit fix --force` | ~15 min | Política de dependencias nueva; conecta con **DU6** (tarea manual al subir el core) |
-| P2 | Escribir `docs/modelo-amenazas.md`: la cadena XSS → shell (`csp: null` + comandos propios sin gate de capacidades) y las 9 mitigaciones verificadas con `fichero:línea` | 30–45 min | Formaliza **DU2** |
+| P2 | Escribir `docs/modelo-amenazas.md`: la cadena XSS → shell (`csp: null` + comandos propios sin gate de capacidades) y las 13 mitigaciones verificadas con `fichero:línea` | 30–45 min | Formaliza **DU2** |
 | P3 | Dos micro-fixes: race de `listen()` en `src/llama/App.tsx:242` (el patrón bueno ya existe en `useDragDropAttachments.ts`) y doble listener de `error` en `src/opencode/lib/pty.ts:138-150` | ~15 min | — |
 | P4 | Limpiar los 24 warnings de clippy, puerta `-D warnings` y `rust-version = "1.99"` en `Cargo.toml` (hoy el MSRV solo vive en docs) | 1–1,5 h | Complementa **F21/F22** sin solaparlos (ellos son frontend/estructura; esto es Rust/lints) |
 | P5 | Medio plazo: IDs de correlación en el protocolo del sidecar (elimina los 7 `Option<oneshot>` de `Bridge` y `any_pending()`), `maxBytes` explícito en `executeBash` y tope de línea del reader de Rust | ~1 día | Deuda nueva del protocolo (no está en §6 porque ya tiene diseño en el audit) |
