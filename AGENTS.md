@@ -15,14 +15,19 @@ Stack: **Tauri v2** (Rust, edition 2021, tokio) · **React 18** · **TypeScript 
 ```
 Pi-Harness/
 ├── index.html                  # Vite entry
-├── package.json                # scripts + deps (ver COMMANDS)
+├── package.json                # scripts + deps (ver COMMANDS); la versión = la release
 ├── vite.config.ts              # port 1421, strictPort
 ├── tsconfig.json               # strict, ES2022; EXCLUDES src/backend
-├── tailwind.config.js
+├── tailwind.config.js          # zinc y acentos → variables CSS (tema claro/oscuro)
+├── postcss.config.js
 ├── README.md                   # visión general para humanos
+├── .github/workflows/build.yml # CI SOLO manual (`workflow_dispatch`); ver NOTES
 ├── docs/
-│   ├── plan-chat-render.md     # plan del chat por fases + estado y decisiones
-│   ├── plan-nuevas-funciones.md # propuesta (sin implementar): exportar, buscar, editar, tema claro
+│   ├── pendientes.md           # ÍNDICE ÚNICO de lo que queda (empezar por aquí)
+│   ├── auditoria-rust-vite.md  # P1–P5 con evidencia (aplicadas el 2026-12-05)
+│   ├── modelo-amenazas.md      # activos, fronteras, cadena XSS→shell y mitigaciones
+│   ├── m0-mlx-resultados.md    # medidas del spike M0 de MLX
+│   ├── plan-*.md               # 18 planes por área (chat, login, llama, mlx, adjuntos…)
 │   └── fixtures/
 │       └── chat-casos.md       # conversación de prueba para verificar el render
 ├── pi-bridge/
@@ -32,63 +37,130 @@ Pi-Harness/
 │   ├── stage-sidecar.mjs       # copia el sidecar y las deps de Pi a src-tauri/sidecar/ (lo llama build-sidecar)
 │   ├── macos-fetch-node.mjs    # Node oficial 22.23.4 por arquitectura → src-tauri/binaries/ (+ lipo)
 │   ├── linux-fetch-node.mjs    # Node oficial 22.23.4 por arquitectura → src-tauri/binaries/ (x64+arm64)
-│   ├── fetch-opencode.mjs      # release pineada de opencode + SHA256SUMS → src-tauri/binaries/ (va en el paquete; en macOS también el universal por lipo)
+│   ├── fetch-opencode.mjs      # release pineada de opencode + SHA256SUMS → src-tauri/binaries/ (en macOS también el universal por lipo)
+│   ├── fetch-llama-cpp.mjs     # base de llama.cpp (b12521) → src-tauri/resources/llama*/ (.stamp idempotente)
+│   ├── llama-detect.mjs        # prototipo L0 de la detección en Node (la definitiva está en Rust)
+│   ├── bench-chat.mjs          # techo sin memo del render del chat (proxy SSR; E1)
 │   ├── macos-build.sh          # macOS: PATH fijo + Node empaquetado + tauri build (universal por defecto, --arm64 nativo)
 │   ├── macos-arm64-build.sh    # atajo de `macos-build.sh --arm64`: nativo Apple Silicon, sin slice x86_64
-│   ├── linux-build.sh          # Ubuntu: PATH de cargo + shim GNU de cp + build-node + tauri build (--opencode: idem)
-│   └── release.sh              # compila y publica la release en la plataforma actual (ver NOTES)
+│   ├── linux-build.sh          # Ubuntu: PATH de cargo + shim GNU de cp + build-node + tauri build
+│   ├── release.sh              # compila y publica la release en la plataforma actual (ver NOTES)
+│   ├── qa-opencode.mjs         # contra un `opencode serve` desechable
+│   ├── qa-bridge-refresh.mjs   # driver del sidecar (reqId) con HOME temporal y sin red
+│   ├── qa-attachments.mjs      # 10 casos puros de adjuntos
+│   ├── qa-llama.mjs            # contra un llama-server real (acepta QA_SKIP_MODEL_LOAD)
+│   ├── qa-llama-client.mjs     # 15 casos: cliente SSE + adaptador, sin servidor
+│   ├── qa-mlx-client.mjs       # 27 casos: cliente, adaptador y contexto de MLX, sin servidor
+│   ├── qa-llama-tools.mjs      # bucle de herramientas (necesita el modelo cargado)
+│   └── qa/resolver.mjs         # loader de imports sin extensión para los QA con --experimental-strip-types
 ├── src/
-│   ├── main.tsx                # React bootstrap + selector de motor (bandera; por defecto Pi)
-│   ├── App.tsx                 # estado global + efectos + layout del motor Pi (sidebar/chat/tools/composer)
+│   ├── main.tsx                # React bootstrap + tema antes del render + React.lazy de los 3 motores
+│   ├── App.tsx                 # estado global + efectos + layout del motor Pi (1219 líneas)
 │   ├── types.ts                # reexport de types/ui.ts + types/pi.ts (no rompe imports)
 │   ├── types/
-│   │   ├── ui.ts               # compartido: UiMessage, ToolState, ModelInfo, SessionStatsPayload, EngineStatus
+│   │   ├── ui.ts               # compartido: UiMessage, ToolState, ModelInfo, SessionInfo, EngineStatus
 │   │   └── pi.ts               # protocolo de Pi: PiEvent, ReadyPayload, TranscriptEntry, Auth*
-│   ├── opencode/               # SEGUNDO MOTOR: shell + lib/ (api, events, adapters, pty, diff, integrations…)
-│   ├── utils.ts                # timeAgo, hhmm/fullDate, toolSummary, copyToClipboard, READ_COLUMN
-│   ├── index.css               # Tailwind + estilos base (dark-only)
-│   ├── lib/
+│   ├── utils.ts                # timeAgo, hhmm/fullDate, shortPath, toolSummary, READ_COLUMN
+│   ├── index.css               # Tailwind + variables de los DOS temas + .hljs-*
+│   ├── lib/                    # primitivas compartidas (importables por los cuatro motores)
 │   │   ├── pi.ts               # wrappers de invoke() Tauri + suscripción a eventos (Pi)
-│   │   ├── platform.ts         # openUrl/pickFolder/saveText (compartido por los dos motores)
+│   │   ├── platform.ts         # openUrl/pickFolder/saveText (sin Tauri devuelve error claro)
+│   │   ├── engine.ts           # bandera pi-harness:engine / VITE_ENGINE (pi | opencode | llama | mlx)
 │   │   ├── terminalTransport.ts # adaptador del PTY de Rust → TerminalPanel (Pi)
-│   │   ├── git.ts              # gitStatus/gitDiff (invoke) + patchByFile/toDiffFiles
+│   │   ├── git.ts              # gitStatus/gitDiff/gitLog/gitShow (invoke) + parsers
 │   │   ├── diffView.ts         # parsePatch/totales/etiquetas del panel de cambios
-│   │   └── engine.ts           # bandera pi-harness:engine / VITE_ENGINE (pi | opencode | llama | mlx)
-│   ├── components/
-│   │   ├── Sidebar.tsx         # proyectos (dropdown + AÑADIR), sesiones (JSONL), modelo/thinking, fichas
-│   │   ├── Chat.tsx            # lista de mensajes, auto-scroll anclado, botón «nuevos mensajes»
-│   │   ├── Markdown.tsx        # react-markdown + remark-gfm con el estilo de la app
-│   │   ├── CodeBlock.tsx       # bloque de código: cabecera, copiar, resaltado hljs
-│   │   ├── Thinking.tsx        # razonamiento del modelo, bloque plegable
-│   │   ├── ToolCard.tsx        # tarjeta de herramienta intercalada en el hilo
-│   │   ├── ToolStatus.tsx      # indicador de herramientas en ejecución (el historial va en el hilo)
-│   │   ├── TerminalPanel.tsx   # terminal compartida (xterm dinámico) con «transporte» por motor
-│   │   ├── DiffPanel.tsx       # panel de cambios compartido (patch coloreado + `actions`)
-│   │   ├── EngineSwitch.tsx    # conmutador pi | opencode | llama | mlx (mlx solo macOS arm64)
-│   │   ├── Dropdown.tsx        # desplegable propio (NO <select> nativo): modelo y thinking
-│   │   ├── SettingsDialog.tsx  # Ajustes con pestañas: General (fuente) y Proveedores
-│   │   ├── ProvidersPanel.tsx  # lista de proveedores, estado real, conectar/desconectar
-│   │   └── LoginDialog.tsx     # modal del flujo /login: prompts, URL, device code, resultado
+│   │   ├── files.ts            # fs_list/read/write/create/find/stat (visor de archivos)
+│   │   ├── attachments.ts      # adjuntos: la parte que necesita el navegador/IPC
+│   │   ├── attachmentsRefs.ts  # adjuntos: la parte PURA (la importa el sidecar y el QA)
+│   │   ├── export.ts           # exportMarkdown/exportJson/suggestedFileName (N1)
+│   │   ├── search.ts           # normaliza sin acentos ni mayúsculas (N2)
+│   │   ├── highlight.ts        # findRanges/splitParts con mapa de índices al texto original
+│   │   ├── toolMeta.ts         # nombre de herramienta → icono + categoría + clase (D-V8)
+│   │   ├── editDiff.ts         # LCS por DP para el diff de edit/write (D-V4)
+│   │   ├── codeMirror.ts       # CodeMirror 6 cargado en diferido
+│   │   ├── editorTheme.ts      # tema de CodeMirror alineado con la UI
+│   │   ├── prefs.ts            # fuente y anchos en localStorage + clampSidebarWidth/InfoWidth
+│   │   └── theme.ts            # tema claro/oscuro/sistema (N4)
 │   ├── hooks/
-│   │   └── useAuthFlow.ts      # estado de los flujos auth_* (prompts, eventos, auth_done)
+│   │   ├── useAuthFlow.ts      # estado de los flujos auth_* (prompts, eventos, auth_done)
+│   │   └── useDragDropAttachments.ts # arrastre nativo de Tauri → adjuntos (D-A9)
+│   ├── components/             # compartidos por los motores (31 ficheros)
+│   │   ├── Sidebar.tsx         # proyectos (dropdown + AÑADIR), sesiones (JSONL), modelo/thinking
+│   │   ├── Chat.tsx            # hilo: rachas de tools, burbuja de usuario, auto-scroll, búsqueda
+│   │   ├── Markdown.tsx        # react-markdown + remark-gfm con el estilo de la app (memo)
+│   │   ├── CodeBlock.tsx       # bloque de código: cabecera, copiar, resaltado hljs, soft-wrap
+│   │   ├── CommandBlock.tsx    # bloque `! comando` con chip `exit N`
+│   │   ├── Thinking.tsx        # razonamiento del modelo, bloque plegable + cronómetro
+│   │   ├── ToolCard.tsx        # tarjeta de herramienta intercalada en el hilo (+ diff)
+│   │   ├── ToolStatus.tsx      # indicador de herramientas en ejecución (el historial va en el hilo)
+│   │   ├── SearchBar.tsx       # búsqueda del chat (Ctrl/⌘+F)
+│   │   ├── Highlighted.tsx     # texto plano con coincidencias marcadas
+│   │   ├── SessionHeader.tsx   # cabecera COMPARTIDA (archivos/cambios/terminal) por motor
+│   │   ├── SessionStats.tsx    # pie de contexto, tokens y gasto
+│   │   ├── SessionInfoPanel.tsx # ficha de sesión (drawer derecho superpuesto)
+│   │   ├── FilesPanel.tsx      # panel de archivos con pestañas (1186 líneas)
+│   │   ├── FileTree.tsx        # árbol de archivos perezoso
+│   │   ├── CodeEditor.tsx      # envoltorio React de CodeMirror
+│   │   ├── ConfirmDialog.tsx   # modal de confirmación (portal a body)
+│   │   ├── DiffPanel.tsx       # panel de cambios compartido (patch coloreado + `actions`)
+│   │   ├── ChangesPanel.tsx    # panel de cambios de Pi: working tree + historial
+│   │   ├── TerminalPanel.tsx   # terminal compartida (xterm dinámico) con «transporte» por motor
+│   │   ├── EngineSwitch.tsx    # conmutador pi | opencode | llama | mlx (mlx solo macOS arm64)
+│   │   ├── EngineIcons.tsx     # logos de los motores para el conmutador
+│   │   ├── ErrorBoundary.tsx   # cortafuegos de render (evita la ventana en negro)
+│   │   ├── Dropdown.tsx        # desplegable propio (NO <select> nativo) con bocadillo
+│   │   ├── OptionsMenu.tsx     # menú `⋮`: búsqueda, export, Ajustes, tema
+│   │   ├── SettingsDialog.tsx  # Ajustes con pestañas: General, Proveedores y Recursos
+│   │   ├── ProvidersPanel.tsx  # lista de proveedores, estado real, conectar/desconectar
+│   │   ├── ResourcesPanel.tsx  # skills y diagnósticos del cargador
+│   │   ├── LoginDialog.tsx     # modal del flujo /login: prompts, URL, device code
+│   │   ├── AttachmentTray.tsx  # chips de adjuntos dentro del compositor
+│   │   └── DragDropOverlay.tsx # overlay del arrastre nativo
+│   ├── opencode/               # SEGUNDO MOTOR: App.tsx (2034) + Sidebar, Composer, CommandPalette,
+│   │                           #   ConnectionDialog, FormDialog, PermissionDialog, PermissionsPanel,
+│   │                           #   McpPanel, ProvidersPanel, PtyPanel, SessionInfoPanel,
+│   │                           #   SettingsDialog, WorktreeDialog, DiffPanel
+│   │                           #   + lib/: adapters, agents, api, commands, diff, events, format,
+│   │                           #   forms, integrations, mcp, models, permissions, prompt, pty,
+│   │                           #   sessions, terminalTransport, worktree (.ts)
+│   ├── llama/                  # TERCER MOTOR: App.tsx (1594), Sidebar, EnginePanel (951),
+│   │                           #   PermissionDialog + lib/: adapters, api, engine, options,
+│   │                           #   sampling, sessions, tools (.ts)
+│   ├── mlx/                    # CUARTO MOTOR: App.tsx (1166), Sidebar, EnginePanel (415)
+│   │                           #   + lib/: adapters, api, context, engine, sampling, sessions (.ts)
 │   └── backend/
-│       └── piBridge.ts         # SOURCE del sidecar Node (protocolo JSON/stdio)
+│       └── piBridge.ts         # SOURCE del sidecar Node (protocolo JSON/stdio; 1292 líneas)
 └── src-tauri/
-    ├── Cargo.toml              # tauri 2, tokio, tauri-plugin-dialog 2.8, tauri-plugin-opener 2.7
-    ├── tauri.conf.json         # devUrl :1421, ventana 1280×820, bundle deb+appimage, resources sidecar/
-    ├── tauri.macos.conf.json   # solo macOS: app+dmg, icns, externalBin node, firma ad hoc, macOS 11+
+    ├── Cargo.toml              # tauri 2, tokio, reqwest(rustls), sha2, dialog 2.8, opener 2.7
+    ├── tauri.conf.json         # devUrl :1421, ventana 1280×820, bundle deb+appimage, resources
+    ├── tauri.macos.conf.json   # solo macOS: app+dmg, icns, externalBin, firma ad hoc, macOS 11+
     ├── Info.plist              # solo macOS: permisos TCC de Escritorio, Documentos y Descargas
     ├── build.rs
-    ├── capabilities/default.json # core:default para la ventana main
+    ├── capabilities/default.json # core:default + window set-theme/close/destroy
+    ├── catalog/models.json     # catálogo de modelos MLX (include_str! en mlx.rs)
     ├── icons/                  # icon.png (Linux); icon.icns (macOS)
-    ├── binaries/               # GENERADO (ignorado): Node empaquetado (macos-fetch-node.mjs y linux-fetch-node.mjs)
-    ├── sidecar/                # GENERADO (ignorado): pi-bridge + node_modules de Pi (stage-sidecar.mjs)
-    └── src/
+    ├── examples/               # 8 verificaciones sin app: sessions, tools, detect, catalog, mlx_*
+    ├── binaries/               # GENERADO (ignorado): Node y opencode por arquitectura
+    ├── sidecar/                # GENERADO (ignorado): pi-bridge + node_modules de Pi
+    ├── resources/              # GENERADO (ignorado): base de llama.cpp (llama/, llama-arm64/, llama-x64/)
+    └── src/                    # main.rs + 16 módulos (13.910 líneas; +968 en examples/)
         ├── main.rs             # bin entry → pi_harness_lib::run()
-        ├── opencode.rs         # segundo motor: proceso `serve --stdio`, handshake, resolución del binario
-        ├── pty.rs              # terminal de Pi: openpty, shell con sesión/CTTY, canales, cola de escritura
+        ├── lib.rs              # Bridge + 77 comandos (pi_*, fs_*, git_*, pty_*, …) + Node + diálogos
+        ├── opencode.rs         # segundo motor: proceso `serve --stdio`, handshake, oc_start/oc_stop
+        ├── pty.rs              # terminal de Pi: openpty, shell con sesión/CTTY, canales, cola
         ├── git.rs              # estado y diff del repo (solo lectura), parsers con tests
-        └── lib.rs              # Bridge + comandos pi_*, resolución de Node, PATH, diálogos, RunEvent::Exit
+        ├── files.rs            # fs_*: lectura/escritura atómica confinada al workspace
+        ├── attachments.rs      # pi_pick_files / pi_read_attachment (base64 solo imágenes)
+        ├── llama.rs            # tercer motor: LlState, backends, router, carga/borrado de modelos
+        ├── llama_detect.rs     # detección de GPU (sysfs/ICD/ROCm) con overrides de QA
+        ├── llama_download.rs   # descarga de plugins Vulkan/ROCm (digest + espacio + .stamp)
+        ├── llama_sessions.rs   # JSONL de llama (funciones puras reutilizadas por MLX)
+        ├── llama_tools.rs      # read/list/search/write/edit/shell (las ejecuta la app)
+        ├── mlx.rs              # cuarto motor: catálogo + mlx_start/stop/status/available
+        ├── mlx_install.rs      # uv + venv + runtime.json
+        ├── mlx_download.rs     # HF por fichero, SHA-256, verified.json
+        ├── mlx_process.rs      # proceso del server de MLX + barrido de huérfanos
+        └── mlx_sessions.rs     # JSONL de MLX sobre las funciones de llama_sessions.rs
 ```
 
 ## SEGUNDO MOTOR (opencode, integrado en `main`)
@@ -167,12 +239,12 @@ La app admite cuatro motores: **Pi** (por defecto), **opencode**, **llama.cpp** 
 - **llama.cpp no registra las peticiones HTTP** en el log (solo con `--verbose`), así que el log de `tauri dev` no demuestra que el webview pidió el catálogo. Comprobación útil: `ss -tnp | grep <puerto>` debe mostrar una conexión `ESTAB` de `WebKitNetworkPro…` al puerto del server (es el SSE `/models/sse` de `watchModels`).
 - **Apuntar un GGUF al catálogo sin copiarlo:** un symlink en `~/.local/share/pi-harness/llama/models/` basta; el router lo lista con `source: models_dir`.
 
-## CUARTO MOTOR (MLX, M4 implementada, sin conmutador)
+## CUARTO MOTOR (MLX, M4 y M5 implementadas, con conmutador)
 
 Plan: `docs/plan-catalogo-mlx.md` (**leer antes de tocar `src/mlx/` o `src-tauri/src/mlx*.rs`**). Mac Apple Silicon: `mlx_lm.server` (mlx-lm 0.32.2) en un venv propio de la app; los modelos viven en la **caché estándar de Hugging Face** (`~/.cache/huggingface/hub`), no en el data dir.
 
-- Rust: `catalog.rs`/`mlx.rs` (catálogo `src-tauri/catalog/models.json`, estados de §4.2 devueltos separados: `runtimeState` + `modelState` + `state`), `mlx_install.rs` (uv + venv + `runtime.json`), `mlx_download.rs` (HF por fichero, SHA-256, `verified.json`), `mlx_process.rs` (`mlx_start`/`mlx_stop`/`mlx_status`, barrido de huérfanos, `mlx.pid`), `mlx_sessions.rs` (raíz `mlx/sessions/`, reutiliza las funciones puras de `llama_sessions.rs`).
-- React: `src/mlx/` (`App`, `Sidebar` con catálogo, `EnginePanel`, `lib/{api,adapters,engine,sessions,sampling}.ts`). Mismo reparto que llama: no importa `src/App.tsx`, `src/lib/pi.ts` ni `src/llama/`. QA: `npm run qa-mlx-client` (17 casos, sin servidor).
+- Rust: `mlx.rs` (catálogo `src-tauri/catalog/models.json` leído con `include_str!`, estados de §4.2 devueltos separados: `runtimeState` + `modelState` + `state`; **no existe un `catalog.rs`**), `mlx_install.rs` (uv + venv + `runtime.json`), `mlx_download.rs` (HF por fichero, SHA-256, `verified.json`), `mlx_process.rs` (`mlx_start`/`mlx_stop`/`mlx_status`, barrido de huérfanos, `mlx.pid`), `mlx_sessions.rs` (raíz `mlx/sessions/`, reutiliza las funciones puras de `llama_sessions.rs`).
+- React: `src/mlx/` (`App`, `Sidebar` con catálogo, `EnginePanel`, `lib/{api,adapters,context,engine,sessions,sampling}.ts`). Mismo reparto que llama: no importa `src/App.tsx`, `src/lib/pi.ts` ni `src/llama/`. QA: `npm run qa-mlx-client` (**27 casos**, sin servidor; medido 2026-12-06).
 - **Sin autenticación**: `mlx_lm.server` no tiene clave. El cliente **no** manda `Authorization`; el server escucha en `127.0.0.1` con `--allowed-origins` explícito (D7).
 - **Handshake ≠ modelo cargado**: `GET /v1/models` responde en cuanto el server escucha (es el health; no hay `/health` ni `/props`). El modelo se carga en el primer chat, así que la UI lo marca tras el primer turno.
 - **`model` de la petición** va con la ruta del snapshot con que arrancó el server (`modelPath`). Otro nombre hace que `mlx_lm.server` cargue otro modelo bajo demanda.
@@ -398,7 +470,7 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Cuidado con `$VAR…` en bash**: los puntos suspensivos pegados al nombre de la variable se leen como parte de él (`$PLATFORM…` → «unbound variable»). Usar `${VAR}…`.
 * **GitHub Actions: solo manual**. `.github/workflows/build.yml` compila en Actions, pero **cuesta dinero** (macOS 0,062 USD/min; GitHub Free incluye 12 USD/mes de cómputo y 500 MB de artefactos). Solo se dispara con `workflow_dispatch`, nunca al etiquetar, a propósito: las releases se hacen con `scripts/release.sh`.
 * **`~/.ssh/known_hosts`: no borrar entradas sin pedir permiso**. Al cambiar de IP una máquina se añade la nueva y se conservan las anteriores; la decisión de limpiar es del usuario.
-* **Control de versiones**: remoto privado `Pelete89/Pi-Harness` (GitHub, por SSH). **Solo existe la rama `main`** (las antiguas `m1-plataforma` y `macos` estaban contenidas en ella y se borraron en local y en el remoto el 2026-11-06); las dos máquinas trabajan sobre `main` con su propio worktree. Identidad de commit: `pelete <g3spelete@gmail.com>` (el historial se reescribió con ella antes del primer push).
+* **Control de versiones**: remoto privado `Pelete89/Pi-Harness` (GitHub, por SSH). En **local solo existe la rama `main`** (verificado el 2026-12-06: `m1-plataforma` y `macos` estaban contenidas en `main` —ambas en `c127fd9`, ancestro de `main`— y se borraron entonces). Dos detalles de esa limpieza: `macos` no dejaba borrarse porque aún tenía un *worktree* registrado en `~/Desktop/scripst-linux/pi-harness-macos` cuyo gitdir ya no existía (huérfano del nombre antiguo del repo), así que hizo falta `git worktree prune`; y en el remoto `m1-plataforma` **ya no estaba** (la API devuelve 404), de modo que lo único obsoleto era la referencia local de seguimiento `origin/m1-plataforma`, borrada con `git branch -rd`. Ojo: `git fetch` falla en este Mac porque **no hay clave SSH** (`ssh-add -l` → *The agent has no identities* y no hay `id_*` en `~/.ssh`); el push por SSH hay que sustituirlo o configurar una clave. Identidad de commit: `pelete <g3spelete@gmail.com>` (el historial se reescribió con ella antes del primer push).
 
 * **Terminal PTY del motor de Pi (`docs/plan-pi-terminal-y-cambios.md`)**: el PTY vive en **Rust**
   (`src-tauri/src/pty.rs`), no en el sidecar (`node-pty` sería un módulo nativo y `script` no permite

@@ -29,7 +29,7 @@ npm run qa-opencode         # contra un `opencode serve` desechable
 npm run qa-bridge-refresh   # driver del sidecar (reqId), HOME temporal, sin red: 11 PASS · 1 SKIP
 npm run qa-attachments      # 10 casos puros
 npm run qa-llama-client     # cliente SSE + adaptador, sin servidor
-npm run qa-mlx-client       # 17 casos, sin servidor
+npm run qa-mlx-client       # 27 casos, sin servidor
 cargo run --example {sessions,tools,detect,catalog,mlx_*}_check
 ```
 
