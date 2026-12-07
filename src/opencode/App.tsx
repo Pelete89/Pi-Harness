@@ -139,8 +139,20 @@ import {
 } from "./lib/adapters";
 import { createDebouncer, listenProcessExit, shouldRefreshModels, subscribe, type OcEvent } from "./lib/events";
 
-const EXPECTED_VERSION = "2.3.2";
 const PAGE_SIZE = 30;
+const CATALOG_RETRIES = 10;
+const CATALOG_RETRY_MS = 1500;
+
+/** Espera `ms` o hasta que `signal` se aborte. */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}
 const MESSAGE_PAGE = 200;
 const DIRECTORY_KEY = "pi-harness:oc-directory";
 /** Modelo elegido por proyecto (v1: solo gratis). */
@@ -752,7 +764,15 @@ export default function OpenCodeApp() {
             if (!signal?.aborted) setAgents(list);
           })
           .catch(() => undefined);
-        const available = visibleModels(await listModels(client, directory, signal), freeOnly);
+        // opencode 2.4.5 carga el catálogo de forma asíncrona: la primera lectura puede llegar
+        // vacía. Se reintenta mientras no haya ningún modelo.
+        let raw = await listModels(client, directory, signal);
+        for (let attempt = 0; raw.length === 0 && attempt < CATALOG_RETRIES; attempt++) {
+          await delay(CATALOG_RETRY_MS, signal);
+          if (signal?.aborted) return;
+          raw = await listModels(client, directory, signal);
+        }
+        const available = visibleModels(raw, freeOnly);
         if (signal?.aborted) return;
         setModels(available);
 
@@ -1994,7 +2014,7 @@ function StatusScreen({
           </div>
           <div className="flex gap-2">
             <dt className="w-20 text-zinc-600">versión</dt>
-            <dd>{info?.version ?? handle?.version ?? EXPECTED_VERSION}</dd>
+            <dd>{info?.version ?? handle?.version ?? "—"}</dd>
           </div>
         </dl>
 

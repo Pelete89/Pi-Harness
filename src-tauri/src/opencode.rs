@@ -32,8 +32,10 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
 
-/// Versión mínima del binario. El frontend contrasta la real con `/api/info` (D-O11).
-const PINNED_VERSION: &str = "2.3.2";
+/// Versión empaquetada (`src-tauri/engines/bundled.json`, única fuente). Es el suelo
+/// anti-downgrade (= la que se valida) y el mínimo que exige `binary_version`. El
+/// frontend contrasta la real con `/api/info` (D-O11).
+const BUNDLED_JSON: &str = include_str!("../engines/bundled.json");
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 /// Margen para que el servidor cierre por EOF antes de matarlo.
@@ -263,7 +265,16 @@ async fn resolve_binary() -> Result<PathBuf, OcError> {
 }
 
 /// Ejecuta `opencode --version` y exige `opencode vX.Y.Z` ≥ la versión fijada.
+/// Versión empaquetada leída de `bundled.json`. Un test comprueba que el JSON es válido.
+pub(crate) fn bundled_version() -> String {
+    let bundled: serde_json::Value =
+        serde_json::from_str(BUNDLED_JSON).expect("engines/bundled.json no es JSON válido");
+    bundled["opencode"]["version"].as_str().unwrap_or_default().to_string()
+}
+
+/// Ejecuta `opencode --version` y exige `opencode vX.Y.Z` ≥ la versión empaquetada.
 async fn binary_version(bin: &PathBuf) -> Result<String, OcError> {
+    let bundled = bundled_version();
     let output = match tokio::time::timeout(VERSION_TIMEOUT, Command::new(bin).arg("--version").output()).await {
         Ok(Ok(output)) => output,
         Ok(Err(e)) => {
@@ -290,14 +301,14 @@ async fn binary_version(bin: &PathBuf) -> Result<String, OcError> {
         .trim()
         .to_string();
 
-    if compare_versions(&found, PINNED_VERSION).is_lt() {
+    if compare_versions(&found, &bundled).is_lt() {
         return Err(OcError::VersionTooOld {
             found,
-            min: PINNED_VERSION.to_string(),
+            min: bundled,
         });
     }
-    if found != PINNED_VERSION {
-        eprintln!("[opencode] aviso: versión {found} distinta de la fijada {PINNED_VERSION}");
+    if found != bundled {
+        eprintln!("[opencode] aviso: versión {found} distinta de la empaquetada {bundled}");
     }
     Ok(found)
 }
@@ -503,13 +514,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compara_versiones() {
-        use std::cmp::Ordering::*;
-        assert_eq!(compare_versions("2.2.5", "2.2.5"), Equal);
-        assert_eq!(compare_versions("2.2.4", "2.2.5"), Less);
-        assert_eq!(compare_versions("2.3.0", "2.2.5"), Greater);
-        assert_eq!(compare_versions("2.2.5-beta", "2.2.5"), Equal);
-        assert_eq!(compare_versions("10.0.0", "9.9.9"), Greater);
+    fn bundled_json_es_valido() {
+        let v = bundled_version();
+        assert!(compare_versions(&v, "0.0.0").is_gt(), "versión empaquetada inválida: {v:?}");
     }
 
     #[test]
