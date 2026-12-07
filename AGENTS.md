@@ -323,7 +323,7 @@ Plan: `docs/plan-chat-visual.md` (**leer antes de tocar `src/components/{Chat,To
 | Regenerate icon | `npm run gen-icon` |
 | Node empaquetado (macOS) | `node scripts/macos-fetch-node.mjs` (una vez; lo necesitan `tauri dev` y `tauri build`) |
 | Node empaquetado (Linux) | `npm run build-node` (`scripts/linux-fetch-node.mjs`; lo corre `scripts/linux-build.sh` antes de `tauri build`) |
-| Binario de opencode (va en el paquete) | `npm run fetch-opencode` (`scripts/fetch-opencode.mjs`: release pineada + `SHA256SUMS` → `src-tauri/binaries/opencode-<triple>`; en macOS además `opencode-universal-apple-darwin` por `lipo`) |
+| Binario de opencode (va en el paquete) | `npm run fetch-opencode` (`scripts/fetch-opencode.mjs`: release pineada + `SHA256SUMS` → `src-tauri/binaries/opencode-<triple>`; en macOS además `opencode-universal-apple-darwin` por `lipo`). La versión vive **solo** en `src-tauri/engines/bundled.json` (la leen el script, `opencode.rs` con `include_str!` y el frontend) |
 | QA del motor opencode | `QA_URL=http://127.0.0.1:4995 QA_PASSWORD=pw npm run qa-opencode` (contra un `opencode serve` desechable; ver `scripts/qa-opencode.mjs`) |
 | QA del refresco de modelos (Pi) | `npm run qa-bridge-refresh` (`scripts/qa-bridge-refresh.mjs`; driver del sidecar con `HOME` temporal y sin red: guarda sin sesión, bloque `refresh`, proveedores desconocidos, rechazo con login en curso y `shutdown`) |
 | QA cliente/adaptador L3 | `npm run qa-llama-client` (`scripts/qa-llama-client.mjs`; funciones puras del cliente SSE y adaptador, sin servidor) |

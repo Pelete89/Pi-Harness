@@ -161,7 +161,9 @@ npm run tauri-dev           # build del sidecar + tauri dev (Vite en :1421)
 Antes del primer `tauri dev`/build hacen falta los binarios que el bundle mete dentro
 (`externalBin`): el Node oficial (`node scripts/linux-fetch-node.mjs` en Linux,
 `node scripts/macos-fetch-node.mjs` en macOS) y el de opencode
-(`node scripts/fetch-opencode.mjs`, idempotente y con SHA-256). Los scripts de build de
+(`node scripts/fetch-opencode.mjs`, idempotente y con SHA-256). La versión de opencode
+está en un solo sitio, `src-tauri/engines/bundled.json`, y de ahí la leen el script de
+descarga, Rust y la comprobación del frontend. Los scripts de build de
 producción ya los preparan solos.
 
 Otros comandos:
