@@ -230,7 +230,7 @@ Al terminar cada fase se actualiza esta tabla:
 **Limitaciones y pendientes**
 
 1. **No se pudo medir el tope de 15 s** (`aborted: true`) con proveedor lento: hace falta red real (SKIP en el driver). La guarda existe (`AbortSignal.timeout` acotado a 1–30 s) y se aborta también en `shutdown` y en el cierre de stdin.
-2. **Sin refresco por proveedor desde la UI** (D-R6): el botón refresca todos los proveedores configurados (`providers: []`). Con 42 proveedores es la peor ruta; la UI actual no expone el selector por proveedor (podría venir en una fase futura).
-3. **No se añadió el selector de proveedor en el botón**, por lo mismo. `refresh_models` acepta `providers` para futuros usos.
+2. ~~**Sin refresco por proveedor desde la UI**~~ — **cerrado (F7, 2026-12-11)**: el botón REFRESCAR de Pi es ahora un menú (`src/components/RefreshModelsMenu.tsx`) con «Todos los proveedores» + los proveedores del catálogo actual (`ModelInfo.provider`); elegir uno manda `refresh_models` con `providers: [id]` (D-R6). Opencode sin cambio (su `GET /api/model` no filtra por proveedor server-side).
+3. ~~**No se añadió el selector de proveedor en el botón**~~ — **cerrado (F7)**: `refresh_models` ya se invoca con `providers` desde la UI.
 4. La captura en tema claro/oscuro de R2 (criterio de aceptación) no se hizo: se verificará al usar el botón en la app.
 5. El refresco **no** se lanza al cambiar de motor ni al reabrir la app: es una acción explícita (D-R13, sin caché ni TTL), salvo los eventos de opencode (D-R10) y la resincronización.

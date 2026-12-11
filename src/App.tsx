@@ -897,7 +897,7 @@ export default function App() {
         models={models}
         modelKey={modelKey}
         onModelChange={changeModel}
-        onRefreshModels={() => void refreshModels()}
+        onRefreshModels={(providers) => void refreshModels(providers)}
         refreshingModels={refreshingModels}
         lastModelsAt={lastModelsAt}
         activeLogin={auth.activeLogin}

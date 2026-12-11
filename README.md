@@ -58,9 +58,10 @@ la cabecera del sidebar.
   (con tope acumulado de 10 MiB; si se excede, `[imagen no cargada]`). El modelo sin modalidad `image`
   bloquea las imágenes con aviso; `! comando` no admite adjuntos.
 - **Catálogo de modelos** (los dos motores): el selector del sidebar lleva un botón **REFRESCAR**
-  que vuelve a consultar el catálogo. En Pi va por el comando nuevo `refresh_models` del sidecar
+  que vuelve a consultar el catálogo. En Pi va por el comando `refresh_models` del sidecar
   (tope de 15 s, cancelable; recálculo de los niveles de thinking; si el modelo activo desaparece,
-  **se avisa sin cambiarlo**). En opencode vuelve a llamar a `GET /api/model`, y además los eventos
+  **se avisa sin cambiarlo**); el botón es un menú que además permite refrescar **un solo proveedor**
+  (F7). En opencode vuelve a llamar a `GET /api/model`, y además los eventos
   `credential.updated`, `credential.switched` e `integration.updated` del servidor lo refrescan solos
   con **debounce de 400 ms**. Medido: el servidor de opencode **no** cachea el catálogo, así que un
   cambio en `opencode.json` se ve sin reiniciar nada. QA: `npm run qa-bridge-refresh` (driver del

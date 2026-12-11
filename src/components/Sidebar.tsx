@@ -1,10 +1,11 @@
-import { FolderPlus, GripVertical, ImageIcon, Loader2, MessagesSquare, Plus, RefreshCw } from "lucide-react";
+import { FolderPlus, GripVertical, ImageIcon, MessagesSquare, Plus } from "lucide-react";
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { clampSidebarWidth } from "../lib/prefs";
 import type { BridgeStatus, ModelInfo, ProjectInfo, SessionInfo } from "../types";
-import { timeAgo, fmtCostPerMillion, totalCost, hhmm } from "../utils";
+import { timeAgo, fmtCostPerMillion, totalCost } from "../utils";
 import Dropdown, { type DropdownItem } from "./Dropdown";
 import EngineSwitch from "./EngineSwitch";
+import RefreshModelsMenu from "./RefreshModelsMenu";
 import type { Engine } from "../lib/engine";
 
 interface Props {
@@ -20,8 +21,8 @@ interface Props {
   models: ModelInfo[];
   modelKey: string | null;
   onModelChange: (key: string) => void;
-  /** Refresco del catálogo (D-R1) y estado del botón (D-R9). */
-  onRefreshModels: () => void;
+  /** Refresco del catálogo (D-R1); con `providers` = solo esos (F7/D-R6). */
+  onRefreshModels: (providers?: string[]) => void;
   refreshingModels: boolean;
   /** Hora del último refresco, para el `title` (D-R13). */
   lastModelsAt?: number | null;
@@ -141,9 +142,9 @@ function ProjectDetails({ pr, home }: { pr: ProjectInfo; home: string | null }) 
 
 export default function Sidebar(p: Props) {
   const busy = p.status === "busy";
-  const refreshTitle = p.refreshingModels
-    ? "Refrescando el catálogo de modelos…"
-    : `Refrescar el catálogo de modelos${p.lastModelsAt ? ` · último ${hhmm(p.lastModelsAt)}` : ""}`;
+  // F7: proveedores únicos del catálogo actual (orden de primera aparición) para
+  // el menú de refresco puntual por proveedor.
+  const providers = [...new Set(p.models.map((m) => m.provider))];
   const asideRef = useRef<HTMLElement>(null);
   /**
    * Ancho vivo durante el arrastre. Se aplica en cada `pointermove` (mismo tacto
@@ -339,22 +340,16 @@ export default function Sidebar(p: Props) {
               onChange={p.onModelChange}
             />
           </div>
-          {/* D-R9: el botón va en la misma fila del selector. Con la lista vacía
-              también se puede refrescar, que es justo cuando llegó vacía. */}
-          <button
-            type="button"
-            onClick={p.onRefreshModels}
+          {/* D-R9/F7: el botón va en la misma fila del selector; con la lista
+              vacía también se puede refrescar, que es justo cuando llegó vacía.
+              El clic abre el menú con «Todos» + los proveedores del catálogo. */}
+          <RefreshModelsMenu
+            providers={providers}
+            onRefresh={p.onRefreshModels}
             disabled={busy || p.refreshingModels || p.activeLogin}
-            title={refreshTitle}
-            aria-label="Refrescar el catálogo de modelos"
-            className="mt-1.5 shrink-0 rounded p-1 text-zinc-500 transition hover:bg-zinc-800 hover:text-amber-400 disabled:opacity-40 disabled:text-zinc-700"
-          >
-            {p.refreshingModels ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <RefreshCw size={12} />
-            )}
-          </button>
+            refreshing={p.refreshingModels}
+            lastAt={p.lastModelsAt}
+          />
         </div>
 
         <Dropdown
