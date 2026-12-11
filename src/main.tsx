@@ -124,5 +124,5 @@ if (engine === "opencode") {
   );
 }
 
-// Chequeo de actualizaciones al arrancar (1 vez/día; en desarrollo no hace nada).
+// Chequeo de actualizaciones al arrancar (en cada lanzamiento; en desarrollo no hace nada).
 autoCheck();

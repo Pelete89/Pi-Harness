@@ -1,7 +1,7 @@
 /**
  * Actualizaciones por GitHub Releases (docs/plan-actualizaciones.md).
  *
- * El chequeo automático se hace una vez al día y falla en silencio; el manual
+ * El chequeo automático se hace en CADA arranque y falla en silencio; el manual
  * (menú ⋮) informa del resultado en el diálogo compartido (`UpdateDialog`).
  * La descarga la hace el plugin de Tauri verificando la firma minisign contra
  * la `pubkey` de `tauri.conf.json`; al terminar, `relaunch()` reinicia la app.
@@ -39,10 +39,6 @@ export interface UpdateState {
   error?: string;
 }
 
-/** Clave del throttle del chequeo automático (1 vez por día). */
-const CHECK_KEY = "pi-harness:updateCheckAt";
-const AUTO_INTERVAL_MS = 24 * 60 * 60 * 1000;
-
 let state: UpdateState = { status: "idle", open: false };
 /** La actualización encontrada (recurso de Rust); se cierra al ser reemplazada. */
 let pending: Update | null = null;
@@ -68,7 +64,6 @@ async function runCheck(manual: boolean): Promise<void> {
   setState({ status: "checking", error: undefined });
   try {
     const found = await check();
-    localStorage.setItem(CHECK_KEY, String(Date.now()));
     if (found) {
       // El recurso anterior (si quedaba uno de un chequeo previo) se libera.
       void pending?.close().catch(() => undefined);
@@ -105,13 +100,12 @@ async function runCheck(manual: boolean): Promise<void> {
 }
 
 /**
- * Chequeo automático al arrancar: 1 vez por día, omitido en desarrollo
+ * Chequeo automático al arrancar: en CADA lanzamiento (sin throttle — si hay
+ * versión nueva, el diálogo salta solo), omitido en desarrollo
  * (`import.meta.env.DEV`) y fuera de Tauri. Los errores no se muestran.
  */
 export function autoCheck(): void {
   if (!inTauri() || import.meta.env.DEV) return;
-  const last = Number(localStorage.getItem(CHECK_KEY) ?? 0);
-  if (Date.now() - last < AUTO_INTERVAL_MS) return;
   void runCheck(false);
 }
 

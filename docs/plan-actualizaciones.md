@@ -12,7 +12,7 @@
 |---|---|---|
 | 1 | ¿Dónde se sirve `latest.json` y los artefactos? | **Releases de `Pi-Harness-Releases`**: endpoint `https://github.com/Pelete89/Pi-Harness-Releases/releases/latest/download/latest.json`; los artefactos van como assets de esa misma release. |
 | 2 | Clave firmadora | **ed25519 sin contraseña**, en `~/.tauri/pi-harness-updater.key`, **compartida entre las dos máquinas**; la pública va en `tauri.conf.json`. |
-| 3 | ¿Cuándo busca la app actualizaciones? | **Automático al arrancar** (1 vez/día, silencioso ante errores, omitido en dev) **+ entrada manual** en el menú `⋮` (Pi y opencode). |
+| 3 | ¿Cuándo busca la app actualizaciones? | **Automático al arrancar** (en **cada lanzamiento**, silencioso ante errores, omitido en dev) **+ entrada manual** en el menú `⋮` (Pi y opencode). |
 | 4 | Versiones de macOS | **Dos `.dmg` por release**: universal (x86_64+arm64) y Apple Silicon nativo (arm64). |
 | 5 | Artefactos del updater en macOS | `darwin-aarch64` → artefacto del build **arm64**; `darwin-x86_64` → artefacto del build **universal** (no se compila un x86_64 extra). |
 | 6 | Linux | El updater solo actualiza desde **`.AppImage`**; el `.deb` se actualiza a mano (fallo limpio, sin corrupción). |
@@ -75,7 +75,7 @@ Hechos verificados el 2026-12-11 leyendo el código de `tauri-cli` 2.12.4, `taur
 |---|---|---|
 | D-A1 | Endpoint | `https://github.com/Pelete89/Pi-Harness-Releases/releases/latest/download/latest.json`. Solo cuentan las releases **no** prerelease → **nunca publicar prereleases en ese repo**. |
 | D-A2 | Clave | ed25519 **sin contraseña** (`--ci` al generar). Privada en `~/.tauri/pi-harness-updater.key` (0600) en **las dos máquinas**; pública en `plugins.updater.pubkey`. Nunca pasa por el repo, el chat ni el correo. |
-| D-A3 | UX | Automático: cada 24 h (`localStorage["pi-harness:updateCheckAt"]`), silencioso ante errores, omitido en `import.meta.env.DEV` y fuera de Tauri. Manual: entrada en `⋮`. Diálogo compartido montado en `main.tsx` (los cuatro motores). |
+| D-A3 | UX | Automático: **en cada arranque** (cambiado el 2026-12-11: el throttle de 24 h —`localStorage["pi-harness:updateCheckAt"]`— impedía que el popup apareciera tras un arranque reciente; ahora chequea siempre y el diálogo salta solo si hay versión nueva), silencioso ante errores, omitido en `import.meta.env.DEV` y fuera de Tauri. Manual: entrada en `⋮`. **Punto ámbar en el botón `⋮`** mientras hay actualización pendiente (recordatorio aunque el popup se cierre con «Más tarde»). Diálogo compartido montado en `main.tsx` (los cuatro motores). |
 | D-A4 | Paquetes macOS | Dos `.dmg` por release (universal + aarch64): `release.sh` ejecuta `macos-build.sh` y después `macos-arm64-build.sh` (los fetch son idempotentes por `.stamp`, el orden no importa). |
 | D-A5 | Mapeo macOS | `darwin-aarch64` → `pi-harness_<v>_aarch64.app.tar.gz` (nativo, descarga más pequeña); `darwin-x86_64` → `pi-harness_<v>_universal.app.tar.gz` (el binario universal corre en Intel; evita un tercer build). |
 | D-A6 | Nombres de artefactos | Renombrar al subir a `pi-harness_<v>_{aarch64,universal,x86_64}.app.tar.gz` (+ su `.sig` homónimo): sin espacios → sin codificación de URLs; **la firma no depende del nombre** (§3.5). Los `.dmg`/`.deb`/`.AppImage` mantienen los nombres que genera Tauri. |
@@ -113,7 +113,7 @@ Hechos verificados el 2026-12-11 leyendo el código de `tauri-cli` 2.12.4, `taur
 
 ### A2 — Frontend (compartido, cubre los cuatro motores) — **implementado el 2026-12-11**
 
-- [x] **A2.1** `src/lib/updater.ts`: store de módulo (`useSyncExternalStore`), estados `idle | checking | available | uptodate | downloading | installing | error` + `open`; `autoCheck()` (throttle 24 h en `localStorage["pi-harness:updateCheckAt"]`, fuera de DEV/Tauri), `checkNow()`, `installUpdate()` (`downloadAndInstall` con progreso → `relaunch()`); el recurso `Update` anterior se cierra al ser reemplazado. Los errores automáticos solo se loguean.
+- [x] **A2.1** `src/lib/updater.ts`: store de módulo (`useSyncExternalStore`), estados `idle | checking | available | uptodate | downloading | installing | error` + `open`; `autoCheck()` (originalmente con throttle 24 h en `localStorage["pi-harness:updateCheckAt"]`; **cambiado el 2026-12-11: chequeo en cada arranque, sin throttle**, fuera de DEV/Tauri), `checkNow()`, `installUpdate()` (`downloadAndInstall` con progreso → `relaunch()`); el recurso `Update` anterior se cierra al ser reemplazado. Los errores automáticos solo se loguean.
 - [x] **A2.2** `src/components/UpdateDialog.tsx`: portal al estilo de `ConfirmDialog` (z-[85], Esc/clic fuera salvo mientras instala); modos disponible (versión actual → nueva + notas con scroll `overscroll-contain`), descarga (barra + MB), instalación, error (Reintentar) y «sin actualizaciones».
 - [x] **A2.3** `src/components/OptionsMenu.tsx`: entrada «Buscar actualizaciones» (`RefreshCw`) antes de «Ajustes» + punto ámbar con `available` (leyendo el store, sin props nuevas).
 - [x] **A2.4** `src/main.tsx`: `renderEngine()` monta el motor + `<UpdateDialog />` (los cuatro motores) y lanza `autoCheck()`.

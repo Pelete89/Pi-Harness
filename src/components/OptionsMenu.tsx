@@ -154,14 +154,22 @@ export default function OptionsMenu({
         ref={btnRef}
         type="button"
         onClick={toggle}
-        title="Opciones"
+        title={updateState.status === "available" ? "Opciones · hay una actualización disponible" : "Opciones"}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={`rounded p-1 outline-none transition hover:bg-zinc-900 hover:text-amber-400 focus-visible:border-amber-600/60 ${
+        className={`relative rounded p-1 outline-none transition hover:bg-zinc-900 hover:text-amber-400 focus-visible:border-amber-600/60 ${
           open ? "bg-zinc-900 text-amber-400" : "text-zinc-500"
         }`}
       >
         <MoreVertical size={16} />
+        {/* Punto ámbar en el propio botón mientras haya actualización pendiente
+            (recordatorio sin necesidad de abrir el menú). */}
+        {updateState.status === "available" && (
+          <span
+            aria-hidden="true"
+            className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-400"
+          />
+        )}
       </button>
 
       {open && pos && (
