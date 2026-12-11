@@ -119,7 +119,7 @@ export default function Dropdown({
     if (!r) return;
 
     // Ancho del bocadillo: w-64 = 16rem, escalado por el tamaño de fuente raíz.
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     const width = 16 * rem;
     const gap = 8;
 

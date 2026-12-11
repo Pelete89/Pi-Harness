@@ -6,7 +6,9 @@
   "description": "Native desktop harness (Tauri v2) for the Pi coding agent",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "lint": "biome lint src/",
+    "format": "biome format --write src/",
+    "build": "npm run lint && tsc && vite build",
     "preview": "vite preview",
     "build-sidecar": "esbuild src/backend/piBridge.ts --bundle --platform=node --target=node22 --format=esm --outfile=pi-bridge/piBridge.mjs --external:@earendil-works/pi-coding-agent && node scripts/stage-sidecar.mjs",
     "build-node": "node scripts/linux-fetch-node.mjs",
@@ -62,6 +64,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
     "@tauri-apps/cli": "^2.4.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",

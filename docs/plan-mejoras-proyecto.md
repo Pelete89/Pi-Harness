@@ -130,6 +130,24 @@ Funciones **ya implementadas** pero ausentes en el README:
 
 ## 5. Mejora M3 — Linter + Formatter
 
+> **Estado M3 (2026-12-11): hecho lo esencial (= F5), con dos desvíos por la realidad del repo.**
+>
+> **Herramienta:** Biome `^1.9.4` (la recomendación de §5.2), **no** ESLint+Prettier.
+> **M3-F0** ✅ `biome.json` + scripts `lint`/`format`. **M3-F2** ✅ el `build` pasa antes por `npm run lint`.
+>
+> - **Desvío 1 — reglas.** El `recommended` completo disparaba **176 errores** sobre el repo existente
+>   (107 a11y, 44 `useExhaustiveDependencies`, 27 `noCommentText` —con **falsos positivos** en texto
+>   renderizado como `<span> // </span>`—, 15 `noArrayIndexKey`, 11 `noNonNullAssertion`, …). Se dejó
+>   **on** lo de alto valor (`noExplicitAny`=error, `noUnusedVariables`/`noUnusedImports`=warn) y el
+>   resto quedó **off documentado como deuda**: arreglar a11y/hooks-deps es un repaso aparte, no
+>   «montar el linter». `npm run lint` pasa **en limpio** (0 errores).
+> - **Desvío 2 — formateo (M3-F1 aplazado).** El barrido `biome format --write` tocaría **~110 de 121
+>   ficheros** (el repo está formateado a mano; 2584 líneas >80 col). Se **aplazó** el reenvolver
+>   masivo; el formatter queda configurado (lineWidth 80) para el código nuevo. El único fix aplicado
+>   fue el seguro: `parseFloat`→`Number.parseFloat` (1 línea en `Dropdown.tsx`).
+>
+> **M3-F3** (integración en CI) es **F6/M4**, aparte.
+
 ### 5.1 Objetivo
 
 Capturar obvios (imports rotos, variables sin usar, `any` implícito) y unificar el estilo sin fricción humana. Dos mantenedores → las reglas evitan que diverjan.

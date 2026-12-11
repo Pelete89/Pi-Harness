@@ -172,7 +172,8 @@ Otros comandos:
 | Acción | Comando |
 |--------|---------|
 | Compilar solo el sidecar | `npm run build-sidecar` |
-| Build frontend (tsc + vite) | `npm run build` |
+| Lint / formato (Biome) | `npm run lint` · `npm run format` |
+| Build frontend (lint + tsc + vite) | `npm run build` |
 | Check Rust | `cd src-tauri && cargo check` |
 | Regenerar icono | `npm run gen-icon` |
 
