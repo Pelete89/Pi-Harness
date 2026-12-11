@@ -253,7 +253,7 @@ Por fase:
 
 - Cambios de protocolo/sidecar/Rust.
 - Reordenar, virtualizar o paginar el hilo (rendimiento de listas largas: solo se mitiga con los `useMemo`; si algún día falla, sería plan aparte).
-- Persistir el estado plegado de grupos entre sesiones (hoy `useState` por mount, como `ToolCard`).
+- ~~Persistir el estado plegado de grupos entre sesiones~~ — **hecho después (F13, 2026-12-11)**: `openRuns` de `Chat.tsx` se persiste en localStorage (`pi-harness:openRuns`, tope 2000). Sigue fuera persistir el `open` individual de cada `ToolCard`.
 - Iconos en `ToolStatus` del footer (opcional, solo si sobra tiempo y queda coherente).
 - Cambiar el volcado de streaming de 100 ms o la lógica de auto-scroll.
 

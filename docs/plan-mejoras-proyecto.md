@@ -86,6 +86,8 @@ Proteger las funciones puras (sin DOM, sin Tauri) con tests unitarios rápidos q
 
 ## 4. Mejora M2 — Armonización README ↔ AGENTS.md
 
+> **Estado M2 (2026-12-11): hecho lo esencial (= F4).** El README ya había quedado casi al día en actualizaciones posteriores (4 motores, updater, política de releases); se pulieron las inconsistencias que quedaban (typo «often», comentario de `lib/engine.ts`, árbol de Estructura con `llama/`/`mlx/`). Quedan opcionales **M2-F2** (checklist `--check-readme` en `release.sh`) y **M2-F3** (convención README↔AGENTS), que son tooling/proceso, no armonización en sí.
+
 ### 4.1 Objetivo
 
 Evitar que el README (cara pública, se distribuye con cada release) se desvíe de la realidad del software. `AGENTS.md` es interno y va al día; el README lleva funciones implementadas sin mencionar desde 0.3.0.

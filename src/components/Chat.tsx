@@ -29,6 +29,39 @@ const NEAR_BOTTOM_PX = 80;
 /** Rachas de esta cantidad de herramientas o más se agrupan (D-V3). */
 const MIN_RUN = 3;
 
+/**
+ * Estado plegado de las rachas de herramientas (F13): se persiste en localStorage
+ * para que sobreviva a un recargo o a un cambio de motor. La clave es el id del
+ * primer mensaje de la racha (`run.key`), estable mientras el hilo solo crece.
+ * Dentro de un mount ya persiste al cambiar de sesión; esto cubre el recargo.
+ */
+const OPEN_RUNS_KEY = "pi-harness:openRuns";
+/** Tope de entradas persistidas: las rachas viejas acumulan poco, pero se acota. */
+const OPEN_RUNS_MAX = 2000;
+
+function loadOpenRuns(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(OPEN_RUNS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+function saveOpenRuns(openRuns: Record<string, boolean>): void {
+  try {
+    // Tope simple: si el mapa crece demasiado, no se persiste más (en memoria el
+    // estado sigue funcionando; al recargar se recupera el último guardado).
+    if (Object.keys(openRuns).length > OPEN_RUNS_MAX) return;
+    localStorage.setItem(OPEN_RUNS_KEY, JSON.stringify(openRuns));
+  } catch {
+    /* sin localStorage (modo privado, lleno): se ignora */
+  }
+}
+
 interface Props {
   messages: UiMessage[];
   busy: boolean;
@@ -281,9 +314,14 @@ export default function Chat({
 
   // ---- Rachas de herramientas (D-V3) y turnos (D-V2) ----
   /** Grupos abiertos por el usuario; lo que no está aquí se decide por estado. */
-  const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
+  const [openRuns, setOpenRuns] = useState<Record<string, boolean>>(loadOpenRuns);
   /** Herramienta abierta desde un grupo plegado: al expandir se muestra su cuerpo. */
   const [openItemId, setOpenItemId] = useState<string | null>(null);
+
+  // F13: el plegado de las rachas sobrevive a un recargo / cambio de motor.
+  useEffect(() => {
+    saveOpenRuns(openRuns);
+  }, [openRuns]);
 
   /** Abre un grupo plegado y muestra el cuerpo de la herramienta clicada. Estable
    *  (E1b / F20) para que el React.memo de RunRow funcione: los setters no cambian. */

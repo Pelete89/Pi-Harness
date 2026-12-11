@@ -266,7 +266,7 @@ También necesita la **clave firmadora** del updater en `~/.tauri/pi-harness-upd
 ### Actualizaciones automáticas
 
 La app se actualiza sola desde las GitHub Releases (`tauri-plugin-updater`): al arrancar
-(como muy often una vez al día) comprueba el endpoint
+(a lo sumo una vez al día) comprueba el endpoint
 `…/Pi-Harness-Releases/releases/latest/download/latest.json` y, si hay versión nueva, ofrece
 instalarla con un diálogo (descarga con progreso → verifica la firma minisign → reemplaza →
 relanza). También hay una entrada manual **Buscar actualizaciones** en el menú `⋮`.
@@ -319,13 +319,15 @@ src/
   lib/terminalTransport.ts # PTY de Rust → TerminalPanel
   lib/git.ts            # gitStatus/gitDiff del working tree (solo lectura)
   lib/diffView.ts       # parseo del patch para el panel de cambios
-  lib/engine.ts         # bandera pi | opencode (sesión → localStorage → VITE_ENGINE)
+  lib/engine.ts         # bandera pi | opencode | llama | mlx (sesión → localStorage → VITE_ENGINE)
   lib/export.ts         # conversación a Markdown / JSON
   lib/search.ts         # índice y coincidencias de la búsqueda
   lib/highlight.ts      # tramos a resaltar (sin acentos) y estilo del <mark>
   lib/theme.ts          # tema claro/oscuro/sistema
   lib/prefs.ts          # tamaño de fuente y anchos de panel persistidos
   opencode/             # SEGUNDO MOTOR: App, Sidebar, Composer, diálogos y lib/ (api, eventos, adapters…)
+  llama/                # TERCER MOTOR: App, Sidebar, EnginePanel y lib/ (adapters, api, engine, tools…)
+  mlx/                  # CUARTO MOTOR: App, Sidebar, EnginePanel y lib/ (adapters, api, context…)
   backend/piBridge.ts   # SOURCE del sidecar (excluido de tsconfig; bundeado con esbuild)
   types.ts, types/, utils.ts, index.css
 pi-bridge/piBridge.mjs  # GENERADO (esbuild) — no editar a mano
