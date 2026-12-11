@@ -1,5 +1,6 @@
 import ReactDOM from "react-dom/client";
 import { lazy, Suspense, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import UpdateDialog from "./components/UpdateDialog";
@@ -64,7 +65,6 @@ function installEngineToggle(current: Engine) {
       const stop = STOP_COMMAND[current];
       if (stop) {
         try {
-          const { invoke } = await import("@tauri-apps/api/core");
           await invoke(stop);
         } catch {
           // Sin Tauri o sin servidor: se recarga igual.

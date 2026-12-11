@@ -60,9 +60,7 @@ import {
   type LlamaUsage,
 } from "./lib/api";
 import {
-  EMPTY_FLAGS,
   effectiveCtx,
-  flagsActive,
   flagsRequest,
   flagsSummary,
   loadFlags,
@@ -70,7 +68,6 @@ import {
   type LlamaFlags,
 } from "./lib/options";
 import {
-  EMPTY_SAMPLING,
   loadSampling,
   samplingActive,
   samplingRequest,

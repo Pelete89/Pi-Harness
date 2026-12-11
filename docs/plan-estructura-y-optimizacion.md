@@ -263,6 +263,8 @@ es por secciones del módulo, no en hooks.
 
 ### E5 — Herramientas y avisos
 
+> **Estado E5 (2026-12-11): implementado** (= F22). **E5a**: el `await import()` de `@tauri-apps/api/core` en `main.tsx` (ruta solo de dev) pasó a estático —ya entraba por `lib/engine.ts`— y el aviso de chunking por mezcla dinámico/estático desapareció. **E5b**: `manualChunks` en `vite.config.ts` con tres grupos exactos (`react`, `markdown` = react-markdown+remark y su árbol de 99 paquetes, `highlight`); **index 581→206 kB** (gzip 175→58), y CodeMirror/xterm/los `App-*` siguen diferidos. **E5c**: `noUnusedLocals`/`noUnusedParameters` a `true` (salieron 4 imports muertos: `UiTextMessage` en `search.ts`, `EMPTY_FLAGS`/`flagsActive`/`EMPTY_SAMPLING` en `llama/App.tsx`). Queda fuera el aviso >500 kB de CodeMirror (769 kB, diferido a propósito).
+
 | # | Qué | Criterio |
 |---|---|---|
 | E5a | Una sola **vía** para `@tauri-apps/api/core` (hoy 1 import dinámico en `main.tsx` + 14 estáticos) | El aviso de Vite desaparece; se quita el `await import()` del arranque y el resto se queda estático |

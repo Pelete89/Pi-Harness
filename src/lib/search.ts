@@ -1,4 +1,4 @@
-import type { UiMessage, UiTextMessage } from "../types";
+import type { UiMessage } from "../types";
 
 /**
  * Normaliza para comparar: minúsculas y sin diacríticos, así `nino` encuentra
