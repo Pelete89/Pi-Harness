@@ -79,7 +79,7 @@ Con plan escrito, sin código:
 |---|---|---|---|---|---|
 | F1 | **Editar y reenviar un mensaje** (N3, la única de las cuatro funciones que quedó sin empezar): exige refactorizar `transcriptOf` sobre la rama activa del `SessionManager` (`branch()` + `refreshContext()`) | `plan-nuevas-funciones.md` §2, §8 | N3 | M–L | **P3** |
 | [x] F2 | **Soft-wrap** de las líneas largas en bloques de código (`white-space: pre-wrap`, `break-words`) — **estaba implementado desde el 2026-11-11**; lo que queda es la prueba visual (**V15**) | `plan-soft-wrap-bash.md` | — | S | **[x] 2026-11-11** (`c676c42`) |
-| F3 | **Suite de tests de frontend** (Vitest sobre las funciones puras: `diffView`, `highlight`, `search`, `editDiff`, `attachmentsRefs`, `export`) | `plan-mejoras-proyecto.md` M1 | 4 fases | M | **P1** |
+| [x] F3 | **Suite de tests de frontend** (Vitest sobre las funciones puras: `diffView`, `highlight`, `search`, `editDiff`, `attachmentsRefs`, `export`, `utils`) — **implementado el 2026-12-11**: `npm test` con **99 casos** (`vitest.config.ts`, entorno node; snapshot en `export`). Quedan fuera la ampliación de `git.rs` (M1-P3, Rust) y la integración en CI (M1-Fin = F6) | `plan-mejoras-proyecto.md` M1 | F0–P2 | M | **[x] 2026-12-11** |
 | F4 | **Armonizar README ↔ AGENTS.md** | `plan-mejoras-proyecto.md` M2 | 2 fases | S | **P1** |
 | F5 | **Linter + formatter** (ESLint + Prettier con reglas existentes) | `plan-mejoras-proyecto.md` M3 | 3 fases | M | **P1** |
 | F6 | **Check ligero en PR** (tsc + cargo test + build, solo manual hoy) | `plan-mejoras-proyecto.md` M4 | 3 fases | M | **P2** (paga cómputo) |

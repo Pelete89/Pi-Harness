@@ -1,0 +1,59 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`exportMarkdown > snapshot de un hilo mixto (D-M1.2: estricto a propósito) 1`] = `
+"# PI // HARNESS — conversación
+
+- **Modelo:** anthropic/claude
+- **Proyecto:** /tmp/proy
+- **Sesión:** ses_1
+- **Exportado:** 1/1/2026, 12:00
+- **Mensajes:** 4
+- **Herramientas:** 1
+- **Comandos:** 1
+
+---
+
+## OPERADOR
+
+hola
+
+---
+
+## PI
+
+<details>
+<summary>Razonamiento (17 car.)</summary>
+
+el usuario saluda
+
+</details>
+
+Hola, ¿en qué ayudo?
+
+---
+
+### 🔧 read ✓ · 12 ms
+
+\`\`\`json
+{
+  "path": "/tmp/x.ts"
+}
+\`\`\`
+
+\`\`\`text
+contenido
+\`\`\`
+
+---
+
+### 🖥️ shell — exit 0
+
+\`\`\`bash
+ls
+\`\`\`
+
+\`\`\`text
+total 0
+\`\`\`
+"
+`;

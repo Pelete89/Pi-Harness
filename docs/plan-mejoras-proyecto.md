@@ -1,6 +1,6 @@
 # Plan: mejoras de madurez del proyecto (sin implementar)
 
-**Estado:** propuestas sin implementar
+**Estado:** M1 **implementado el 2026-12-11** (suite de tests de frontend; ver §3); M2–M5 siguen propuestos sin implementar
 **Fecha:** 2026-11-12
 **Origen:** revisión general del repo (`AGENTS.md` al día 2026-11-12, `README.md`, historial de git y estructura de `src/`).
 **Ámbito transversal:** `docs/`, `package.json`, `.github/workflows/`, `src/`, `src-tauri/`.
@@ -39,6 +39,8 @@ El proyecto es funcional, estable y está bien documentado internamente (`AGENTS
 ---
 
 ## 3. Mejora M1 — Suite de tests
+
+> **Estado M1 (2026-12-11): implementado** — F0 (Vitest + config + scripts `test`/`test:watch`), P1 (`diffView`, `highlight`, `search`) y P2 (`export` con snapshot, `utils`), además de `editDiff` y `attachmentsRefs` (de la descripción de F3 en `docs/pendientes.md`). **99 casos**, `npm test` en limpio y `npm run build`/`tsc` sin cambios. Quedan fuera: **M1-P3** (ampliar los tests de `git.rs`, Rust) y **M1-Fin** (integración en CI = M4/F6). Los tests de UI siguen excluidos por **D-M1.1**.
 
 ### 3.1 Objetivo
 
