@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Check, ChevronRight, Loader2, Terminal, X } from "lucide-react";
 import type { UiCommandMessage } from "../types";
 import { fullDate, hhmm } from "../utils";
@@ -26,7 +26,7 @@ interface Props {
  * lectura de terminal (fondo más oscuro, prompt `$` ámbar) con el código de
  * salida **siempre visible** (D-V9).
  */
-export default function CommandBlock({ command, highlight = "", bodyOpen = false }: Props) {
+function CommandBlock({ command, highlight = "", bodyOpen = false }: Props) {
   const [open, setOpen] = useState(false);
   const running = command.status === "running";
   const done = command.status === "done";
@@ -122,3 +122,5 @@ export default function CommandBlock({ command, highlight = "", bodyOpen = false
     </div>
   );
 }
+
+export default memo(CommandBlock);

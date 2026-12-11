@@ -366,12 +366,18 @@ export default function OpenCodeApp() {
   /** Raíz del panel de archivos: el directorio real de la sesión (worktrees incluidos). */
   const filesRoot = session?.location?.directory ?? directory;
 
-  const openInFiles = (path: string) => {
-    if (!filesRoot) return;
-    setFilesOpen(true);
-    setInfoOpen(false);
-    filesRef.current?.openFile(path);
-  };
+  // useCallback (E1b / F20): estable mientras no cambie `filesRoot` (cambio de
+  // sesión/directorio), para que el React.memo de las tarjetas funcione durante
+  // el streaming. Dependencia: `filesRoot`.
+  const openInFiles = useCallback(
+    (path: string) => {
+      if (!filesRoot) return;
+      setFilesOpen(true);
+      setInfoOpen(false);
+      filesRef.current?.openFile(path);
+    },
+    [filesRoot],
+  );
 
   /** D-A3: la modalidad `image` del modelo activo; la referencia siempre está permitida. */
   const acceptsImages = Boolean(activeModel?.capabilities?.input?.includes("image"));

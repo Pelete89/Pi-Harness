@@ -201,6 +201,8 @@ la primitiva o la constante. `npx tsc --noEmit`, `npm run build`, `npm run qa-ll
 
 ### E1 — Filas memorizadas (el mayor salto de rendimiento)
 
+> **Estado E1 (2026-12-11): hecho (= F20).** **E1a**: `React.memo` en `ToolCard`, `CommandBlock`, `ThinkingBlock`, `AttachmentChips` y `RunRow`. Como `flushStream` (`App.tsx`) hace `next = [...prev]` y reemplaza **solo** el mensaje en streaming, los demás mensajes **mantienen su referencia**, así que las tarjetas históricas dejan de repintarse en cada vuelco de 100 ms. **E1b**: `openInFiles` con `useCallback` en Pi (deps `[]`: setters + ref estables) y opencode (deps `[filesRoot]`); `RunRow` deja el closure `onOpen` inline por un handler estable `expandRun(runKey, msgId)`. **E1c descartada**: los mensajes ya keyean por `m.id` (y `run.key` es el id del primero), y las claves internas de `AttachmentChips` son de una lista estática de adjuntos — `key={index}` es estable ahí; cambiarlas solo arriesga colisiones sin beneficio. **Aplazada** la extracción de la fila de mensaje de texto a componente propio: sus partes caras (`Markdown`, `ThinkingBlock`, `AttachmentChips`) ya quedan memoizadas, así que el beneficio marginal no justifica el refactor. La medición de la ganancia real sigue siendo manual (Web Inspector, hilo de 60 mensajes); `npm run bench-chat` mide el techo de parseo (sin memo), que E1 no toca.
+
 | # | Qué | Criterio |
 |---|---|---|
 | E1a | `React.memo` en `ToolCard`, `RunRow`, `CommandBlock`, `ThinkingBlock`, `AttachmentChips` y la fila de mensaje de texto | Un mensaje que no cambia no se repinta |

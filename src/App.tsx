@@ -684,11 +684,14 @@ export default function App() {
   };
 
   /** Abre una ruta en el panel de archivos (tarjetas de herramienta, árbol, diffs). */
-  const openInFiles = (path: string) => {
+  // useCallback (E1b / F20): identidad estable para que el React.memo de
+  // ToolCard/CommandBlock/AttachmentChips funcione — esta función les llega como prop.
+  // Los setters y el ref son estables, así que las deps van vacías.
+  const openInFiles = useCallback((path: string) => {
     setFilesOpen(true);
     setSessionInfoOpen(false);
     filesRef.current?.openFile(path);
-  };
+  }, []);
 
   /** Ejecuta una acción salvo que haya archivos sin guardar; entonces pide confirmación. */
   const guardEditor = (run: () => void, label: string) => {

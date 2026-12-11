@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Brain, ChevronRight } from "lucide-react";
 import Highlighted from "./Highlighted";
 
@@ -32,7 +32,7 @@ function clock(seconds: number): string {
  * - Se pliega solo cuando llega el texto o termina el turno.
  * - Si el usuario lo abre o lo cierra a mano, se respeta su decisión.
  */
-export default function ThinkingBlock({
+function ThinkingBlock({
   text,
   active = false,
   startedAt,
@@ -111,3 +111,5 @@ export default function ThinkingBlock({
     </div>
   );
 }
+
+export default memo(ThinkingBlock);

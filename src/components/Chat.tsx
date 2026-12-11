@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -67,7 +67,7 @@ function shownText(m: UiTextMessage): string {
  * de fichero con la ruta en el `title`. Van **dentro** del nodo del mensaje, sin ids
  * propios, para no romper `data-msg-id` (búsqueda N2 y auto-scroll anclado).
  */
-function AttachmentChips({
+const AttachmentChips = memo(function AttachmentChips({
   items,
   onOpenFile,
 }: {
@@ -121,7 +121,7 @@ function AttachmentChips({
       })}
     </div>
   );
-}
+});
 
 /** Racha de herramientas y comandos consecutivos que se agrupa en el hilo (D-V3). */
 interface ToolRun {
@@ -177,16 +177,18 @@ function isExecuting(m: UiMessage): boolean {
  * herramienta (icono de categoría, nombre, preview). Conserva su `data-msg-id`,
  * así la búsqueda (N2) sigue saltando aunque el grupo esté plegado.
  */
-function RunRow({
+const RunRow = memo(function RunRow({
   message,
   query,
   flash,
-  onOpen,
+  runKey,
+  onExpand,
 }: {
   message: UiToolMessage | UiCommandMessage;
   query: string;
   flash: boolean;
-  onOpen: () => void;
+  runKey: string;
+  onExpand: (runKey: string, msgId: string) => void;
 }) {
   const isTool = message.kind === "tool";
   const meta = toolMeta(isTool ? message.name : "shell");
@@ -204,7 +206,7 @@ function RunRow({
   return (
     <button
       type="button"
-      onClick={onOpen}
+      onClick={() => onExpand(runKey, message.id)}
       title="Ver la herramienta"
       data-msg-id={message.id}
       className={`flex w-full items-center gap-2 rounded py-1 text-left transition hover:bg-zinc-800/30 ${
@@ -239,7 +241,7 @@ function RunRow({
       )}
     </button>
   );
-}
+});
 
 export default function Chat({
   messages,
@@ -282,6 +284,13 @@ export default function Chat({
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
   /** Herramienta abierta desde un grupo plegado: al expandir se muestra su cuerpo. */
   const [openItemId, setOpenItemId] = useState<string | null>(null);
+
+  /** Abre un grupo plegado y muestra el cuerpo de la herramienta clicada. Estable
+   *  (E1b / F20) para que el React.memo de RunRow funcione: los setters no cambian. */
+  const expandRun = useCallback((runKey: string, msgId: string) => {
+    setOpenRuns((prev) => ({ ...prev, [runKey]: true }));
+    setOpenItemId(msgId);
+  }, []);
 
   const { runs, runOf } = useMemo(() => buildRuns(messages), [messages]);
 
@@ -517,10 +526,8 @@ export default function Chat({
                                 message={x}
                                 query={x.id === focusId ? query : ""}
                                 flash={flashId === x.id}
-                                onOpen={() => {
-                                  setOpenRuns((prev) => ({ ...prev, [run.key]: true }));
-                                  setOpenItemId(x.id);
-                                }}
+                                runKey={run.key}
+                                onExpand={expandRun}
                               />
                             );
                           })}

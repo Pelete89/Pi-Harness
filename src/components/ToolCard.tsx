@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Check, ChevronRight, FileText, Loader2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { UiToolMessage } from "../types";
@@ -104,7 +104,7 @@ function DiffRows({ rows, query }: { rows: DiffRow[]; query: string }) {
  * visible (icono de categoría, estado, nombre, preview, duración); args y
  * resultado se despliegan a demanda, con diff coloreado cuando hay edición.
  */
-export default function ToolCard({ tool, highlight = "", onOpenFile, bodyOpen = false }: Props) {
+function ToolCard({ tool, highlight = "", onOpenFile, bodyOpen = false }: Props) {
   const [open, setOpen] = useState(false);
   // `streaming` es el estado previo a la ejecución (opencode): el modelo aún
   // está escribiendo los argumentos. Se pinta como "en curso" pero más tenue.
@@ -283,3 +283,5 @@ export default function ToolCard({ tool, highlight = "", onOpenFile, bodyOpen = 
     </div>
   );
 }
+
+export default memo(ToolCard);
