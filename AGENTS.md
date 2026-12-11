@@ -322,7 +322,7 @@ Plan: `docs/plan-actualizaciones.md` (**leer antes de tocar `scripts/release.sh`
 - **`latest.json`**: el CLI **no** lo genera (eso lo hace `tauri-action`): lo escribe `release.sh`. Claves obligatorias `version`, `platforms[target].url` (**URL absoluta**: el plugin no la une con el endpoint) y `platforms[target].signature` (**contenido** del `.sig`, base64). Claves de plataforma: `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` (los plugins recientes prueban primero `{os}-{arch}-{installer}` y caen a esta forma). **Nunca publicar prereleases** en el repo de actualizaciones (el endpoint usa `releases/latest`).
 - **Linux**: el updater solo actualiza desde **`.AppImage`**; una instalación `.deb` recibe el artefacto AppImage y **falla limpia** (`install_deb` rechaza bytes que no son `.deb`), sin tocar el sistema. Futuro: `.deb` firmado (`tauri signer sign` + clave `linux-x86_64-deb`; el plugin ya sabe ejecutar `dpkg -i`).
 - **macOS Intel**: `darwin-x86_64` usa el artefacto **universal** (decisión D-A5: sin tercer build; el binario universal corre en Intel). Sin hardware Intel para probarlo (riesgo asumido, §6 del plan).
-- **Pendiente**: copiar la clave privada a la máquina Linux (A0.2) y verificación end-to-end con una release real (**V17** en `docs/pendientes.md`).
+- **Estado**: la **verificación end-to-end en macOS pasó (2026-12-11, v0.3.7)**: con la 0.3.6 instalada, el updater ofreció e instaló la 0.3.7 y relanzó (firma minisign + `requireSignedVersion` verificadas; la app quedó en 0.3.7). **Pendiente**: copiar la clave privada a la máquina Linux (A0.2), el end-to-end en Linux desde `.AppImage` y la prueba del fallo limpio del `.deb` (**V17** en `docs/pendientes.md`).
 
 ## COMMANDS
 
