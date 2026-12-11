@@ -1,9 +1,11 @@
 import ReactDOM from "react-dom/client";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
+import UpdateDialog from "./components/UpdateDialog";
 import { applyTheme, getStoredTheme } from "./lib/theme";
 import { mlxAvailable, readEngine, saveEngine, type Engine } from "./lib/engine";
+import { autoCheck } from "./lib/updater";
 import "./index.css";
 
 // Tema antes del primer render: sin destello del tema contrario al arrancar.
@@ -76,8 +78,22 @@ function installEngineToggle(current: Engine) {
 
 installEngineToggle(engine);
 
-if (engine === "opencode") {
+/**
+ * Renderiza el motor activo junto al diálogo de actualización compartido
+ * (docs/plan-actualizaciones.md): así los cuatro motores lo tienen sin
+ * duplicarlo en cada shell (llama y mlx no tienen menú ⋮).
+ */
+function renderEngine(node: ReactNode) {
   root.render(
+    <>
+      {node}
+      <UpdateDialog />
+    </>,
+  );
+}
+
+if (engine === "opencode") {
+  renderEngine(
     <ErrorBoundary label="motor opencode">
       <Suspense fallback={<Boot label="cargando motor opencode…" />}>
         <OpenCodeApp />
@@ -85,7 +101,7 @@ if (engine === "opencode") {
     </ErrorBoundary>,
   );
 } else if (engine === "llama") {
-  root.render(
+  renderEngine(
     <ErrorBoundary label="motor llama.cpp">
       <Suspense fallback={<Boot label="cargando motor llama.cpp…" />}>
         <LlamaApp />
@@ -93,7 +109,7 @@ if (engine === "opencode") {
     </ErrorBoundary>,
   );
 } else if (engine === "mlx") {
-  root.render(
+  renderEngine(
     <ErrorBoundary label="motor MLX">
       <Suspense fallback={<Boot label="cargando motor MLX…" />}>
         <MlxApp />
@@ -101,9 +117,12 @@ if (engine === "opencode") {
     </ErrorBoundary>,
   );
 } else {
-  root.render(
+  renderEngine(
     <ErrorBoundary label="motor pi">
       <App />
     </ErrorBoundary>,
   );
 }
+
+// Chequeo de actualizaciones al arrancar (1 vez/día; en desarrollo no hace nada).
+autoCheck();

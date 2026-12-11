@@ -1073,6 +1073,10 @@ pub fn run() {
         .manage(mlx_state)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Actualizaciones por GitHub Releases (docs/plan-actualizaciones.md).
+        // Lee pubkey/endpoints de `plugins.updater` en tauri.conf.json.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             pi_init,
             pi_send_prompt,

@@ -27,7 +27,7 @@ Pi-Harness/
 │   ├── auditoria-rust-vite.md  # P1–P5 con evidencia (aplicadas el 2026-12-05)
 │   ├── modelo-amenazas.md      # activos, fronteras, cadena XSS→shell y mitigaciones
 │   ├── m0-mlx-resultados.md    # medidas del spike M0 de MLX
-│   ├── plan-*.md               # 18 planes por área (chat, login, llama, mlx, adjuntos…)
+│   ├── plan-*.md               # 19 planes por área (chat, login, llama, mlx, adjuntos, actualizaciones…)
 │   └── fixtures/
 │       └── chat-casos.md       # conversación de prueba para verificar el render
 ├── pi-bridge/
@@ -80,11 +80,12 @@ Pi-Harness/
 │   │   ├── codeMirror.ts       # CodeMirror 6 cargado en diferido
 │   │   ├── editorTheme.ts      # tema de CodeMirror alineado con la UI
 │   │   ├── prefs.ts            # fuente y anchos en localStorage + clampSidebarWidth/InfoWidth
-│   │   └── theme.ts            # tema claro/oscuro/sistema (N4)
+│   │   ├── theme.ts            # tema claro/oscuro/sistema (N4)
+│   │   └── updater.ts          # actualizaciones por GitHub Releases (store + chequeo + instalar)
 │   ├── hooks/
 │   │   ├── useAuthFlow.ts      # estado de los flujos auth_* (prompts, eventos, auth_done)
 │   │   └── useDragDropAttachments.ts # arrastre nativo de Tauri → adjuntos (D-A9)
-│   ├── components/             # compartidos por los motores (31 ficheros)
+│   ├── components/             # compartidos por los motores (32 ficheros)
 │   │   ├── Sidebar.tsx         # proyectos (dropdown + AÑADIR), sesiones (JSONL), modelo/thinking
 │   │   ├── Chat.tsx            # hilo: rachas de tools, burbuja de usuario, auto-scroll, búsqueda
 │   │   ├── Markdown.tsx        # react-markdown + remark-gfm con el estilo de la app (memo)
@@ -102,6 +103,7 @@ Pi-Harness/
 │   │   ├── FileTree.tsx        # árbol de archivos perezoso
 │   │   ├── CodeEditor.tsx      # envoltorio React de CodeMirror
 │   │   ├── ConfirmDialog.tsx   # modal de confirmación (portal a body)
+│   │   ├── UpdateDialog.tsx    # modal de actualización (compartido; se monta en main.tsx)
 │   │   ├── DiffPanel.tsx       # panel de cambios compartido (patch coloreado + `actions`)
 │   │   ├── ChangesPanel.tsx    # panel de cambios de Pi: working tree + historial
 │   │   ├── TerminalPanel.tsx   # terminal compartida (xterm dinámico) con «transporte» por motor
@@ -308,6 +310,19 @@ Plan: `docs/plan-chat-visual.md` (**leer antes de tocar `src/components/{Chat,To
 - **No se toca**: `ToolStatus` del footer, la lógica de auto-scroll (`pinnedRef`), el volcado de streaming de 100 ms, ni la regla de `data-msg-id`.
 - **Pendiente**: capturas en ambos temas y dos anchos; confirmar la fuente del razonamiento (ahora `font-sans italic`) y el ancho de la burbuja en `2xl`.
 
+## ACTUALIZACIONES POR GITHUB RELEASES (implementado 2026-12-11)
+
+Plan: `docs/plan-actualizaciones.md` (**leer antes de tocar `scripts/release.sh`, `src/lib/updater.ts` o `UpdateDialog.tsx`**). `tauri-plugin-updater` + `tauri-plugin-process`; endpoint `https://github.com/Pelete89/Pi-Harness-Releases/releases/latest/download/latest.json`.
+
+- **Clave firmadora**: ed25519 **sin contraseña**, en `~/.tauri/pi-harness-updater.key` (+ `.pub`) en **las dos máquinas** (fuera del repo, 0600; la copia a Linux es el pendiente A0.2). La pública va embebida en `tauri.conf.json` (`plugins.updater.pubkey`). **`tauri build` EXIGE `TAURI_SIGNING_PRIVATE_KEY`** cuando el updater está configurado (sin ella el build falla): `macos-build.sh`/`linux-build.sh` la exportan automáticamente si existe en `~/.tauri`; los `.env` no valen.
+- **UX**: chequeo automático al arrancar (**1 vez/24 h**, `localStorage["pi-harness:updateCheckAt"]`, silencioso ante errores, **omitido en dev** y fuera de Tauri) + entrada «Buscar actualizaciones» en el menú `⋮` (Pi y opencode; punto ámbar si hay actualización) + diálogo **compartido** `UpdateDialog` montado en `main.tsx` (cubre los cuatro motores; llama/mlx no tienen menú `⋮`). Store de módulo en `src/lib/updater.ts` (`useSyncExternalStore`, sin prop drilling).
+- **`requireSignedVersion: true`**: la CLI 2.12.4 incrusta `version:` en el comentario de confianza de la firma (verificado decodificando la `.sig`); el plugin lo compara con la `version` de `latest.json` (anti-downgrade por manifiesto manipulado).
+- **`release.sh`**: en macOS compila **dos veces** (universal + arm64 → dos `.dmg`); renombra los artefactos del updater a `pi-harness_<v>_{aarch64,universal,x86_64}.app.tar.gz` (+`.sig`) en `src-tauri/target/updater-staging/` — **renombrar es seguro**: el verificador solo firma los bytes, no el nombre (los dos builds de Mac generan el mismo `Pi Harness.app.tar.gz`); **funde** `latest.json` (descarga el existente y conserva la plataforma de la otra máquina) y publica artefactos + `latest.json` en `Pelete89/Pi-Harness-Releases` con el mismo tag (la crea con `gh api` + `target_commitish=main`, porque `gh release create` resolvería el tag contra el repo local). Los instaladores siguen yendo al repo principal.
+- **`latest.json`**: el CLI **no** lo genera (eso lo hace `tauri-action`): lo escribe `release.sh`. Claves obligatorias `version`, `platforms[target].url` (**URL absoluta**: el plugin no la une con el endpoint) y `platforms[target].signature` (**contenido** del `.sig`, base64). Claves de plataforma: `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64` (los plugins recientes prueban primero `{os}-{arch}-{installer}` y caen a esta forma). **Nunca publicar prereleases** en el repo de actualizaciones (el endpoint usa `releases/latest`).
+- **Linux**: el updater solo actualiza desde **`.AppImage`**; una instalación `.deb` recibe el artefacto AppImage y **falla limpia** (`install_deb` rechaza bytes que no son `.deb`), sin tocar el sistema. Futuro: `.deb` firmado (`tauri signer sign` + clave `linux-x86_64-deb`; el plugin ya sabe ejecutar `dpkg -i`).
+- **macOS Intel**: `darwin-x86_64` usa el artefacto **universal** (decisión D-A5: sin tercer build; el binario universal corre en Intel). Sin hardware Intel para probarlo (riesgo asumido, §6 del plan).
+- **Pendiente**: copiar la clave privada a la máquina Linux (A0.2) y verificación end-to-end con una release real (**V17** en `docs/pendientes.md`).
+
 ## COMMANDS
 
 | Action | Command |
@@ -361,6 +376,7 @@ En shells no interactivas `cargo` puede no estar en PATH: `export PATH="$HOME/.c
 * **Mejoras de madurez (sin implementar)**: `docs/plan-mejoras-proyecto.md` (M1 tests, M2 README/AGENTS, M3 linter, M4 CI, M5 duplicación)
 * **Auditoría Rust + Vite (2026-12-05)**: `docs/auditoria-rust-vite.md` (**leer antes de tocar dependencias npm, la superficie de seguridad o el protocolo del sidecar**): 5 prioridades con evidencia `fichero:línea` y verificación ejecutada — los 4 CVEs del core pineado y la política de `npm audit` (P1), el modelo de amenazas por escribir (P2), dos fixes de listeners del frontend (P3), los 24 warnings de clippy + `rust-version` (P4) y los IDs de correlación del protocolo + tope de línea del reader (P5). Resumen en el §10 de `docs/pendientes.md`. **Las cinco (P1–P5) aplicadas el 2026-12-05**
 * **Modelo de amenazas**: `docs/modelo-amenazas.md` (**leer antes de tocar el render de markdown/hljs, los comandos `fs_*`/`pty_*`/`shell` o los servidores locales**): activos, fronteras de confianza, la cadena XSS → shell, 13 mitigaciones verificadas con `fichero:línea` y 7 riesgos asumidos con su disparador de revisión. Escrito desde la P2 de la auditoría; formaliza **DU2**
+* **Actualizaciones por GitHub Releases**: `docs/plan-actualizaciones.md` (**leer antes de tocar `scripts/release.sh`, `src/lib/updater.ts`, `UpdateDialog.tsx` o la clave firmadora**): decisiones D-A1…D-A12, hechos verificados en el código de `tauri-cli`/`tauri-bundler`/`tauri-plugin-updater`, fases A0–A5 y riesgos. Estado en el bloque *ACTUALIZACIONES POR GITHUB RELEASES* de este archivo
 * **Soft-wrap de bloques de código**: `docs/plan-soft-wrap-bash.md` (**implementado** el 2026-11-11, `c676c42`, en `CodeBlock.tsx`)
 * **Plan y estado del chat**: `docs/plan-chat-render.md` (fases 0–7 hechas)
 * **Proveedores y credenciales**: `docs/plan-login.md` (H1 implementado) y `src/hooks/useAuthFlow.ts`

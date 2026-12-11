@@ -17,6 +17,14 @@ if [ ${#ARGS[@]} -gt 0 ]; then set -- "${ARGS[@]}"; else set --; fi
 # PATH explícito: en shells no interactivas cargo (rustup) no está en PATH.
 export PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
+# Clave firmadora del updater (docs/plan-actualizaciones.md): `tauri build` la
+# exige si `plugins.updater` está configurado. Si no se ha exportado a mano, se
+# usa la clave por defecto de ~/.tauri; la contraseña vacía evita el prompt.
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -f "$HOME/.tauri/pi-harness-updater.key" ]; then
+  export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/pi-harness-updater.key"
+fi
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+
 command -v cargo >/dev/null || { echo "[build] cargo no encontrado (¿rustup?)"; exit 1; }
 command -v node  >/dev/null || { echo "[build] node no encontrado"; exit 1; }
 

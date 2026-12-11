@@ -244,13 +244,36 @@ El script:
 2. Escribe la versión en `src-tauri/tauri.conf.json` (es la que nombra los paquetes), `package.json`,
    `package-lock.json` y `src-tauri/Cargo.toml`.
 3. Compila con `scripts/linux-build.sh` o `scripts/macos-build.sh` según la plataforma
-   (`.deb` + `.AppImage`, o `.app` + `.dmg` universal).
+   (`.deb` + `.AppImage`, o en macOS **dos compilaciones**: `.dmg` universal y `.dmg` arm64 nativo).
 4. Hace commit, crea la etiqueta `vX.Y.Z` y la sube, y publica la release con sus paquetes;
    `--attach` solo sube los de esa máquina.
+5. Publica además los **artefactos del updater** (`*.app.tar.gz` / `*.AppImage.tar.gz` + su `.sig`)
+   y un `latest.json` **fusionado** en el repo de actualizaciones
+   ([`Pelete89/Pi-Harness-Releases`](https://github.com/Pelete89/Pi-Harness-Releases)), con el mismo tag.
 
 Para publicar necesita `gh` autenticado (`brew install gh` u `apt install gh`, y luego
 `gh auth login`) o, como alternativa, un `GITHUB_TOKEN` con permiso sobre el contenido del repo.
 Sin ninguno de los dos, deja el commit y la etiqueta subidos y explica cómo terminar a mano.
+También necesita la **clave firmadora** del updater en `~/.tauri/pi-harness-updater.key`
+(`npx tauri signer generate --ci -w ~/.tauri/pi-harness-updater.key`; ver
+[`docs/plan-actualizaciones.md`](docs/plan-actualizaciones.md)).
+
+### Actualizaciones automáticas
+
+La app se actualiza sola desde las GitHub Releases (`tauri-plugin-updater`): al arrancar
+(como muy often una vez al día) comprueba el endpoint
+`…/Pi-Harness-Releases/releases/latest/download/latest.json` y, si hay versión nueva, ofrece
+instalarla con un diálogo (descarga con progreso → verifica la firma minisign → reemplaza →
+relanza). También hay una entrada manual **Buscar actualizaciones** en el menú `⋮`.
+
+- **macOS**: funciona desde cualquiera de los dos instaladores (el de Intel usa el artefacto
+  universal; Apple Silicon, el nativo arm64).
+- **Linux**: solo desde **`.AppImage`**; el `.deb` se actualiza a mano (limitación de dpkg).
+- Los artefactos van **firmados**: la app rechaza cualquier paquete cuya firma no verifique
+  contra la clave pública embebida en `tauri.conf.json`.
+
+Detalle completo (claves, fusión de `latest.json`, riesgos) en
+[`docs/plan-actualizaciones.md`](docs/plan-actualizaciones.md).
 
 ### Integración continua
 

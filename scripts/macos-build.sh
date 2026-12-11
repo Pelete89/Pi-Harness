@@ -17,6 +17,14 @@ cd "$(dirname "$0")/.."
 # PATH explícito: no depende del shell desde el que se lance el script.
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
 
+# Clave firmadora del updater (docs/plan-actualizaciones.md): `tauri build` la
+# exige si `plugins.updater` está configurado. Si no se ha exportado a mano, se
+# usa la clave por defecto de ~/.tauri; la contraseña vacía evita el prompt.
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -f "$HOME/.tauri/pi-harness-updater.key" ]; then
+  export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/pi-harness-updater.key"
+fi
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+
 # --- modo de compilación ----------------------------------------------------
 # `WANT` = arm64 | x64 | universal. Sale de las banderas o de `TARGET`.
 WANT=""

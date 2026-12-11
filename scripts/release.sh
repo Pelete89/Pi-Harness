@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compila y publica Pi Harness en la plataforma actual.
 #
-#   macOS  → .app + .dmg (universal por defecto)
+#   macOS  → .app + .dmg (universal por defecto, y además arm64 nativo)
 #   Linux  → .deb + .AppImage
 #
 # Una release es única y lleva los paquetes de las dos plataformas. Por eso:
@@ -9,6 +9,11 @@
 #      (pregunta/valida la versión, compila, commitea, etiqueta y crea la release)
 #   2) en la otra:             git pull && scripts/release.sh --attach
 #      (compila y sube sus paquetes a la release ya creada)
+#
+# Además publica en el repo de actualizaciones (docs/plan-actualizaciones.md):
+# los artefactos firmados del updater + `latest.json` fusionado van a
+# $RELEASES_REPO (por defecto Pelete89/Pi-Harness-Releases), con el mismo tag.
+# Los instaladores (.dmg/.deb/.AppImage) siguen yendo al repo principal.
 #
 # Uso:
 #   scripts/release.sh                    # pregunta la versión y confirma
@@ -34,6 +39,11 @@ LOCK=package-lock.json
 CARGO=src-tauri/Cargo.toml
 CARGO_LOCK=src-tauri/Cargo.lock
 
+# Repo de actualizaciones (docs/plan-actualizaciones.md): latest.json +
+# artefactos firmados del updater. Los instaladores siguen yendo a $REPO.
+RELEASES_REPO="${RELEASES_REPO:-Pelete89/Pi-Harness-Releases}"
+STAGING=src-tauri/target/updater-staging
+
 VERSION=""
 PUBLISH=1
 DRY_RUN=0
@@ -42,7 +52,7 @@ ATTACH=0
 
 die() { printf '\n[release] ERROR: %s\n' "$*" >&2; exit 1; }
 say() { printf '\n[release] %s\n' "$*"; }
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -162,15 +172,114 @@ sin_medio() {
   printf 'o exporta GITHUB_TOKEN con permiso sobre el contenido del repo.\n'
 }
 
+# --- repo de actualizaciones (docs/plan-actualizaciones.md) -------------------
+# Escribe $STAGING/latest.json con las plataformas de ESTA máquina, conservando
+# las del latest.json previo (la otra máquina; D-A7). argv: salida, versión,
+# notas, fecha, URL base, previo y trios clave|artefacto|firma.
+write_latest_json() {
+  local prev="$STAGING/latest.json.prev"
+  [ -f "$prev" ] || prev=/no-existe
+  node -e '
+    const fs = require("fs");
+    const [out, version, notes, pubDate, base, prev, ...rest] = process.argv.slice(1);
+    const platforms = {};
+    for (let i = 0; i < rest.length; i += 3) {
+      const [key, archive, sig] = rest.slice(i, i + 3);
+      platforms[key] = {
+        url: base + "/" + archive.split("/").pop(),
+        signature: fs.readFileSync(sig, "utf8").trim(),
+      };
+    }
+    try {
+      const old = JSON.parse(fs.readFileSync(prev, "utf8"));
+      for (const [k, v] of Object.entries(old.platforms || {})) {
+        if (!platforms[k]) platforms[k] = v;
+      }
+    } catch { /* sin previo o corrupto: solo las entradas propias */ }
+    fs.writeFileSync(out, JSON.stringify({ version, notes, pub_date: pubDate, platforms }, null, 2) + "\n");
+  ' "$LATEST_JSON" "$VERSION" "$NOTES" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$UPDATER_URL_BASE" "$prev" "${UPDATER_ARGS[@]}"
+}
+
+gh_publish_releases() {
+  rm -f "$LATEST_JSON" "$STAGING/latest.json.prev"
+  # latest.json previo (lo aporta la otra máquina) → fusionar (D-A7).
+  if gh release download "$TAG" --repo "$RELEASES_REPO" --pattern latest.json --dir "$STAGING" --clobber 2>/dev/null; then
+    mv "$STAGING/latest.json" "$STAGING/latest.json.prev"
+  fi
+  write_latest_json
+  if gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+    say "Subiendo artefactos del updater a $RELEASES_REPO ($TAG)…"
+    gh release upload "$TAG" "$LATEST_JSON" "${UPDATER_FILES[@]}" --repo "$RELEASES_REPO" --clobber
+  else
+    say "Creando la release de actualizaciones $TAG en $RELEASES_REPO…"
+    # gh api con target_commitish=main: el tag no existe en el repo de
+    # actualizaciones y `gh release create` lo resolvería contra el repo local.
+    gh api "repos/$RELEASES_REPO/releases" -X POST \
+      -f "tag_name=$TAG" -f "name=Pi Harness $TAG" -f "target_commitish=main" -f "body=$NOTES" >/dev/null
+    gh release upload "$TAG" "$LATEST_JSON" "${UPDATER_FILES[@]}" --repo "$RELEASES_REPO" --clobber
+  fi
+}
+
+api_publish_releases() {
+  local API="https://api.github.com/repos/$RELEASES_REPO"
+  local AUTH=(-H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json")
+  local rel id upload_url asset_id
+  rel=$(curl -sS "${AUTH[@]}" "$API/releases/tags/$TAG" 2>/dev/null || true)
+  rm -f "$LATEST_JSON" "$STAGING/latest.json.prev"
+  if [ -n "$rel" ] && printf '%s' "$rel" | grep -q '"upload_url"'; then
+    id=$(printf '%s' "$rel" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).id))')
+    upload_url=$(printf '%s' "$rel" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).upload_url.replace(/\{.*\}$/,"")))')
+    # latest.json previo (asset) → fusionar.
+    asset_id=$(printf '%s' "$rel" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=(JSON.parse(s).assets||[]).find(x=>x.name==="latest.json");console.log(a?a.id:"")})')
+    if [ -n "$asset_id" ]; then
+      curl -sSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/octet-stream" \
+        "$API/releases/assets/$asset_id" -o "$STAGING/latest.json.prev" || rm -f "$STAGING/latest.json.prev"
+    fi
+    write_latest_json
+    say "Subiendo artefactos del updater a $RELEASES_REPO ($TAG)…"
+    api_upload "$upload_url" "$LATEST_JSON" "${UPDATER_FILES[@]}"
+  else
+    write_latest_json
+    say "Creando la release de actualizaciones $TAG en $RELEASES_REPO…"
+    local resp
+    resp=$(curl -sS -X POST "${AUTH[@]}" "$API/releases" -d "$(node -e 'console.log(JSON.stringify({tag_name:process.argv[1],name:"Pi Harness "+process.argv[1],body:process.argv[2],target_commitish:"main"}))' "$TAG" "$NOTES")")
+    upload_url=$(printf '%s' "$resp" | node -e '
+      let s=""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+        const j = JSON.parse(s);
+        if (!j.upload_url) { console.error(j.message || "respuesta inesperada"); process.exit(1); }
+        console.log(j.upload_url.replace(/\{.*\}$/, ""));
+      });') || die "no se pudo crear la release en $RELEASES_REPO (¿token sin permiso?)"
+    api_upload "$upload_url" "$LATEST_JSON" "${UPDATER_FILES[@]}"
+  fi
+}
+
+publish_releases_repo() {
+  if gh_ready; then
+    gh_publish_releases
+  elif [ -n "${GITHUB_TOKEN:-}" ]; then
+    api_publish_releases
+  else
+    sin_medio
+    printf 'Después, publica a mano en %s:\n' "$RELEASES_REPO"
+    printf '  gh release create %s %s %s --repo %s --title "Pi Harness %s"\n' \
+      "$TAG" "$LATEST_JSON" "${UPDATER_FILES[*]}" "$RELEASES_REPO" "$TAG"
+    exit 1
+  fi
+}
+
 # --- simulación -------------------------------------------------------------
 if [ "$DRY_RUN" -eq 1 ]; then
   say "Simulación (no se modifica nada):"
-  printf '  - bash scripts/%s-build.sh\n' "$PLATFORM"
   if [ "$PLATFORM" = macos ]; then
-    printf '  - paquetes: …/dmg/*.dmg\n'
+    printf '  - bash scripts/macos-build.sh + bash scripts/macos-arm64-build.sh\n'
+    printf '  - paquetes: …/dmg/*.dmg (universal y aarch64)\n'
+    printf '  - updater: …/macos/*.app.tar.gz(+.sig) de los dos targets\n'
   else
+    printf '  - bash scripts/%s-build.sh\n' "$PLATFORM"
     printf '  - paquetes: …/deb/*.deb y …/appimage/*.AppImage\n'
+    printf '  - updater: …/appimage/*.AppImage.tar.gz(+.sig)\n'
   fi
+  printf '  - staging renombrado en %s (D-A6)\n' "$STAGING"
   if [ "$ATTACH" -eq 1 ]; then
     printf '  - adjuntar a la release existente %s\n' "$TAG"
   else
@@ -185,6 +294,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   else
     printf '  - SIN medio de publicación (gh sin autenticar y sin GITHUB_TOKEN)\n'
   fi
+  printf '  - repo de actualizaciones: latest.json fusionado + artefactos → %s (tag %s)\n' "$RELEASES_REPO" "$TAG"
   exit 0
 fi
 
@@ -232,12 +342,30 @@ if [ "$ATTACH" -eq 0 ]; then
   say "Versión $VERSION escrita en $CONF, $PKG, $LOCK y $CARGO"
 fi
 
+# --- firma del updater ---------------------------------------------------------
+# `tauri build` exige TAURI_SIGNING_PRIVATE_KEY si `plugins.updater` está
+# configurado en tauri.conf.json (docs/plan-actualizaciones.md A3.2): puede ser
+# la ruta o el contenido de la clave. Los scripts de build también la exportan
+# automáticamente desde ~/.tauri; aquí se fija antes de compilar.
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  [ -f "$HOME/.tauri/pi-harness-updater.key" ] || die "no existe la clave firmadora ~/.tauri/pi-harness-updater.key (paso A0.1 de docs/plan-actualizaciones.md)"
+  export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/pi-harness-updater.key"
+fi
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+
 # --- compilación ------------------------------------------------------------
 MARKER=$(mktemp)
 say "Compilando ${PLATFORM}…"
 # Cada plataforma resuelve sus particularidades (PATH de cargo, Node empaquetado
 # en macOS, shim de `cp` de GNU en Ubuntu): ver scripts/<plataforma>-build.sh.
-bash "scripts/${PLATFORM}-build.sh"
+if [ "$PLATFORM" = macos ]; then
+  # Dos compilaciones (D-A4): universal (instalador general) y arm64 nativo
+  # (artefacto del updater para Apple Silicon; Intel usa el universal, D-A5).
+  bash scripts/macos-build.sh
+  bash scripts/macos-arm64-build.sh
+else
+  bash "scripts/${PLATFORM}-build.sh"
+fi
 
 # --- paquetes generados -----------------------------------------------------
 shopt -s nullglob
@@ -249,6 +377,38 @@ else
            src-tauri/target/release/bundle/appimage/*.AppImage; do FILES+=("$f"); done
 fi
 [ ${#FILES[@]} -gt 0 ] || die "la compilación no generó ningún paquete"
+
+# Artefactos del updater → staging renombrado (D-A6): sin espacios y con
+# versión+arquitectura, porque los dos builds de Mac producen el mismo nombre
+# (`Pi Harness.app.tar.gz`) en directorios de target distintos. La firma NO
+# depende del nombre (docs/plan-actualizaciones.md §3.5).
+UPDATER_FILES=()   # ficheros a subir al repo de actualizaciones
+UPDATER_ARGS=()    # trios clave|artefacto|firma para el latest.json
+rm -rf "$STAGING"
+mkdir -p "$STAGING"
+stage_updater() {  # stage_updater <clave latest.json> <tar.gz> <nombre destino>
+  local key=$1 src=$2 name=$3
+  [ -f "$src" ] || die "falta el artefacto del updater: $src"
+  [ -f "$src.sig" ] || die "falta la firma del artefacto del updater: $src.sig"
+  cp "$src" "$STAGING/$name"
+  cp "$src.sig" "$STAGING/$name.sig"
+  UPDATER_FILES+=("$STAGING/$name" "$STAGING/$name.sig")
+  UPDATER_ARGS+=("$key" "$STAGING/$name" "$STAGING/$name.sig")
+  printf '  %s (%s)\n' "$STAGING/$name" "$(du -h "$STAGING/$name" | cut -f1)"
+}
+if [ "$PLATFORM" = macos ]; then
+  for f in src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz; do
+    stage_updater darwin-aarch64 "$f" "pi-harness_${VERSION}_aarch64.app.tar.gz"
+  done
+  for f in src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz; do
+    stage_updater darwin-x86_64 "$f" "pi-harness_${VERSION}_universal.app.tar.gz"
+  done
+else
+  for f in src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz; do
+    stage_updater linux-x86_64 "$f" "pi-harness_${VERSION}_x86_64.AppImage.tar.gz"
+  done
+fi
+[ ${#UPDATER_FILES[@]} -gt 0 ] || die "la compilación no generó artefactos del updater"
 
 FRESH=()
 for f in "${FILES[@]}"; do
@@ -278,7 +438,7 @@ if [ "$PUBLISH" -eq 0 ]; then
   exit 0
 fi
 
-# --- publicación ------------------------------------------------------------
+# --- publicación en el repo principal (instaladores) -------------------------
 if [ "$ATTACH" -eq 1 ]; then
   if gh_ready; then
     say "Adjuntando paquetes a $TAG con gh…"
@@ -315,4 +475,28 @@ else
   fi
 fi
 
+# --- repo de actualizaciones (latest.json + artefactos firmados) -------------
+# Mismo tag que la release principal. Las notas salen del cuerpo de la release
+# principal (ya creada o adjunta); el latest.json se fusiona con el previo para
+# no pisar la plataforma de la otra máquina (D-A7).
+LATEST_JSON="$STAGING/latest.json"
+UPDATER_URL_BASE="https://github.com/$RELEASES_REPO/releases/latest/download"
+NOTES=""
+if gh_ready; then
+  NOTES=$(gh release view "$TAG" --repo "$REPO" --json body --jq .body 2>/dev/null || true)
+elif [ -n "${GITHUB_TOKEN:-}" ]; then
+  NOTES=$(curl -sS -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/$REPO/releases/tags/$TAG" \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).body||"")}catch{}})') || true
+fi
+[ -n "$NOTES" ] || NOTES="Pi Harness $VERSION"
+if [ "$PLATFORM" = linux ]; then
+  NOTES="$NOTES
+
+(Linux: la actualización automática solo funciona desde .AppImage; el .deb se actualiza a mano.)"
+fi
+
+publish_releases_repo
+
 say "Release $TAG: https://github.com/$REPO/releases/tag/$TAG"
+say "Actualizaciones: https://github.com/$RELEASES_REPO/releases/tag/$TAG"

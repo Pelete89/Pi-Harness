@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ClipboardCopy,
   Download,
@@ -6,11 +6,13 @@ import {
   Monitor,
   Moon,
   MoreVertical,
+  RefreshCw,
   Search,
   Settings,
   Sun,
 } from "lucide-react";
 import { applyTheme, getStoredTheme, onSystemThemeChange, setTheme, type Theme } from "../lib/theme";
+import { checkNow, getUpdateState, subscribeUpdate } from "../lib/updater";
 
 interface Option {
   key: string;
@@ -18,6 +20,8 @@ interface Option {
   icon: ReactNode;
   /** Acción al pulsar. Si no hay acción, la opción aparece como «pronto» y solo cierra el menú. */
   onSelect?: () => void;
+  /** Punto ámbar a la derecha (p. ej. hay actualización disponible). */
+  dot?: boolean;
 }
 
 /** Temas admitidos por el conmutador. */
@@ -60,6 +64,9 @@ export default function OptionsMenu({
   const [theme, setThemeState] = useState<Theme>(getStoredTheme);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // Estado del updater (docs/plan-actualizaciones.md): el punto ámbar avisa de
+  // que hay una versión nueva aunque el diálogo se haya cerrado con «Más tarde».
+  const updateState = useSyncExternalStore(subscribeUpdate, getUpdateState);
 
   // Opciones de la app. Sin `onSelect` quedan como «pronto» (N2/N3/N4 pendientes).
   const options: Option[] = [
@@ -81,6 +88,13 @@ export default function OptionsMenu({
       label: "Guardar JSON…",
       icon: <FileJson size={13} />,
       onSelect: hasMessages ? onSaveJson : undefined,
+    },
+    {
+      key: "update",
+      label: "Buscar actualizaciones",
+      icon: <RefreshCw size={13} />,
+      onSelect: checkNow,
+      dot: updateState.status === "available",
     },
     { key: "settings", label: "Ajustes", icon: <Settings size={13} />, onSelect: onSettings },
   ];
@@ -175,6 +189,12 @@ export default function OptionsMenu({
               >
                 <span className="shrink-0 text-zinc-500">{opt.icon}</span>
                 <span className="truncate">{opt.label}</span>
+                {opt.dot && (
+                  <span
+                    aria-label="actualización disponible"
+                    className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                  />
+                )}
                 {pending && (
                   <span className="ml-auto shrink-0 text-[0.625rem] tracking-wider text-zinc-700">
                     PRONTO

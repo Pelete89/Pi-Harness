@@ -30,6 +30,7 @@
       "deb",
       "appimage"
     ],
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/icon.png"
     ],
@@ -45,6 +46,15 @@
       "deb": {
         "depends": []
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc1QUNDRUExRkNGQ0EwREYKUldUZm9QejhvYzZzZGRLaFlsd1NqNHlXM0VtOXRaWlcvRGRwT0tlMUVVMmx5c05aRW5jMElPZzUK",
+      "endpoints": [
+        "https://github.com/Pelete89/Pi-Harness-Releases/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
     }
   }
 }
