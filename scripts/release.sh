@@ -211,7 +211,7 @@ gh_publish_releases() {
     say "Subiendo artefactos del updater a $RELEASES_REPO ($TAG)…"
     gh release upload "$TAG" "$LATEST_JSON" "${UPDATER_FILES[@]}" --repo "$RELEASES_REPO" --clobber
   else
-    say "Creando la release de actualizaciones $TAG en $RELEASES_REPO…"
+    say "Creando la release de actualizaciones $TAG en ${RELEASES_REPO}…"
     # gh api con target_commitish=main: el tag no existe en el repo de
     # actualizaciones y `gh release create` lo resolvería contra el repo local.
     gh api "repos/$RELEASES_REPO/releases" -X POST \
@@ -240,7 +240,7 @@ api_publish_releases() {
     api_upload "$upload_url" "$LATEST_JSON" "${UPDATER_FILES[@]}"
   else
     write_latest_json
-    say "Creando la release de actualizaciones $TAG en $RELEASES_REPO…"
+    say "Creando la release de actualizaciones $TAG en ${RELEASES_REPO}…"
     local resp
     resp=$(curl -sS -X POST "${AUTH[@]}" "$API/releases" -d "$(node -e 'console.log(JSON.stringify({tag_name:process.argv[1],name:"Pi Harness "+process.argv[1],body:process.argv[2],target_commitish:"main"}))' "$TAG" "$NOTES")")
     upload_url=$(printf '%s' "$resp" | node -e '
