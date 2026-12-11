@@ -10,10 +10,11 @@
 #   2) en la otra:             git pull && scripts/release.sh --attach
 #      (compila y sube sus paquetes a la release ya creada)
 #
-# Además publica en el repo de actualizaciones (docs/plan-actualizaciones.md):
-# los artefactos firmados del updater + `latest.json` fusionado van a
-# $RELEASES_REPO (por defecto Pelete89/Pi-Harness-Releases), con el mismo tag.
-# Los instaladores (.dmg/.deb/.AppImage) siguen yendo al repo principal.
+# Dónde se publica (decisión del 2026-12-11): el repo principal es SOLO código
+# fuente (privado) — aquí solo van el commit de versión, la etiqueta y el push.
+# TODA la release (instaladores + artefactos del updater firmados + latest.json)
+# se publica en $RELEASES_REPO (por defecto Pelete89/Pi-Harness-Releases, público)
+# con el mismo tag. Detalle: docs/plan-actualizaciones.md.
 #
 # Uso:
 #   scripts/release.sh                    # pregunta la versión y confirma
@@ -140,19 +141,6 @@ say "Plataforma: $PLATFORM | repositorio: $REPO | versión: $VERSION (etiqueta $
 # --- utilidades de publicación ---------------------------------------------
 gh_ready() { command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; }
 
-api_release_url() {   # imprime la URL de subida de la release $TAG
-  curl -sS \
-    -H "Authorization: Bearer $GITHUB_TOKEN" \
-    -H "Accept: application/vnd.github+json" \
-    "https://api.github.com/repos/$REPO/releases/tags/$TAG" |
-    node -e '
-      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-        const j = JSON.parse(s);
-        if (!j.upload_url) { console.error(j.message || "release no encontrada"); process.exit(1); }
-        console.log(j.upload_url.replace(/\{.*\}$/, ""));
-      });'
-}
-
 api_upload() {        # api_upload <upload_url> <fichero>...
   local url=$1; shift
   local f name
@@ -172,10 +160,11 @@ sin_medio() {
   printf 'o exporta GITHUB_TOKEN con permiso sobre el contenido del repo.\n'
 }
 
-# --- repo de actualizaciones (docs/plan-actualizaciones.md) -------------------
-# Escribe $STAGING/latest.json con las plataformas de ESTA máquina, conservando
-# las del latest.json previo (la otra máquina; D-A7). argv: salida, versión,
-# notas, fecha, URL base, previo y trios clave|artefacto|firma.
+# --- publicación (TODO en el repo de actualizaciones) -------------------------
+# El repo principal es solo código fuente: aquí se publican instaladores,
+# artefactos del updater y latest.json, con el mismo tag. Escribe
+# $STAGING/latest.json con las plataformas de ESTA máquina, conservando las del
+# latest.json previo (la otra máquina; D-A7).
 write_latest_json() {
   local prev="$STAGING/latest.json.prev"
   [ -f "$prev" ] || prev=/no-existe
@@ -208,15 +197,15 @@ gh_publish_releases() {
   fi
   write_latest_json
   if gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
-    say "Subiendo artefactos del updater a $RELEASES_REPO ($TAG)…"
-    gh release upload "$TAG" "$LATEST_JSON" "${UPDATER_FILES[@]}" --repo "$RELEASES_REPO" --clobber
+    say "Subiendo paquetes y artefactos del updater a $RELEASES_REPO ($TAG)…"
+    gh release upload "$TAG" "${FRESH[@]}" "$LATEST_JSON" "${UPDATER_FILES[@]}" --repo "$RELEASES_REPO" --clobber
   else
-    say "Creando la release de actualizaciones $TAG en ${RELEASES_REPO}…"
+    say "Creando la release $TAG en ${RELEASES_REPO}…"
     # gh api con target_commitish=main: el tag no existe en el repo de
     # actualizaciones y `gh release create` lo resolvería contra el repo local.
     gh api "repos/$RELEASES_REPO/releases" -X POST \
       -f "tag_name=$TAG" -f "name=Pi Harness $TAG" -f "target_commitish=main" -f "body=$NOTES" >/dev/null
-    gh release upload "$TAG" "$LATEST_JSON" "${UPDATER_FILES[@]}" --repo "$RELEASES_REPO" --clobber
+    gh release upload "$TAG" "${FRESH[@]}" "$LATEST_JSON" "${UPDATER_FILES[@]}" --repo "$RELEASES_REPO" --clobber
   fi
 }
 
@@ -236,11 +225,11 @@ api_publish_releases() {
         "$API/releases/assets/$asset_id" -o "$STAGING/latest.json.prev" || rm -f "$STAGING/latest.json.prev"
     fi
     write_latest_json
-    say "Subiendo artefactos del updater a $RELEASES_REPO ($TAG)…"
-    api_upload "$upload_url" "$LATEST_JSON" "${UPDATER_FILES[@]}"
+    say "Subiendo paquetes y artefactos del updater a $RELEASES_REPO ($TAG)…"
+    api_upload "$upload_url" "${FRESH[@]}" "$LATEST_JSON" "${UPDATER_FILES[@]}"
   else
     write_latest_json
-    say "Creando la release de actualizaciones $TAG en ${RELEASES_REPO}…"
+    say "Creando la release $TAG en ${RELEASES_REPO}…"
     local resp
     resp=$(curl -sS -X POST "${AUTH[@]}" "$API/releases" -d "$(node -e 'console.log(JSON.stringify({tag_name:process.argv[1],name:"Pi Harness "+process.argv[1],body:process.argv[2],target_commitish:"main"}))' "$TAG" "$NOTES")")
     upload_url=$(printf '%s' "$resp" | node -e '
@@ -249,7 +238,7 @@ api_publish_releases() {
         if (!j.upload_url) { console.error(j.message || "respuesta inesperada"); process.exit(1); }
         console.log(j.upload_url.replace(/\{.*\}$/, ""));
       });') || die "no se pudo crear la release en $RELEASES_REPO (¿token sin permiso?)"
-    api_upload "$upload_url" "$LATEST_JSON" "${UPDATER_FILES[@]}"
+    api_upload "$upload_url" "${FRESH[@]}" "$LATEST_JSON" "${UPDATER_FILES[@]}"
   fi
 }
 
@@ -261,8 +250,8 @@ publish_releases_repo() {
   else
     sin_medio
     printf 'Después, publica a mano en %s:\n' "$RELEASES_REPO"
-    printf '  gh release create %s %s %s --repo %s --title "Pi Harness %s"\n' \
-      "$TAG" "$LATEST_JSON" "${UPDATER_FILES[*]}" "$RELEASES_REPO" "$TAG"
+    printf '  gh release create %s %s %s %s --repo %s --title "Pi Harness %s"\n' \
+      "$TAG" "${FRESH[*]}" "$LATEST_JSON" "${UPDATER_FILES[*]}" "$RELEASES_REPO" "$TAG"
     exit 1
   fi
 }
@@ -281,7 +270,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   fi
   printf '  - staging renombrado en %s (D-A6)\n' "$STAGING"
   if [ "$ATTACH" -eq 1 ]; then
-    printf '  - adjuntar a la release existente %s\n' "$TAG"
+    printf '  - adjuntar a la release %s de %s\n' "$TAG" "$RELEASES_REPO"
   else
     printf '  - escribir %s en %s, %s, %s y %s (Cargo.lock lo actualiza cargo)\n' "$VERSION" "$CONF" "$PKG" "$LOCK" "$CARGO"
     printf '  - commit "release: %s" + push + etiqueta %s\n' "$TAG" "$TAG"
@@ -294,7 +283,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   else
     printf '  - SIN medio de publicación (gh sin autenticar y sin GITHUB_TOKEN)\n'
   fi
-  printf '  - repo de actualizaciones: latest.json fusionado + artefactos → %s (tag %s)\n' "$RELEASES_REPO" "$TAG"
+  printf '  - publicar TODO (instaladores + artefactos del updater + latest.json fusionado) en %s (tag %s)\n' "$RELEASES_REPO" "$TAG"
   exit 0
 fi
 
@@ -434,59 +423,24 @@ fi
 
 if [ "$PUBLISH" -eq 0 ]; then
   say "Hecho. La etiqueta $TAG está en el remoto; la release no se ha creado (--no-publish)."
-  printf 'Publica a mano con:\n  gh release create %s %s\n' "$TAG" "${FRESH[*]}"
+  printf 'Publica a mano en %s con:\n  gh release create %s %s --repo %s --title "Pi Harness %s"\n' \
+    "$RELEASES_REPO" "$TAG" "${FRESH[*]}" "$RELEASES_REPO" "$TAG"
   exit 0
 fi
 
-# --- publicación en el repo principal (instaladores) -------------------------
-if [ "$ATTACH" -eq 1 ]; then
-  if gh_ready; then
-    say "Adjuntando paquetes a $TAG con gh…"
-    gh release upload "$TAG" "${FRESH[@]}" --clobber
-  elif [ -n "${GITHUB_TOKEN:-}" ]; then
-    UPLOAD=$(api_release_url) || die "no se encontró la release $TAG (¿token sin permiso?)"
-    api_upload "$UPLOAD" "${FRESH[@]}"
-  else
-    sin_medio
-    exit 1
-  fi
-else
-  if gh_ready; then
-    say "Creando la release con gh…"
-    gh release create "$TAG" "${FRESH[@]}" --title "Pi Harness $TAG" --generate-notes
-  elif [ -n "${GITHUB_TOKEN:-}" ]; then
-    say "Creando la release con la API de GitHub…"
-    RELEASE=$(curl -sS -X POST \
-      -H "Authorization: Bearer $GITHUB_TOKEN" \
-      -H "Accept: application/vnd.github+json" \
-      "https://api.github.com/repos/$REPO/releases" \
-      -d "{\"tag_name\":\"$TAG\",\"name\":\"Pi Harness $TAG\",\"generate_release_notes\":true}")
-    UPLOAD=$(printf '%s' "$RELEASE" | node -e '
-      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-        const j = JSON.parse(s);
-        if (!j.upload_url) { console.error(j.message || "respuesta inesperada"); process.exit(1); }
-        console.log(j.upload_url.replace(/\{.*\}$/, ""));
-      });') || die "no se pudo crear la release (¿token sin permiso Contents?)"
-    api_upload "$UPLOAD" "${FRESH[@]}"
-  else
-    sin_medio
-    printf 'Después:\n  gh release create %s %s\n' "$TAG" "${FRESH[*]}"
-    exit 1
-  fi
-fi
-
-# --- repo de actualizaciones (latest.json + artefactos firmados) -------------
-# Mismo tag que la release principal. Las notas salen del cuerpo de la release
-# principal (ya creada o adjunta); el latest.json se fusiona con el previo para
-# no pisar la plataforma de la otra máquina (D-A7).
-LATEST_JSON="$STAGING/latest.json"
-UPDATER_URL_BASE="https://github.com/$RELEASES_REPO/releases/latest/download"
+# --- notas de la release (del repo de código, vía generate-notes) -------------
+# El repo principal es solo código fuente y ya no crea releases: las notas se
+# generan desde el rango de etiquetas de ÉL (ahí está el historial de commits)
+# y se publican en $RELEASES_REPO.
+PREV_TAG=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
 NOTES=""
-if gh_ready; then
-  NOTES=$(gh release view "$TAG" --repo "$REPO" --json body --jq .body 2>/dev/null || true)
-elif [ -n "${GITHUB_TOKEN:-}" ]; then
-  NOTES=$(curl -sS -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
-    "https://api.github.com/repos/$REPO/releases/tags/$TAG" \
+if [ -n "$PREV_TAG" ] && gh_ready; then
+  # generate-notes es POST (con GET el enrutador lo toma como nombre de tag → 404).
+  NOTES=$(gh api "repos/$REPO/releases/generate-notes" -f "tag_name=$TAG" -f "previous_tag_name=$PREV_TAG" --jq '.body // ""' 2>/dev/null || true)
+elif [ -n "$PREV_TAG" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
+  NOTES=$(curl -sS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/$REPO/releases/generate-notes" \
+    -d "{\"tag_name\":\"$TAG\",\"previous_tag_name\":\"$PREV_TAG\"}" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).body||"")}catch{}})') || true
 fi
 [ -n "$NOTES" ] || NOTES="Pi Harness $VERSION"
@@ -496,7 +450,12 @@ if [ "$PLATFORM" = linux ]; then
 (Linux: la actualización automática solo funciona desde .AppImage; el .deb se actualiza a mano.)"
 fi
 
+# --- publicación (todo en el repo de actualizaciones) -------------------------
+# Instaladores + artefactos del updater + latest.json fusionado (D-A7/D-A10).
+LATEST_JSON="$STAGING/latest.json"
+UPDATER_URL_BASE="https://github.com/$RELEASES_REPO/releases/latest/download"
+
 publish_releases_repo
 
-say "Release $TAG: https://github.com/$REPO/releases/tag/$TAG"
-say "Actualizaciones: https://github.com/$RELEASES_REPO/releases/tag/$TAG"
+say "Release $TAG: https://github.com/$RELEASES_REPO/releases/tag/$TAG"
+say "Código fuente: etiqueta $TAG en https://github.com/$REPO"

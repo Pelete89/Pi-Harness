@@ -1,6 +1,6 @@
 # Plan: actualizaciones por GitHub Releases (updater)
 
-**Estado:** implementado el 2026-12-11 (fases A1–A3 y A5); pendiente la prueba end-to-end con una release real (**V17** en `docs/pendientes.md`) y copiar la clave firmadora a la máquina Linux (**A0.2**).
+**Estado:** implementado el 2026-12-11 (fases A1–A3 y A5); **release v0.3.6 publicada el mismo día** en `Pi-Harness-Releases` (primer uso real del flujo). Pendiente la prueba end-to-end de actualización (**V17**) y copiar la clave firmadora a la máquina Linux (**A0.2**). **Cambio de política del 2026-12-11**: el repo de releases es el único destino de las releases (instaladores incluidos); el repo principal es solo código fuente (D-A10).
 **Fecha:** 2026-12-11.
 **Repos implicados:** `Pelete89/Pi-Harness` (código e instaladores) y `Pelete89/Pi-Harness-Releases` (actualizaciones: `latest.json` + artefactos firmados).
 
@@ -82,7 +82,7 @@ Hechos verificados el 2026-12-11 leyendo el código de `tauri-cli` 2.12.4, `taur
 | D-A7 | `latest.json` | Lo genera/fusiona `release.sh`: `version` sin `v`, `pub_date` RFC 3339, `notes` = cuerpo de la release principal (fallback: texto fijo), `platforms` con **URLs absolutas** (`.../releases/latest/download/<nombre>`) y `signature` = contenido del `.sig`. Si la release ya existe en `RELEASES_REPO`, se descarga su `latest.json` y se **fusionan** las entradas de plataforma (la de la otra máquina se conserva). |
 | D-A8 | Linux | `linux-x86_64` → artefacto AppImage. La instalación `.deb` falla limpiamente al instalar (§3.8): el diálogo lo indica y las notas de la release lo recuerdan. **Futuro**: `.deb` firmado con `tauri signer sign` bajo la clave `linux-x86_64-deb` (el plugin ≥ 2.5 ya sabe ejecutar `dpkg -i` con escalada de privilegios). |
 | D-A9 | Repo de releases | Inicializar `Pi-Harness-Releases` con un README **antes** de la primera release (repo vacío: GitHub no permite releases sin commits). |
-| D-A10 | Publicación | `release.sh` sigue subiendo los instaladores al repo principal y **además** sube los artefactos del updater + `latest.json` a `Pi-Harness-Releases` (mismo tag). `gh` si está autenticado; fallback `GITHUB_TOKEN` (como hoy). |
+| D-A10 | Publicación | **Cambio de política el 2026-12-11 (decisión del usuario): el repo de releases es el único destino.** `release.sh` publica **todo** (instaladores + artefactos del updater + `latest.json`) en `Pi-Harness-Releases` con el mismo tag; el repo principal queda como **solo código fuente** (commit de versión + etiqueta + push; ya no crea releases). Las notas se generan con la API `generate-notes` del repo de código (**POST** sobre el rango de etiquetas; con GET da 404). `gh` si está autenticado; fallback `GITHUB_TOKEN`. |
 | D-A11 | `requireSignedVersion: true` | Verificado: la CLI 2.12.4 incrusta `version:` en el comentario de la firma (§3.4). Comprobación de la primera `.sig` en A4.7; si no la llevara, se desactiva (fallback documentado en §6). |
 | D-A12 | Dependencias | Rust: `tauri-plugin-updater = "2"` + `tauri-plugin-process = "2"`. npm: `@tauri-apps/plugin-updater` + `@tauri-apps/plugin-process`. Comportamiento verificado contra plugin 2.14.1 y CLI 2.12.4 (§3). |
 

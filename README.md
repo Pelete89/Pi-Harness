@@ -227,6 +227,11 @@ típicas; se exige Node ≥ 22.19. Overrides por variables de entorno:
 Una release es única y lleva los paquetes de las dos plataformas: una máquina la crea y la otra
 adjunta los suyos. No depende de GitHub Actions.
 
+**Dónde se publica:** el repo de código [`Pelete89/Pi-Harness`](https://github.com/Pelete89/Pi-Harness)
+(es privado y guarda **solo el código fuente**: commit de versión, etiqueta y push). Las releases —
+instaladores **y** artefactos de actualización — se publican en el repo público
+[`Pelete89/Pi-Harness-Releases`](https://github.com/Pelete89/Pi-Harness-Releases), con el mismo tag.
+
 ```bash
 # 1) en la máquina que la crea
 scripts/release.sh                  # pregunta la versión (sugiere la siguiente revisión)
@@ -245,11 +250,11 @@ El script:
    `package-lock.json` y `src-tauri/Cargo.toml`.
 3. Compila con `scripts/linux-build.sh` o `scripts/macos-build.sh` según la plataforma
    (`.deb` + `.AppImage`, o en macOS **dos compilaciones**: `.dmg` universal y `.dmg` arm64 nativo).
-4. Hace commit, crea la etiqueta `vX.Y.Z` y la sube, y publica la release con sus paquetes;
-   `--attach` solo sube los de esa máquina.
-5. Publica además los **artefactos del updater** (`*.app.tar.gz` / `*.AppImage.tar.gz` + su `.sig`)
-   y un `latest.json` **fusionado** en el repo de actualizaciones
-   ([`Pelete89/Pi-Harness-Releases`](https://github.com/Pelete89/Pi-Harness-Releases)), con el mismo tag.
+4. Hace commit, crea la etiqueta `vX.Y.Z` y la sube al repo de código.
+5. Publica **todo** en `Pi-Harness-Releases` con ese tag: los instaladores
+   (`.dmg`/`.deb`/`.AppImage`), los **artefactos del updater** (`*.app.tar.gz` /
+   `*.AppImage.tar.gz` + su `.sig`) y un `latest.json` **fusionado** entre las dos máquinas;
+   `--attach` solo añade los de esa máquina.
 
 Para publicar necesita `gh` autenticado (`brew install gh` u `apt install gh`, y luego
 `gh auth login`) o, como alternativa, un `GITHUB_TOKEN` con permiso sobre el contenido del repo.
