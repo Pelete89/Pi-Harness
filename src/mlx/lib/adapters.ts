@@ -20,8 +20,6 @@ import type { SessionStatsPayload, UiTextMessage } from "../../types/ui.ts";
 import type { MlxChatChunk, MlxUsage } from "./api.ts";
 import type { MlxCatalogState } from "./engine.ts";
 
-export const STREAM_FLUSH_MS = 100;
-
 export function newId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   return c?.randomUUID?.() ?? Math.random().toString(36).slice(2);

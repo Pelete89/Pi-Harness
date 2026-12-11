@@ -106,8 +106,8 @@ import {
   type LlamaSessionEntryInput,
   type LlamaSessionInfo,
 } from "./lib/sessions";
+import { STREAM_FLUSH_MS } from "../lib/stream";
 import {
-  STREAM_FLUSH_MS,
   applyEventToModel,
   deltaFromChunk,
   errorUiMessage,

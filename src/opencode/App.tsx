@@ -41,6 +41,7 @@ import {
 import { readEngine, saveEngine, type Engine } from "../lib/engine";
 import { attachmentRefLine, attachmentsFromPaths, filesToOc, markerText } from "../lib/attachments";
 import { inTauri, pickFiles, pickFolder, saveText } from "../lib/platform";
+import { STREAM_FLUSH_MS } from "../lib/stream";
 import type { EngineStatus, SessionStatsPayload, UiAttachment, UiMessage, UiTextMessage } from "../types";
 import Chat from "../components/Chat";
 import Composer from "./Composer";
@@ -159,8 +160,6 @@ const DIRECTORY_KEY = "pi-harness:oc-directory";
 const MODEL_KEY_PREFIX = "pi-harness:oc-model:";
 /** Variante («thinking») elegida por proyecto y modelo. */
 const VARIANT_KEY_PREFIX = "pi-harness:oc-variant:";
-/** Igual que el shell de Pi: amortigua el re-parse del Markdown. */
-const STREAM_FLUSH_MS = 100;
 
 type Phase = "starting" | "ready" | "error";
 

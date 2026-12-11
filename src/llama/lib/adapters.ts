@@ -24,8 +24,6 @@ import type {
 } from "./api.ts";
 import { statsFromTurn } from "./api.ts";
 
-export const STREAM_FLUSH_MS = 100;
-
 export function newId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   return c?.randomUUID?.() ?? Math.random().toString(36).slice(2);

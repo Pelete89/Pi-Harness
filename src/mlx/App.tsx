@@ -51,8 +51,8 @@ import {
   type MlxEntryView,
   type MlxProgressPayload,
 } from "./lib/engine";
+import { STREAM_FLUSH_MS } from "../lib/stream";
 import {
-  STREAM_FLUSH_MS,
   deltasFromChunk,
   errorUiMessage,
   finishReasonFromChunk,
