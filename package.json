@@ -1,7 +1,7 @@
 {
   "name": "pi-harness",
   "private": true,
-  "version": "0.3.8",
+  "version": "0.3.9",
   "type": "module",
   "description": "Native desktop harness (Tauri v2) for the Pi coding agent",
   "scripts": {
