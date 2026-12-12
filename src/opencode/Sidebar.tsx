@@ -14,9 +14,18 @@ import type { EngineStatus } from "../types";
 import Dropdown, { type DropdownItem } from "../components/Dropdown";
 import EngineSwitch from "../components/EngineSwitch";
 import type { Engine } from "../lib/engine";
-import { hhmm } from "../utils";
+import { fmtCostPerMillion, hhmm } from "../utils";
 import { ago, fmtCost, shortPath } from "./lib/format";
-import { fmtLimit, modelKey, type OcModel } from "./lib/models";
+import {
+  fmtLimit,
+  isFree,
+  isSubscriptionModel,
+  modelKey,
+  providerChannel,
+  providerChannelName,
+  providerChannelTag,
+  type OcModel,
+} from "./lib/models";
 import { sessionLabel, type OcProject, type OcSession } from "./lib/sessions";
 
 interface Props {
@@ -44,7 +53,7 @@ interface Props {
   loadingMore: boolean;
   onLoadMore: () => void;
 
-  /** Modelos disponibles (solo gratis en v1). */
+  /** Modelos del catálogo del servidor (Zen y Go; el ajuste «solo gratis» es opcional, V6). */
   models: OcModel[];
   /** `provider/id` del modelo elegido (o `null`). */
   modelKey: string | null;
@@ -165,38 +174,78 @@ export default function Sidebar(p: Props) {
     items.unshift({ key: p.directory, label: shortPath(p.directory, p.home) });
   }
 
-  const modelItems: DropdownItem[] = p.models.map((model) => ({
-    key: modelKey(model),
-    label: model.name || model.id,
-    hint: <span className="shrink-0 text-[0.6875rem] text-zinc-500">{fmtLimit(model.limit.context)}</span>,
-    tooltip: (
-      <div className="space-y-1 font-mono text-[0.75rem]">
-        <div className="text-sm font-semibold text-zinc-100">{model.name || model.id}</div>
-        <div className="truncate text-zinc-500">
-          {model.providerID}/{model.id}
-        </div>
-        <div className="my-1.5 border-t border-zinc-800" />
-        <div className="flex justify-between gap-3">
-          <span className="text-zinc-500">Contexto</span>
-          <span className="text-zinc-200">{fmtLimit(model.limit.context)}</span>
-        </div>
-        <div className="flex justify-between gap-3">
-          <span className="text-zinc-500">Salida máx.</span>
-          <span className="text-zinc-200">{fmtLimit(model.limit.output)}</span>
-        </div>
-        <div className="flex justify-between gap-3">
-          <span className="text-zinc-500">Coste</span>
-          <span className="text-emerald-500">gratis</span>
-        </div>
-        {model.capabilities?.reasoning && (
-          <div className="flex justify-between gap-3">
-            <span className="text-zinc-500">Razonamiento</span>
-            <span className="text-zinc-200">sí</span>
+  // El catálogo del servidor: Zen (cuota gratis) y Go (suscripción) se distinguen
+  // por el chip del canal y el coste real de cada modelo (no se inventa «gratis»).
+  const modelItems: DropdownItem[] = p.models.map((model) => {
+    const channel = providerChannel(model.providerID);
+    const free = isFree(model);
+    const cost = model.cost?.[0];
+    const price = cost
+      ? `${fmtCostPerMillion(cost.input)} / ${fmtCostPerMillion(cost.output)} por 1M`
+      : "—";
+    const tagClass =
+      channel === "zen" ? "text-emerald-500" : channel === "go" ? "text-amber-400" : "text-zinc-500";
+    return {
+      key: modelKey(model),
+      label: model.name || model.id,
+      hint: (
+        <span className="shrink-0 flex items-center gap-1.5 text-[0.6875rem]">
+          <span className={tagClass}>{providerChannelTag(model.providerID)}</span>
+          <span className="text-zinc-500">{fmtLimit(model.limit.context)}</span>
+        </span>
+      ),
+      tooltip: (
+        <div className="space-y-1 font-mono text-[0.75rem]">
+          <div className="text-sm font-semibold text-zinc-100">{model.name || model.id}</div>
+          <div className="truncate text-zinc-500">
+            {model.providerID}/{model.id}
           </div>
-        )}
-      </div>
-    ),
-  }));
+          <div className="my-1.5 border-t border-zinc-800" />
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Canal</span>
+            <span className="text-zinc-200">{providerChannelName(model.providerID)}</span>
+          </div>
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Contexto</span>
+            <span className="text-zinc-200">{fmtLimit(model.limit.context)}</span>
+          </div>
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Salida máx.</span>
+            <span className="text-zinc-200">{fmtLimit(model.limit.output)}</span>
+          </div>
+          <div className="flex justify-between gap-3">
+            <span className="text-zinc-500">Coste</span>
+            {free ? (
+              <span className="text-emerald-500">gratis</span>
+            ) : channel === "go" ? (
+              <span className="text-amber-400">cubierto por Go</span>
+            ) : cost ? (
+              <span className="text-zinc-200">{price}</span>
+            ) : (
+              <span className="text-zinc-500">—</span>
+            )}
+          </div>
+          {!free && channel === "go" && cost && (
+            <div className="flex justify-between gap-3">
+              <span className="text-zinc-500">Precio de lista</span>
+              <span className="text-zinc-400">{price}</span>
+            </div>
+          )}
+          {isSubscriptionModel(model) && (
+            <div className="pt-0.5 font-sans text-[0.65rem] leading-snug text-zinc-500">
+              El uso cuenta para la cuota mensual de la suscripción OpenCode Go.
+            </div>
+          )}
+          {model.capabilities?.reasoning && (
+            <div className="flex justify-between gap-3">
+              <span className="text-zinc-500">Razonamiento</span>
+              <span className="text-zinc-200">sí</span>
+            </div>
+          )}
+        </div>
+      ),
+    };
+  });
 
   return (
     <aside
@@ -361,7 +410,7 @@ export default function Sidebar(p: Props) {
               items={modelItems}
               value={p.modelKey}
               placeholder="modelo: —"
-              title="Cambiar modelo (solo gratis en v1)"
+              title="Cambiar el modelo de la sesión"
               disabled={p.models.length === 0}
               searchable
               searchPlaceholder="buscar modelo…"

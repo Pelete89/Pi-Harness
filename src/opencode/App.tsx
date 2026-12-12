@@ -156,7 +156,7 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 }
 const MESSAGE_PAGE = 200;
 const DIRECTORY_KEY = "pi-harness:oc-directory";
-/** Modelo elegido por proyecto (v1: solo gratis). */
+/** Modelo elegido por proyecto (canal Zen o Go; ver `lib/models.ts`). */
 const MODEL_KEY_PREFIX = "pi-harness:oc-model:";
 /** Variante («thinking») elegida por proyecto y modelo. */
 const VARIANT_KEY_PREFIX = "pi-harness:oc-variant:";
@@ -1794,8 +1794,7 @@ export default function OpenCodeApp() {
                 opencode · {info?.version ?? "?"}
               </div>
               <p className="text-sm text-zinc-400">
-                Selecciona una sesión del sidebar o crea una nueva. El envío de prompts llega en
-                la fase O3.
+                Selecciona una sesión del sidebar o crea una nueva para empezar a chatear.
               </p>
             </div>
           </div>

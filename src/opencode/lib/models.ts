@@ -1,13 +1,15 @@
 /**
- * Modelos del servidor de opencode (fase O5, solo gratis).
+ * Modelos del servidor de opencode (fase O5).
  *
- * En v1 solo se ofrecen los modelos con **coste 0** (`cost[].input/output === 0`),
- * que es lo que el servidor habilita cuando no hay credenciales: sin clave,
- * opencode deja `apiKey: "public"` y desactiva los de pago. El selector no
- * inventa nada: pinta lo que devuelve `GET /api/model`.
+ * El catálogo lo fija el servidor según las credenciales configuradas: sin
+ * credenciales solo lista los modelos **gratis** de OpenCode Zen (coste 0,
+ * `apiKey: "public"`); con OpenCode Go conectado se añaden los de su catálogo
+ * de suscripción (precios de lista; los `*-free` son 0). El ajuste «solo gratis»
+ * (V6, apagado por defecto) filtra por coste 0. El selector no inventa nada:
+ * pinta lo que devuelve `GET /api/model`.
  *
  * El modelo se cambia con `POST /api/session/:id/model`; la variante (`default`,
- * `low`, `high`…) existe en la API pero en v1 no se elige.
+ * `low`, `high`…) sí se elige desde O5.
  */
 
 import type { OcClient } from "./api";
@@ -109,6 +111,42 @@ export function isFree(model: OcModel): boolean {
 /** Solo los modelos gratis. */
 export function freeModels(models: OcModel[]): OcModel[] {
   return models.filter(isFree);
+}
+
+/** Canal que sirve el modelo: OpenCode Zen, OpenCode Go u otro proveedor. */
+export type OcChannel = "zen" | "go" | "other";
+
+/**
+ * Canal según `providerID`. Zen sirve su cuota gratis anónima (coste 0); Go es
+ * un catálogo cubierto por la suscripción mensual (precios de lista; los
+ * `*-free` son 0). El resto de proveedores con credencial son «other».
+ */
+export function providerChannel(providerID: string): OcChannel {
+  if (providerID === "opencode") return "zen";
+  if (providerID === "opencode-go") return "go";
+  return "other";
+}
+
+/** Nombre corto para el chip de la lista: `zen`, `go` o el providerID. */
+export function providerChannelTag(providerID: string): string {
+  const channel = providerChannel(providerID);
+  return channel === "other" ? providerID : channel;
+}
+
+/** Nombre completo para el bocadillo: `OpenCode Zen`, `OpenCode Go` o el providerID. */
+export function providerChannelName(providerID: string): string {
+  const channel = providerChannel(providerID);
+  if (channel === "zen") return "OpenCode Zen";
+  if (channel === "go") return "OpenCode Go";
+  return providerID;
+}
+
+/**
+ * Modelo de pago servido por Go: tiene precio de lista, pero el uso cuenta para
+ * la cuota mensual de la suscripción (no se factura por token). No es «gratis».
+ */
+export function isSubscriptionModel(model: OcModel): boolean {
+  return providerChannel(model.providerID) === "go" && !isFree(model);
 }
 
 /**
