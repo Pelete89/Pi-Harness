@@ -679,12 +679,26 @@ export default function OpenCodeApp() {
       if (controller.signal.aborted) return;
       setInfo(health);
 
-      const location = await getLocation(target, directory || undefined, controller.signal);
-      const dir = location.directory;
-      setHome(dir);
-      if (!directory) setDirectory(dir);
+      // El workspace guardado puede ya no existir en este equipo (el repo se movió
+      // o se borró): NO es fatal. Se usa la ubicación por defecto del servidor y se
+      // olvida la clave guardada, para que el próximo arranque sea limpio y el
+      // sidebar permita elegir proyecto desde el principio (antes esto dejaba la
+      // app clavada en la StatusScreen: «Location not found»).
+      let dir = directory || undefined;
+      let location: { directory: string };
+      try {
+        location = await getLocation(target, dir, controller.signal);
+      } catch (cause) {
+        if (!dir || controller.signal.aborted) throw cause;
+        storeDirectory("");
+        location = await getLocation(target, undefined, controller.signal);
+        dir = undefined;
+      }
+      const resolved = location.directory;
+      setHome(resolved);
+      if (!dir) setDirectory(resolved);
 
-      await load(target, directory || dir, search, controller.signal);
+      await load(target, dir ?? resolved, search, controller.signal);
       if (!controller.signal.aborted) setPhase("ready");
     } catch (cause) {
       if (controller.signal.aborted) return;
