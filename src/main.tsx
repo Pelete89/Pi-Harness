@@ -48,8 +48,9 @@ const STOP_COMMAND: Partial<Record<Engine, string>> = {
 /**
  * Atajo **solo de desarrollo**: `Ctrl+Shift+E` recorre los motores sin cerrar la app
  * (escribe la elección de sesión y recarga). MLX entra en el ciclo solo si el equipo
- * lo soporta. No entra en la build de producción (`import.meta.env.DEV`) y no toca
- * `App.tsx`.
+ * lo soporta. **llama y mlx están ocultos en la interfaz** (2026-12-18), pero el ciclo
+ * los incluye a propósito: es la vía de dev para seguir probándolos. No entra en la
+ * build de producción (`import.meta.env.DEV`) y no toca `App.tsx`.
  */
 function installEngineToggle(current: Engine) {
   if (!import.meta.env.DEV) return;

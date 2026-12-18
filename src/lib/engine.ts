@@ -2,8 +2,13 @@
  * Selector de motor de la app.
  *
  * `pi` es el de defecto (lo que hay hoy). `opencode`, `llama` y `mlx` se cargan
- * aparte (`React.lazy` en `src/main.tsx`) y solo cuando son el motor elegido. `mlx`
- * además se **oculta** fuera de macOS Apple Silicon (ver `mlxAvailable`).
+ * aparte (`React.lazy` en `src/main.tsx`) y solo cuando son el motor elegido.
+ *
+ * **Motores ocultos (2026-12-18)**: `llama` y `mlx` están fuera de la interfaz
+ * (`HIDDEN_ENGINES`): el conmutador solo ofrece pi y opencode, y una elección
+ * **guardada** (localStorage) o de build (VITE_ENGINE) con un motor oculto cae a
+ * `pi` al arrancar. Siguen accesibles en dev con el atajo `Ctrl+Shift+E`, que
+ * escribe la elección en `sessionStorage` (la fuente viva gana y no se filtra).
  *
  * Precedencia (de más a menos):
  *   1. `sessionStorage` — elección explícita viva (sobrevive a las recargas de la
@@ -50,6 +55,17 @@ export function isEngine(value: unknown): value is Engine {
   return value === "pi" || value === "opencode" || value === "llama" || value === "mlx";
 }
 
+/**
+ * Motores que se ofrecen en la interfaz. `llama` y `mlx` están implementados
+ * (planes cerrados) pero **ocultos** por decisión del usuario (2026-12-18) para
+ * centrarse en Pi y opencode; para volver a mostrarlos basta quitarlos de aquí.
+ */
+export const HIDDEN_ENGINES: readonly Engine[] = ["llama", "mlx"];
+
+export function isVisibleEngine(engine: Engine): boolean {
+  return !HIDDEN_ENGINES.includes(engine);
+}
+
 function readStorage(get: (key: string) => string | null): unknown {
   try {
     return get(KEY);
@@ -69,11 +85,18 @@ export interface EngineSources {
   build?: unknown;
 }
 
-/** Precedencia de motores: sesión → recordada → build → `pi`. */
+/**
+ * Precedencia de motores: sesión → recordada → build → `pi`.
+ *
+ * La elección **viva** (sesión) acepta cualquier motor —así el atajo de dev
+ * `Ctrl+Shift+E` sigue llegando a llama/mlx—; la **recordada** y la de build
+ * solo aceptan motores visibles, para que un arranque normal no entre en uno
+ * oculto aunque la última elección guardada lo fuera.
+ */
 export function resolveEngine({ session, stored, build }: EngineSources): Engine {
   if (isEngine(session)) return session;
-  if (isEngine(stored)) return stored;
-  if (isEngine(build)) return build;
+  if (isEngine(stored) && isVisibleEngine(stored)) return stored;
+  if (isEngine(build) && isVisibleEngine(build)) return build;
   return "pi";
 }
 

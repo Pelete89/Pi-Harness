@@ -7,15 +7,18 @@
  * webview (lo hace el `onSwitch` de cada shell), porque los motores no deben convivir.
  *
  * Cada opción muestra su logo (`EngineIcon`); el nombre va solo para lectores de pantalla
- * y en el `title`. El botón `mlx` solo aparece en macOS Apple Silicon (`mlxAvailable`) o si
- * MLX es el motor activo.
+ * y en el `title`.
+ *
+ * **Solo se ofrecen los motores visibles** (`isVisibleEngine` en `lib/engine.ts`):
+ * pi y opencode. `llama` y `mlx` están ocultos por decisión del usuario (2026-12-18);
+ * si son el motor activo (accesibles en dev con `Ctrl+Shift+E`) también se pintan,
+ * para que el pulgar del conmutador no quede descolocado.
  *
  * El pulgar usa `bg-zinc-100` + `text-zinc-900`: con la escala invertida del tema
  * claro eso sigue dando contraste (pulgar blanco/texto negro en oscuro).
  */
 
-import { useEffect, useState } from "react";
-import { mlxAvailable, type Engine } from "../lib/engine";
+import { isVisibleEngine, type Engine } from "../lib/engine";
 import EngineIcon from "./EngineIcons";
 
 interface Props {
@@ -49,19 +52,7 @@ const OPTIONS: Option[] = [
 ];
 
 export default function EngineSwitch({ engine, onSwitch, busy = false }: Props) {
-  const [mlxOk, setMlxOk] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    void mlxAvailable().then((ok) => {
-      if (alive) setMlxOk(ok);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const options = OPTIONS.filter((option) => option.key !== "mlx" || mlxOk || engine === "mlx");
+  const options = OPTIONS.filter((option) => isVisibleEngine(option.key) || option.key === engine);
   const count = options.length;
   const index = Math.max(
     0,
