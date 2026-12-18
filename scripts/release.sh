@@ -375,7 +375,7 @@ UPDATER_FILES=()   # ficheros a subir al repo de actualizaciones
 UPDATER_ARGS=()    # trios clave|artefacto|firma para el latest.json
 rm -rf "$STAGING"
 mkdir -p "$STAGING"
-stage_updater() {  # stage_updater <clave latest.json> <tar.gz> <nombre destino>
+stage_updater() {  # stage_updater <clave latest.json> <artefacto> <nombre destino>
   local key=$1 src=$2 name=$3
   [ -f "$src" ] || die "falta el artefacto del updater: $src"
   [ -f "$src.sig" ] || die "falta la firma del artefacto del updater: $src.sig"
@@ -393,8 +393,11 @@ if [ "$PLATFORM" = macos ]; then
     stage_updater darwin-x86_64 "$f" "pi-harness_${VERSION}_universal.app.tar.gz"
   done
 else
-  for f in src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz; do
-    stage_updater linux-x86_64 "$f" "pi-harness_${VERSION}_x86_64.AppImage.tar.gz"
+  # El artefacto del updater en Linux ES el AppImage firmado (no un .tar.gz):
+  # el plugin descarga la URL de latest.json y reemplaza el AppImage en sitio.
+  # (Este branche nunca se había ejecutado: V17 en Linux es la primera prueba.)
+  for f in src-tauri/target/release/bundle/appimage/*.AppImage; do
+    stage_updater linux-x86_64 "$f" "pi-harness_${VERSION}_x86_64.AppImage"
   done
 fi
 [ ${#UPDATER_FILES[@]} -gt 0 ] || die "la compilación no generó artefactos del updater"
