@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { Plug, Server, Type, X } from "lucide-react";
 import type { OcClient } from "./lib/api";
 import { FONT_STEPS } from "../lib/prefs";
@@ -39,6 +40,24 @@ export default function SettingsDialog({
   onProvidersChanged,
 }: Props) {
   const [tab, setTab] = useState<Tab>("general");
+
+  // La versión de la app se ve al final del diálogo (antes no se mostraba).
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || version !== null) return;
+    let alive = true;
+    void getVersion()
+      .then((v) => {
+        if (alive) setVersion(v);
+      })
+      .catch(() => {
+        // Sin Tauri (navegador): se deja vacío.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, version]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -194,6 +213,11 @@ export default function SettingsDialog({
               </label>
             </section>
           )}
+        </div>
+
+        {/* Pie: versión de la app */}
+        <div className="border-t border-zinc-800 px-4 py-2 text-right font-mono text-[0.625rem] tracking-widest text-zinc-600">
+          {version ? `v${version}` : ""}
         </div>
       </div>
     </div>

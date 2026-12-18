@@ -1,6 +1,6 @@
 # Plan: actualizaciones por GitHub Releases (updater)
 
-**Estado:** implementado el 2026-12-11 (fases A1–A3 y A5); **release v0.3.6 publicada el mismo día** en `Pi-Harness-Releases` (primer uso real del flujo). Pendiente la prueba end-to-end de actualización (**V17**) y copiar la clave firmadora a la máquina Linux (**A0.2**). **Cambio de política del 2026-12-11**: el repo de releases es el único destino de las releases (instaladores incluidos); el repo principal es solo código fuente (D-A10).
+**Estado:** implementado el 2026-12-11 (fases A1–A3 y A5); **end-to-end PASO en las dos máquinas**: macOS (v0.3.6 → v0.3.7, 2026-12-11) y **Linux (v0.3.9 → v0.3.10, 2026-12-18, clave nueva generada en Linux — A0.2 resuelto con rotación)**. Queda el `--attach` del Mac con la clave migrada y la prueba del fallo limpio del `.deb`. **Cambio de política del 2026-12-11**: el repo de releases es el único destino de las releases (instaladores incluidos); el repo principal es solo código fuente (D-A10).
 **Fecha:** 2026-12-11.
 **Repos implicados:** `Pelete89/Pi-Harness` (código e instaladores) y `Pelete89/Pi-Harness-Releases` (actualizaciones: `latest.json` + artefactos firmados).
 
@@ -97,7 +97,7 @@ Hechos verificados el 2026-12-11 leyendo el código de `tauri-cli` 2.12.4, `taur
   npx tauri signer generate --ci -w ~/.tauri/pi-harness-updater.key
   ```
   Escribe `~/.tauri/pi-harness-updater.key` (privada, 0600) y `~/.tauri/pi-harness-updater.key.pub` (pública). `--ci` evita el prompt de contraseña (D-A2).
-- [ ] **A0.2** Copiar la clave **privada** a la otra máquina en `~/.tauri/pi-harness-updater.key` (por un medio seguro; **nunca** por chat, correo ni el repo). **Pendiente: máquina Linux.**
+- [x] **A0.2** **Resuelto con rotación (2026-12-18)**: la máquina Linux **no** recibió la clave vieja — se **generó una nueva** en Linux (`~/.tauri/pi-harness-updater.key`, sin contraseña) y la `pubkey` de `tauri.conf.json` se actualizó (`c7cf4b8`); la v0.3.10 se firmó con ella y el updater la aceptó. **Pendiente: migrar ESTA clave al Mac** (sustituir key+.pub allí) o las releases desde macOS no serán reconocidas; las v0.3.6–v0.3.9 quedan firmadas con la clave vieja (las apps nuevas no las ofrecerán — sin efecto para uso propio).
 - [x] **A0.3** Inicializar `Pi-Harness-Releases` con un README — **hecho el 2026-12-11** (commit `0d7d045`, rama `main`).
 - [ ] **A0.4** Guardar una copia de seguridad de la clave privada fuera de las dos máquinas. **Perderla = no poder firmar actualizaciones futuras** (los usuarios tendrían que actualizar a mano). **Pendiente (usuario).**
 - [x] **A0.5** Comprobar `gh` autenticado con acceso a `Pi-Harness-Releases` — **hecho en el Mac el 2026-12-11** (se usó para inicializar el repo). Pendiente comprobar en la máquina Linux (va con A0.2).
@@ -133,9 +133,9 @@ Hechos verificados el 2026-12-11 leyendo el código de `tauri-cli` 2.12.4, `taur
 
 ### A4 — Verificación end-to-end — **parcial (solo lo que no necesita release real)**
 
-- [ ] **A4.1** Release real (p. ej. 0.3.6) desde las dos máquinas con el `release.sh` nuevo (creación + `--attach`). → **V17**
-- [ ] **A4.2** macOS: instalar el `.dmg` de la versión anterior; arrancar → chequeo automático (o manual) → diálogo → instalar → relanzar → versión nueva. La app debe arrancar tras el reemplazo (firma ad hoc conservada; la descarga del updater no lleva cuarentena de Gatekeeper). → **V17**
-- [ ] **A4.3** Linux: lo mismo con el `.AppImage`; con la instalación `.deb`, el diálogo debe dar el mensaje limpio de «no disponible» (sin tocar el sistema). → **V17**
+- [x] **A4.1** Release real con el `release.sh` nuevo: **v0.3.6 (Mac, 2026-12-11)** y **v0.3.10 (Linux, 2026-12-18)**. El artefacto del updater en Linux **es el AppImage firmado** (no un `.tar.gz` — bug del script, arreglado en `ab0ffef`; este branche nunca se había ejecutado). → **V17**
+- [x] **A4.2** macOS: **PASÓ (2026-12-11, v0.3.6 → v0.3.7)** — chequeo, diálogo, firma minisign + `requireSignedVersion`, descarga, instalación y relanzio. → **V17**
+- [x] **A4.3** Linux AppImage: **PASÓ (2026-12-18, v0.3.9 → v0.3.10)** — la AppImage instalada ofreció la 0.3.10 (publicada desde la propia máquina Linux), actualizó y relanzó. Falta solo la prueba del `.deb` (fallo limpio «no disponible»). → **V17**
 - [ ] **A4.4** Antes de la primera release (endpoint 404): el chequeo automático es silencioso. Entrada manual: «ya tienes la última versión» / versión encontrada. → **V17**
 - [ ] **A4.5** `tauri dev`: no hay chequeo automático (ni en Pi ni en opencode) — el código lleva la guarda `import.meta.env.DEV`. → **V17**
 - [ ] **A4.6** (Opcional, seguridad) Corromper un artefacto en el repo de releases → la actualización debe fallar con error de firma y no instalar nada. → **V17**

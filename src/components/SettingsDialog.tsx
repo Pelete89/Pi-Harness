@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { Minus, Plus, RotateCcw, X } from "lucide-react";
 import { DEFAULT_FONT, FONT_STEPS } from "../lib/prefs";
 import type { AuthFlowApi } from "../hooks/useAuthFlow";
@@ -45,6 +46,23 @@ export default function SettingsDialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<Tab>("general");
   const loginOpen = auth.flow !== null;
+
+  // La versión de la app se ve en el pie (antes no se mostraba en ningún sitio).
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || version !== null) return;
+    let alive = true;
+    void getVersion()
+      .then((v) => {
+        if (alive) setVersion(v);
+      })
+      .catch(() => {
+        // Sin Tauri (navegador): se deja vacío.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, version]);
 
   // Al abrir la pestaña de proveedores se lee el estado real (auth.json).
   useEffect(() => {
@@ -201,9 +219,10 @@ export default function SettingsDialog({
           <ResourcesPanel resources={resources} workspace={workspace} />
         )}
 
-        {/* Pie */}
-        <div className="border-t border-zinc-800 px-4 py-2 text-right font-mono text-[0.625rem] tracking-widest text-zinc-600">
-          ESC PARA CERRAR
+        {/* Pie: versión a la izquierda, aviso de Esc a la derecha */}
+        <div className="flex items-center justify-between border-t border-zinc-800 px-4 py-2 font-mono text-[0.625rem] tracking-widest text-zinc-600">
+          <span>{version ? `v${version}` : ""}</span>
+          <span>ESC PARA CERRAR</span>
         </div>
       </div>
 
