@@ -2656,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "pi-harness"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "futures-util",
  "libc",
